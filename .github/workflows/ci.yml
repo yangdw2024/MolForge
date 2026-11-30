@@ -38,4 +38,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm --prefix npm pack --dry-run
+      - name: Validate npm package contents
+        working-directory: npm
+        run: npm pack --dry-run

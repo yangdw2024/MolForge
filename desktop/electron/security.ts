@@ -50,14 +50,19 @@ export function sanitizeFilePath(
   if (!trimmed || trimmed.includes("\0")) {
     return { ok: false, error: "非法或空文件路径" };
   }
-  if (!path.isAbsolute(trimmed)) {
+  // Drive-letter paths (C:\ or C:/) are always interpreted with Windows semantics,
+  // so validation behaves identically on every host OS (Windows is the identity
+  // mapping: path === path.win32 there). Other paths use the host's native rules.
+  const isDriveLetterPath = /^[A-Za-z]:[\\/]/.test(trimmed);
+  const pathApi = isDriveLetterPath ? path.win32 : path;
+  if (!pathApi.isAbsolute(trimmed)) {
     return { ok: false, error: "仅允许绝对路径操作" };
   }
   const parts = trimmed.split(/[\\/]+/);
   if (parts.includes("..")) {
     return { ok: false, error: "禁止路径穿越段 (..)" };
   }
-  const resolved = path.resolve(trimmed);
+  const resolved = pathApi.resolve(trimmed);
   const lowerResolved = resolved.toLowerCase();
   if (
     lowerResolved.startsWith("c:\\windows") ||
@@ -65,7 +70,7 @@ export function sanitizeFilePath(
   ) {
     return { ok: false, error: "禁止写入受保护系统目录" };
   }
-  const ext = path.extname(resolved).toLowerCase();
+  const ext = pathApi.extname(resolved).toLowerCase();
   if (!allowedExtensions.has(ext)) {
     return { ok: false, error: `不支持的扩展名: ${ext || "(无扩展名)"}` };
   }
