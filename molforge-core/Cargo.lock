@@ -94,6 +94,7 @@ checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 [[package]]
 name = "calchem-basis"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-model",
  "serde",
@@ -104,6 +105,7 @@ dependencies = [
 [[package]]
 name = "calchem-cuda"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-model",
  "calchem-tensor",
@@ -113,6 +115,7 @@ dependencies = [
 [[package]]
 name = "calchem-dft"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-basis",
  "calchem-cuda",
@@ -126,6 +129,7 @@ dependencies = [
 [[package]]
 name = "calchem-grad"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-basis",
  "calchem-cuda",
@@ -140,6 +144,7 @@ dependencies = [
 [[package]]
 name = "calchem-int"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-basis",
  "calchem-cuda",
@@ -151,6 +156,7 @@ dependencies = [
 [[package]]
 name = "calchem-model"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "serde",
  "thiserror",
@@ -159,6 +165,7 @@ dependencies = [
 [[package]]
 name = "calchem-opt"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-basis",
  "calchem-dft",
@@ -174,6 +181,7 @@ dependencies = [
 [[package]]
 name = "calchem-prop"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-basis",
  "calchem-int",
@@ -186,6 +194,7 @@ dependencies = [
 [[package]]
 name = "calchem-scf"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-basis",
  "calchem-dft",
@@ -198,6 +207,7 @@ dependencies = [
 [[package]]
 name = "calchem-solv"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-basis",
  "calchem-dft",
@@ -215,6 +225,7 @@ dependencies = [
 [[package]]
 name = "calchem-tensor"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-model",
  "faer",
@@ -224,6 +235,7 @@ dependencies = [
 [[package]]
 name = "calchem-vib"
 version = "0.2.2"
+source = "git+https://github.com/yangdw2024/CalChem.git?tag=v0.3.0#5353b8adf4536e6b594a83ee224ad4a82b60ea4f"
 dependencies = [
  "calchem-basis",
  "calchem-dft",
