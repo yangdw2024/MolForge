@@ -28,6 +28,7 @@ To avoid feature overlap across repositories, each project in this ecosystem has
 | --- | --- | --- |
 | [**MolForge**](https://github.com/yangdw2024/MolForge) *(this repo)* | **Lightweight molecular prep workbench & local orchestrator** (Electron 35 + WebGPU + Rust HTTP core) | Quick 2D/3D sketching, geometry inspection, SMILES/MOL/PDB/XYZ/GJF/CIF I/O, input-file prep, and launching local CLI tools. |
 | [**CalChem**](https://github.com/yangdw2024/CalChem) | **Standalone native Rust/CUDA quantum chemistry solver** (`HF/DFT`, gradients, geometry opt, properties) | Standalone SCF/DFT calculation CLI/library without GUI overhead. MolForge optionally embeds CalChem via `--features calchem`. |
+| [**MolNova**](https://github.com/yangdw2024/MolNova) | **Pure native Rust GPU molecular & volumetric desktop viewer** (`wgpu` + `egui` + WGSL, zero Python/Electron) | High-FPS native rendering of large trajectories (320k–100M streaming `.mnov`) and volumetric scalar fields. |
 | [**WaveCraft**](https://github.com/yangdw2024/WaveCraft) | **High-performance 3D wavefunction & isosurface renderer** (Rust + React 19 / Three.js WebGL for Multiwfn 3.8) | Deep 3D volumetric orbital, ESP surface, and NCI isosurface visualization. |
 | [**GROMACS-GUI**](https://github.com/yangdw2024/GROMACS-GUI) | **Full-lifecycle PyQt5 GROMACS MD toolkit** (system setup, EM, NVT/NPT, production, solvent evaporation, free energy, trajectory analysis) | End-to-end molecular dynamics simulations and full MD post-processing. MolForge only generates 5 starter `.mdp`/script files and quick pairwise RDF. |
 | [**gaussian-dsh-plugin**](https://github.com/yangdw2024/gaussian-dsh-plugin) | **Dedicated Gaussian DSH plugin/helper** | Specialized Gaussian scripting and job workflows. |
@@ -105,7 +106,7 @@ npm run pack:win
 
 ## 中文简介
 
-**MolForge Studio (`v8.1.0`)** 是一款轻量级分子结构准备、三维检查与本地计算引擎调度工作台（**Electron 35 + React 19 + WebGPU + 纯 Rust 内核**）。
+**MolForge Studio (`v8.2.0`)** 是一款轻量级分子结构准备、三维检查与本地计算引擎调度工作台（**Electron 35 + React 19 + WebGPU + 纯 Rust 内核**）。
 
 - **明确边界**：MolForge 聚焦于「2D 草绘 / 3D 构型检查 / 格式转换 / 输入文件生成与本地 CLI 工具调度」；若需要原生 Rust/CUDA 量子化学求解引擎请使用 [CalChem](https://github.com/yangdw2024/CalChem)，需要高性能三维波函数/等值面渲染请使用 [WaveCraft](https://github.com/yangdw2024/WaveCraft)，需要完整 GROMACS 动力学全流程请使用 [GROMACS-GUI](https://github.com/yangdw2024/GROMACS-GUI)。
 - 原 PyQt6 `v7.4.3` 代码（含 `run_molforge.bat`）已完整归档于 `legacy-v7` 分支与 `v7.4.3` 标签。

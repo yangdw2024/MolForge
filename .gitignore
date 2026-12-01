@@ -9,7 +9,8 @@ MolForge_v8/
 MolForge_Results/
 molforge_studio.egg-info/
 *.egg-info/
-data/
+/data/
+!molforge-core/crates/molforge-core/src/data/
 def2-universal-jkfit/
 tools/
 

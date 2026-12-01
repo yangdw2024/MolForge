@@ -7,6 +7,20 @@ on:
     branches: [master, main]
 
 jobs:
+  rust-core-checks:
+    name: Rust Core Tests (molforge-core)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: molforge-core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "molforge-core -> target"
+      - run: cargo test --workspace --locked
+
   desktop-checks:
     name: Desktop Typecheck, Lint & Unit Tests
     runs-on: ubuntu-latest
