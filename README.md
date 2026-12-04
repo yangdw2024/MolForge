@@ -13,6 +13,12 @@ MolForge Studio (`v0.9.0`) is a lightweight desktop workbench focused on the pra
 
 ---
 
+## 15-Second Workflow Demo
+
+![MolForge Studio 15-Second AI-Native Workflow Walkthrough](./docs/assets/molforge_demo_workflow.gif)
+
+*End-to-end closed loop: 2D/3D structure prep → 118-element builder → WebGPU 3D inspection → Tight-Binding / Multiwfn analysis → local engine orchestration → verifiable `molforge.provenance.v1` bundle export.*
+
 ## Screenshots
 
 | 2D Chemical Sketcher + Synchronized WebGPU 3D Viewport | Analysis Workbench (Multiwfn NCI/RDG & Frontier MO Ladder) |

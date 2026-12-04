@@ -57,6 +57,38 @@ jobs:
       - run: npm run lint
       - run: npm test
 
+  cross-platform-smoke:
+    name: Cross-Platform Cold-Start Smoke (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: molforge-core
+          key: smoke-${{ matrix.os }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install & Build Desktop Production Bundle
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run build
+      - name: Run Clean-Room End-to-End Acceptance Closed Loop
+        run: python scripts/verify_acceptance.py
+
   package-validation:
     name: Validate PyPI & npm Distribution Packages
     runs-on: ubuntu-latest

@@ -111,7 +111,35 @@ def run_live_server_checks(server_bin: Path) -> dict[str, Any]:
         chem_ok = bool(chem.get("ok") and chem.get("validation", {}).get("valid") and chem.get("sync_2d_3d", {}).get("consistent"))
         results["checks"]["chemistry_validate"] = {"ok": chem_ok, "valid": chem.get("validation", {}).get("valid")}
 
-        # 2. Provenance Bundle export + validation round-trip
+        # 2. Core-First 3D orientation
+        ori = http_json(f"{base}/api/geometry/orient", {})
+        ori_ok = bool(ori.get("ok") and ori.get("orientation", {}).get("rotation_3x3"))
+        results["checks"]["geometry_orient"] = {
+            "ok": ori_ok,
+            "axis_used": ori.get("orientation", {}).get("axis_used"),
+        }
+
+        # 3. Generate Gaussian GJF input
+        gjf_res = http_json(
+            f"{base}/api/qc/export_input",
+            {"format": "gjf", "method": "B3LYP", "basis": "6-31G(d)", "optimize": True},
+        )
+        gjf_txt = gjf_res.get("content", "") or gjf_res.get("text", "")
+        results["checks"]["qc_input_generation"] = {
+            "ok": bool(gjf_res.get("ok") and "B3LYP" in gjf_txt and "6-31G(d)" in gjf_txt),
+            "bytes": len(gjf_txt),
+        }
+
+        # 4. Run built-in zero-dependency QC engine (Tight-Binding SCF / HOMO-LUMO gap)
+        tb = http_json(f"{base}/api/qc/tight_binding", {})
+        tb_gap = tb.get("gap_ev") if tb.get("gap_ev") is not None else tb.get("result", {}).get("gap_ev")
+        tb_ok = bool(tb_gap is not None and float(tb_gap) > 0.0)
+        results["checks"]["builtin_qc_tight_binding"] = {
+            "ok": tb_ok,
+            "gap_ev": tb_gap,
+        }
+
+        # 5. Provenance Bundle export + validation round-trip
         with tempfile.TemporaryDirectory(prefix="molforge_accept_") as tmpdir:
             prov_exp = http_json(
                 f"{base}/api/provenance/export",
@@ -130,7 +158,7 @@ def run_live_server_checks(server_bin: Path) -> dict[str, Any]:
                 "errors": prov_val.get("errors", []),
             }
 
-        # 3. External engine auto-detection & honest capability matrix
+        # 6. External engine auto-detection & honest capability matrix
         diag = http_json(f"{base}/api/engines/diagnose")
         engines = diag.get("diagnostics", [])
         engine_matrix = {
