@@ -1085,13 +1085,15 @@ fn handle_request(
                 bonds: spec.bonds.clone(),
             }) {
                 Ok(_) => {
-                    if attach && attach_target.is_some() && st.bus.mol.atoms.len() > prev_atoms_count {
-                        let new_anchor = st.bus.mol.atoms[prev_atoms_count].id;
-                        let _ = st.bus.execute(EditCommand::AddBond {
-                            a: attach_target.unwrap(),
-                            b: new_anchor,
-                            order: 1,
-                        });
+                    if attach && st.bus.mol.atoms.len() > prev_atoms_count {
+                        if let Some(target_id) = attach_target {
+                            let new_anchor = st.bus.mol.atoms[prev_atoms_count].id;
+                            let _ = st.bus.execute(EditCommand::AddBond {
+                                a: target_id,
+                                b: new_anchor,
+                                order: 1,
+                            });
+                        }
                     }
                     json_response(200, &json!({
                         "ok": true,
@@ -1443,9 +1445,7 @@ fn handle_request(
                 .or_else(|| body["dt"].as_f64())
                 .unwrap_or(0.002);
             let temp_k = body["temp_k"].as_f64().unwrap_or(300.0);
-            let minim_mdp = format!(
-                "; MolForge Studio Energy Minimization\nintegrator  = steep\nemtol       = 1000.0\nemstep      = 0.01\nnsteps      = 50000\n"
-            );
+            let minim_mdp = "; MolForge Studio Energy Minimization\nintegrator  = steep\nemtol       = 1000.0\nemstep      = 0.01\nnsteps      = 50000\n".to_string();
             let nvt_mdp = engines::generate_gromacs_mdp("nvt", 50000, dt, temp_k);
             let npt_mdp = engines::generate_gromacs_mdp("npt", 50000, dt, temp_k);
             let md_mdp = engines::generate_gromacs_mdp("npt", nsteps, dt, temp_k);

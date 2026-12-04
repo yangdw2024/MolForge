@@ -32,21 +32,19 @@ pub fn discover_python() -> Option<PathBuf> {
         }
     }
 
-    let dev_venv = Path::new(r"E:\YDW\Trae_Chemdraw\molforge-webengine\python.exe");
-    if dev_venv.is_file() {
-        return Some(dev_venv.to_path_buf());
-    }
-
-    let conda_venv = Path::new(r"D:\YDW\Trae_Gromacs\miniconda3\envs\molforge-webengine\python.exe");
-    if conda_venv.is_file() {
-        return Some(conda_venv.to_path_buf());
-    }
-
     if let Ok(path_var) = std::env::var("PATH") {
-        for seg in path_var.split(';') {
-            let p = Path::new(seg).join("python.exe");
-            if p.is_file() {
-                return Some(p);
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        let exe_names: &[&str] = if cfg!(windows) {
+            &["python.exe", "python3.exe"]
+        } else {
+            &["python3", "python"]
+        };
+        for seg in path_var.split(sep) {
+            for name in exe_names {
+                let p = Path::new(seg).join(name);
+                if p.is_file() {
+                    return Some(p);
+                }
             }
         }
     }

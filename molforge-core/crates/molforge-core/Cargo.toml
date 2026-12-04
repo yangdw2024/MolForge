@@ -7,7 +7,7 @@ description = "MolForge native scientific core: molecule model, undoable edits, 
 
 [features]
 default = []
-# Pure-Rust CalChem quantum chemistry (pinned Git tag dependency on yangdw2024/CalChem).
+# Pure-Rust CalChem quantum chemistry (pinned Git tag; override locally via untracked .cargo/config.toml [patch]).
 calchem = [
     "dep:calchem-model",
     "dep:calchem-basis",

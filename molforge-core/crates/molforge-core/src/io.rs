@@ -206,8 +206,8 @@ pub fn parse_pdb(text: &str, name: &str) -> Result<Molecule> {
                 serial_to_id.insert(serial, atom.id);
             }
             mol.atoms.push(atom);
-        } else if line.starts_with("CONECT") {
-            let nums: Vec<u32> = line[6..]
+        } else if let Some(rest) = line.strip_prefix("CONECT") {
+            let nums: Vec<u32> = rest
                 .split_whitespace()
                 .filter_map(|s| s.parse::<u32>().ok())
                 .collect();
@@ -660,8 +660,340 @@ pub fn parse_fchk(text: &str, name: &str) -> Result<Molecule> {
     Ok(mol)
 }
 
+/// Parse TRIPOS `.mol2` file (atoms, bonds, bond orders, and aromaticity).
+pub fn parse_mol2(text: &str, name: &str) -> Result<Molecule> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut section = "";
+    let mut title = String::new();
+    let mut title_read = false;
+    let mut mol = Molecule::new(if name.is_empty() { "MOL2 Molecule" } else { name });
+    let mut id_map: HashMap<usize, u32> = HashMap::new();
+
+    for raw in lines {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with("@<TRIPOS>") {
+            section = line;
+            continue;
+        }
+        match section {
+            "@<TRIPOS>MOLECULE" => {
+                if !title_read {
+                    title = line.to_string();
+                    title_read = true;
+                }
+            }
+            "@<TRIPOS>ATOM" => {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() < 6 {
+                    continue;
+                }
+                let Ok(mol2_id) = parts[0].parse::<usize>() else {
+                    continue;
+                };
+                let (Ok(x), Ok(y), Ok(zc)) = (
+                    parts[2].parse::<f64>(),
+                    parts[3].parse::<f64>(),
+                    parts[4].parse::<f64>(),
+                ) else {
+                    continue;
+                };
+                let sym_raw = parts[5].split('.').next().unwrap_or(parts[5]);
+                let z = elements::by_symbol(sym_raw)
+                    .or_else(|| {
+                        let clean: String = parts[1]
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphabetic())
+                            .collect();
+                        elements::by_symbol(&clean)
+                    })
+                    .map(|e| e.z)
+                    .unwrap_or(6);
+                let mut atom = mol.alloc_atom(z, [x, y, zc], [x, y]);
+                if parts[5].ends_with(".ar") {
+                    atom.aromatic = true;
+                }
+                if parts.len() >= 9 {
+                    if let Ok(q) = parts[8].parse::<f64>() {
+                        if (q - q.round()).abs() < 1e-3 && q.abs() >= 0.99 {
+                            atom.charge = q.round().clamp(-8.0, 8.0) as i8;
+                        }
+                    }
+                }
+                id_map.insert(mol2_id, atom.id);
+                mol.atoms.push(atom);
+            }
+            "@<TRIPOS>BOND" => {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() < 4 {
+                    continue;
+                }
+                let (Ok(a_idx), Ok(b_idx)) = (parts[1].parse::<usize>(), parts[2].parse::<usize>())
+                else {
+                    continue;
+                };
+                if let (Some(&aid), Some(&bid)) = (id_map.get(&a_idx), id_map.get(&b_idx)) {
+                    let bt = parts[3].to_ascii_lowercase();
+                    let (order, aromatic) = match bt.as_str() {
+                        "2" => (2, false),
+                        "3" => (3, false),
+                        "ar" => (1, true),
+                        _ => (1, false),
+                    };
+                    let bond = mol.alloc_bond(aid, bid, order, aromatic);
+                    mol.bonds.push(bond);
+                }
+            }
+            _ => {}
+        }
+    }
+    if mol.atoms.is_empty() {
+        return Err(CoreError::Parse("no valid atoms found in MOL2".into()));
+    }
+    if name.is_empty() && !title.is_empty() {
+        mol.name = title;
+    }
+    mol.reindex();
+    mol.has_3d = mol.atoms.iter().any(|a| a.pos[2].abs() > 1e-4) || !mol.atoms.is_empty();
+    mol.has_2d = true;
+    Ok(mol)
+}
+
+/// Write TRIPOS `.mol2` format preserving bond orders, aromaticity, and formal charges.
+pub fn write_mol2(mol: &Molecule) -> String {
+    let mut out = String::new();
+    let mut id_to_1based: HashMap<u32, usize> = HashMap::with_capacity(mol.atoms.len());
+    out.push_str("@<TRIPOS>MOLECULE\n");
+    out.push_str(if mol.name.is_empty() {
+        "MolForge"
+    } else {
+        &mol.name
+    });
+    out.push('\n');
+    out.push_str(&format!(" {} {} 0 0 0\n", mol.atoms.len(), mol.bonds.len()));
+    out.push_str("SMALL\nUSER_CHARGES\n\n");
+    out.push_str("@<TRIPOS>ATOM\n");
+    for (idx, a) in mol.atoms.iter().enumerate() {
+        let num = idx + 1;
+        id_to_1based.insert(a.id, num);
+        let sym = a.symbol();
+        let sybyl = if a.aromatic && matches!(a.z, 6 | 7) {
+            format!("{sym}.ar")
+        } else {
+            sym.to_string()
+        };
+        out.push_str(&format!(
+            "{:>7} {:<8} {:>10.4} {:>10.4} {:>10.4} {:<8} 1 LIG {:>8.4}\n",
+            num,
+            format!("{sym}{num}"),
+            a.pos[0],
+            a.pos[1],
+            a.pos[2],
+            sybyl,
+            a.charge as f64
+        ));
+    }
+    out.push_str("@<TRIPOS>BOND\n");
+    for (idx, b) in mol.bonds.iter().enumerate() {
+        if let (Some(&ia), Some(&ib)) = (id_to_1based.get(&b.a), id_to_1based.get(&b.b)) {
+            let btype = if b.aromatic {
+                "ar".to_string()
+            } else {
+                b.order.clamp(1, 3).to_string()
+            };
+            out.push_str(&format!("{:>6} {:>5} {:>5} {}\n", idx + 1, ia, ib, btype));
+        }
+    }
+    out
+}
+
+/// Parse VASP 5 `POSCAR` / `CONTCAR` periodic structure (Direct or Cartesian coordinates).
+pub fn parse_poscar(text: &str, name: &str) -> Result<Molecule> {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() < 8 {
+        return Err(CoreError::Parse("POSCAR too short".into()));
+    }
+    let comment = lines[0].trim();
+    let scale: f64 = lines[1]
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| CoreError::Parse("missing POSCAR scale factor".into()))?
+        .parse()
+        .map_err(|_| CoreError::Parse("invalid POSCAR scale factor".into()))?;
+
+    let mut lat = [[0.0_f64; 3]; 3];
+    for r in 0..3 {
+        let parts: Vec<&str> = lines[2 + r].split_whitespace().collect();
+        if parts.len() < 3 {
+            return Err(CoreError::Parse(format!("invalid POSCAR lattice row {}", r + 1)));
+        }
+        for c in 0..3 {
+            lat[r][c] = parts[c]
+                .parse::<f64>()
+                .map_err(|_| CoreError::Parse("invalid POSCAR lattice component".into()))?
+                * scale;
+        }
+    }
+
+    let species: Vec<&str> = lines[5].split_whitespace().collect();
+    let counts: Vec<usize> = lines[6]
+        .split_whitespace()
+        .map(|s| s.parse::<usize>())
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|_| CoreError::Parse("POSCAR line 7 must contain atom counts (VASP 5 format)".into()))?;
+    if species.len() != counts.len() || species.is_empty() {
+        return Err(CoreError::Parse("POSCAR species/count mismatch".into()));
+    }
+
+    let mut idx = 7usize;
+    if idx < lines.len() && lines[idx].trim_start().to_ascii_lowercase().starts_with('s') {
+        // Skip Selective dynamics line
+        idx += 1;
+    }
+    if idx >= lines.len() {
+        return Err(CoreError::Parse("POSCAR missing coordinate mode line".into()));
+    }
+    let mode = lines[idx].trim_start().to_ascii_lowercase();
+    let is_direct = mode.starts_with('d');
+    let is_cart = mode.starts_with('c') || mode.starts_with('k');
+    if !is_direct && !is_cart {
+        return Err(CoreError::Parse(format!(
+            "unsupported POSCAR coordinate mode: {}",
+            lines[idx].trim()
+        )));
+    }
+    idx += 1;
+
+    let mut mol = Molecule::new(if !name.is_empty() {
+        name
+    } else if !comment.is_empty() {
+        comment
+    } else {
+        "POSCAR Structure"
+    });
+
+    // Compute Cell parameters (a, b, c, alpha, beta, gamma) from lattice row vectors
+    let vlen = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let vdot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let la = vlen(lat[0]);
+    let lb = vlen(lat[1]);
+    let lc = vlen(lat[2]);
+    if la > 1e-6 && lb > 1e-6 && lc > 1e-6 {
+        let alpha = (vdot(lat[1], lat[2]) / (lb * lc)).clamp(-1.0, 1.0).acos().to_degrees();
+        let beta = (vdot(lat[0], lat[2]) / (la * lc)).clamp(-1.0, 1.0).acos().to_degrees();
+        let gamma = (vdot(lat[0], lat[1]) / (la * lb)).clamp(-1.0, 1.0).acos().to_degrees();
+        mol.cell = Some(Cell {
+            a: la,
+            b: lb,
+            c: lc,
+            alpha,
+            beta,
+            gamma,
+            space_group: "P1".into(),
+        });
+    }
+
+    for (sym, count) in species.iter().zip(counts.iter()) {
+        let z = elements::by_symbol(sym)
+            .map(|e| e.z)
+            .ok_or_else(|| CoreError::UnknownElement((*sym).to_string()))?;
+        for _ in 0..*count {
+            if idx >= lines.len() {
+                return Err(CoreError::Parse("unexpected EOF in POSCAR coordinates".into()));
+            }
+            let parts: Vec<&str> = lines[idx].split_whitespace().collect();
+            idx += 1;
+            if parts.len() < 3 {
+                return Err(CoreError::Parse("invalid POSCAR coordinate line".into()));
+            }
+            let u: f64 = parts[0]
+                .parse()
+                .map_err(|_| CoreError::Parse("invalid POSCAR x".into()))?;
+            let v: f64 = parts[1]
+                .parse()
+                .map_err(|_| CoreError::Parse("invalid POSCAR y".into()))?;
+            let w: f64 = parts[2]
+                .parse()
+                .map_err(|_| CoreError::Parse("invalid POSCAR z".into()))?;
+            let pos = if is_direct {
+                [
+                    u * lat[0][0] + v * lat[1][0] + w * lat[2][0],
+                    u * lat[0][1] + v * lat[1][1] + w * lat[2][1],
+                    u * lat[0][2] + v * lat[1][2] + w * lat[2][2],
+                ]
+            } else {
+                [u * scale, v * scale, w * scale]
+            };
+            let atom = mol.alloc_atom(z, pos, [pos[0], pos[1]]);
+            mol.atoms.push(atom);
+        }
+    }
+
+    mol.reindex();
+    mol.has_3d = true;
+    mol.has_2d = true;
+    if mol.atoms.len() <= 50_000 {
+        infer_bonds_spatial(&mut mol);
+    }
+    Ok(mol)
+}
+
+/// Write VASP 5 `POSCAR` (Cartesian coordinates, preserving unit cell if set or auto-padding 10 Å box).
+pub fn write_poscar(mol: &Molecule) -> String {
+    let mut out = String::new();
+    out.push_str(if mol.name.is_empty() {
+        "MolForge POSCAR"
+    } else {
+        &mol.name
+    });
+    out.push_str("\n1.0\n");
+
+    let lat = mol
+        .cell
+        .as_ref()
+        .and_then(|c| c.matrix())
+        .unwrap_or([[20.0, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 0.0, 20.0]]);
+    for row in &lat {
+        out.push_str(&format!(
+            "  {:>16.10}  {:>16.10}  {:>16.10}\n",
+            row[0], row[1], row[2]
+        ));
+    }
+
+    // Group atoms by element in order of first appearance
+    let mut order_syms: Vec<&'static str> = Vec::new();
+    let mut groups: HashMap<&'static str, Vec<[f64; 3]>> = HashMap::new();
+    for a in &mol.atoms {
+        let s = a.symbol();
+        if !groups.contains_key(s) {
+            order_syms.push(s);
+        }
+        groups.entry(s).or_default().push(a.pos);
+    }
+    out.push_str(&format!("  {}\n", order_syms.join(" ")));
+    let counts: Vec<String> = order_syms
+        .iter()
+        .map(|s| groups[s].len().to_string())
+        .collect();
+    out.push_str(&format!("  {}\n", counts.join(" ")));
+    out.push_str("Cartesian\n");
+    for s in &order_syms {
+        for p in &groups[s] {
+            out.push_str(&format!("  {:>16.10}  {:>16.10}  {:>16.10}\n", p[0], p[1], p[2]));
+        }
+    }
+    out
+}
+
 pub fn open_by_extension(path: &str, content: &[u8]) -> Result<Molecule> {
     let lower = path.to_ascii_lowercase();
+    let fname = std::path::Path::new(path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let stem = std::path::Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -675,6 +1007,10 @@ pub fn open_by_extension(path: &str, content: &[u8]) -> Result<Molecule> {
             parse_pdb(&text, stem)?
         } else if lower.ends_with(".mol") || lower.ends_with(".sdf") {
             parse_mol_v2000(&text, stem)?
+        } else if lower.ends_with(".mol2") {
+            parse_mol2(&text, stem)?
+        } else if lower.ends_with(".vasp") || fname == "poscar" || fname == "contcar" || lower.ends_with(".poscar") {
+            parse_poscar(&text, stem)?
         } else if lower.ends_with(".fchk") || lower.ends_with(".fch") {
             parse_fchk(&text, stem)?
         } else if lower.ends_with(".gjf") || lower.ends_with(".com") {

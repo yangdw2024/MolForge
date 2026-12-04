@@ -241,9 +241,9 @@ impl Molecule {
         }
         let mut s = [0.0; 3];
         for a in &self.atoms {
-            for k in 0..3 {
-                s[k] += a.pos[k];
-            }
+            s[0] += a.pos[0];
+            s[1] += a.pos[1];
+            s[2] += a.pos[2];
         }
         let n = self.atoms.len() as f64;
         [s[0] / n, s[1] / n, s[2] / n]

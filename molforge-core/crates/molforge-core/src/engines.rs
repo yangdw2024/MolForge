@@ -99,13 +99,14 @@ pub fn probe_all(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineSt
         },
     ];
 
-    let externals: &[(&str, &str, &[&str], &[&str], &[&str], &str)] = &[
+    type ExternalSpec<'a> = (&'a str, &'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], &'a str);
+    let externals: &[ExternalSpec<'_>] = &[
         (
             "orca",
             "ORCA",
             &["orca"],
-            &["MOLFORGE_ORCA_PATH"],
-            &[r"E:\ORCA\software\ORCA6.1.1\orca.exe", r"D:\ORCA\orca.exe"],
+            &["MOLFORGE_ORCA_PATH", "ORCA_HOME"],
+            &[],
             "从头算 / DFT 量子化学引擎",
         ),
         (
@@ -113,19 +114,15 @@ pub fn probe_all(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineSt
             "Gaussian 16 (g16)",
             &["g16", "g09"],
             &["MOLFORGE_GAUSSIAN_PATH", "GAUSS_EXEDIR"],
-            &[r"D:\G16W\g16.exe", r"E:\G16W\g16.exe"],
+            &[],
             "Gaussian 电子结构引擎",
         ),
         (
             "xtb",
             "GFN2-xTB (xtb)",
             &["xtb"],
-            &["MOLFORGE_XTB_PATH"],
-            &[
-                r"E:\ORCA\software\ORCA6.1.1\xtb-6.7.1pre\xtb.exe",
-                r"D:\YDW\Trae_Gromacs\miniconda3\envs\molforge-webengine\Library\bin\xtb.exe",
-                r"E:\xtb\bin\xtb.exe",
-            ],
+            &["MOLFORGE_XTB_PATH", "XTBHOME"],
+            &[],
             "半经验紧束缚与结构优化",
         ),
         (
@@ -133,10 +130,7 @@ pub fn probe_all(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineSt
             "Multiwfn 3.8",
             &["Multiwfn", "multiwfn"],
             &["MOLFORGE_MULTIWFN_PATH", "Multiwfnpath"],
-            &[
-                r"D:\Multiwfn\Multiwfn_3.8_bin_Win64\Multiwfn.exe",
-                r"E:\Multiwfn\Multiwfn.exe",
-            ],
+            &[],
             "波函数与实空间电子密度分析",
         ),
         (
@@ -144,12 +138,7 @@ pub fn probe_all(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineSt
             "GROMACS (gmx)",
             &["gmx", "gmx_mpi"],
             &["MOLFORGE_GROMACS_PATH", "GMXBIN"],
-            &[
-                r"D:\YDW\Trae_Gromacs\release_package\GROMACS_GUI_v4.3.0_AVX2_CPU\gromacs\gromacs-2026.1-AVX2-CPU\bin\gmx.exe",
-                r"D:\YDW\Trae_Gromacs\gromacs\gromacs-2026.3-AVX512-CUDA-sm120-final2\bin\gmx.exe",
-                r"D:\GROMACS\bin\gmx.exe",
-                r"E:\GROMACS\bin\gmx.exe",
-            ],
+            &[],
             "分子动力学模拟引擎",
         ),
         (
@@ -157,7 +146,7 @@ pub fn probe_all(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineSt
             "VMD 1.9.4",
             &["vmd"],
             &["MOLFORGE_VMD_PATH"],
-            &[r"D:\VMD\vmd.exe", r"E:\VMD\vmd.exe"],
+            &[],
             "轨迹与生物大分子可视化",
         ),
         (
@@ -208,49 +197,13 @@ pub fn probe_all(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineSt
 
 pub fn find_engine_path(id: &str, paths: &EnginePaths) -> Option<PathBuf> {
     let lower = id.trim().to_ascii_lowercase();
-    let externals: &[(&str, &[&str], &[&str], &[&str])] = &[
-        (
-            "orca",
-            &["orca"],
-            &["MOLFORGE_ORCA_PATH"],
-            &[r"E:\ORCA\software\ORCA6.1.1\orca.exe", r"D:\ORCA\orca.exe"],
-        ),
-        (
-            "gaussian",
-            &["g16", "g09"],
-            &["MOLFORGE_GAUSSIAN_PATH", "GAUSS_EXEDIR"],
-            &[r"D:\G16W\g16.exe", r"E:\G16W\g16.exe"],
-        ),
-        (
-            "xtb",
-            &["xtb"],
-            &["MOLFORGE_XTB_PATH"],
-            &[
-                r"E:\ORCA\software\ORCA6.1.1\xtb-6.7.1pre\xtb.exe",
-                r"D:\YDW\Trae_Gromacs\miniconda3\envs\molforge-webengine\Library\bin\xtb.exe",
-                r"E:\xtb\bin\xtb.exe",
-            ],
-        ),
-        (
-            "multiwfn",
-            &["Multiwfn", "multiwfn"],
-            &["MOLFORGE_MULTIWFN_PATH", "Multiwfnpath"],
-            &[
-                r"D:\Multiwfn\Multiwfn_3.8_bin_Win64\Multiwfn.exe",
-                r"E:\Multiwfn\Multiwfn.exe",
-            ],
-        ),
-        (
-            "gromacs",
-            &["gmx", "gmx_mpi"],
-            &["MOLFORGE_GROMACS_PATH", "GMXBIN"],
-            &[
-                r"D:\YDW\Trae_Gromacs\release_package\GROMACS_GUI_v4.3.0_AVX2_CPU\gromacs\gromacs-2026.1-AVX2-CPU\bin\gmx.exe",
-                r"D:\YDW\Trae_Gromacs\gromacs\gromacs-2026.3-AVX512-CUDA-sm120-final2\bin\gmx.exe",
-                r"D:\GROMACS\bin\gmx.exe",
-                r"E:\GROMACS\bin\gmx.exe",
-            ],
-        ),
+    type EngineLookupSpec<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str]);
+    let externals: &[EngineLookupSpec<'_>] = &[
+        ("orca", &["orca"], &["MOLFORGE_ORCA_PATH", "ORCA_HOME"], &[]),
+        ("gaussian", &["g16", "g09"], &["MOLFORGE_GAUSSIAN_PATH", "GAUSS_EXEDIR"], &[]),
+        ("xtb", &["xtb"], &["MOLFORGE_XTB_PATH", "XTBHOME"], &[]),
+        ("multiwfn", &["Multiwfn", "multiwfn"], &["MOLFORGE_MULTIWFN_PATH", "Multiwfnpath"], &[]),
+        ("gromacs", &["gmx", "gmx_mpi"], &["MOLFORGE_GROMACS_PATH", "GMXBIN"], &[]),
     ];
 
     for &(eid, cands, envs, fallbacks) in externals {
@@ -278,12 +231,12 @@ pub struct ExternalRunOutput {
     pub timed_out: bool,
 }
 
-/// 计算临时工作目录：默认 D 盘（NVMe SSD），可用 MOLFORGE_SCRATCH_DIR 覆盖；
-/// 遵守本机磁盘约束——活跃计算/临时文件不落 C 盘。
+/// Scratch working directory: respects `MOLFORGE_SCRATCH_DIR`, falling back to OS temp dir.
 fn scratch_workdir(tag: &str, doc_id: &str) -> PathBuf {
     let base = std::env::var("MOLFORGE_SCRATCH_DIR")
-        .unwrap_or_else(|_| r"D:\YDW\MolForge_Scratch".to_string());
-    PathBuf::from(base).join(format!("molforge_{tag}_{doc_id}"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir().join("molforge_scratch"));
+    base.join(format!("molforge_{tag}_{doc_id}"))
 }
 
 /// 带超时护栏的外部进程执行：超过 secs 秒 kill 并标记 timed_out，绝不假完成。
@@ -334,12 +287,8 @@ pub fn run_xtb_native(
 ) -> Result<ExternalRunOutput> {
     let exe = find_executable(
         &["xtb"],
-        &["MOLFORGE_XTB_PATH"],
-        &[
-            r"E:\ORCA\software\ORCA6.1.1\xtb-6.7.1pre\xtb.exe",
-            r"D:\YDW\Trae_Gromacs\miniconda3\envs\molforge-webengine\Library\bin\xtb.exe",
-            r"E:\xtb\bin\xtb.exe",
-        ],
+        &["MOLFORGE_XTB_PATH", "XTBHOME"],
+        &[],
         paths.overrides.get("xtb").map(|s| s.as_str()),
     )
     .ok_or_else(|| CoreError::External("xtb executable not found".into()))?;
@@ -830,6 +779,7 @@ pub fn run_multiwfn_native(
 
 /// 真实外部量化引擎执行（ORCA / Gaussian / xTB），带超时护栏与能量解析。
 /// 绝不返回假 completed：引擎缺失返回 Err，超时标记 timed_out，失败保留真实 exit_code。
+#[allow(clippy::too_many_arguments)]
 pub fn run_external_native(
     mol: &Molecule,
     engine: &str,
@@ -1042,13 +992,13 @@ pub fn compute_pairwise_rdf(mol: &Molecule, r_max: f64, n_bins: usize) -> Result
     let mut peak_idx = 0usize;
     let mut peak_val = -1.0_f64;
 
-    for i in 0..bins {
+    for (i, &cnt) in counts.iter().enumerate() {
         let r0 = r_min + (i as f64) * dr;
         let r1 = r0 + dr;
         let r_mid = 0.5 * (r0 + r1);
         let shell_vol = (4.0 / 3.0) * std::f64::consts::PI * (r1.powi(3) - r0.powi(3));
-        let g = (counts[i] as f64) / (shell_vol * rho_pair + 1e-12);
-        cum_pairs += counts[i];
+        let g = (cnt as f64) / (shell_vol * rho_pair + 1e-12);
+        cum_pairs += cnt;
         let coord = (2.0 * cum_pairs as f64) / (n as f64);
         if g > peak_val {
             peak_val = g;

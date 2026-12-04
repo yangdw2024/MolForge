@@ -1,0 +1,6 @@
+# Keep GitHub Linguist language statistics focused on MolForge's core Rust + TypeScript codebase.
+docs/** linguist-documentation
+build_delivery_v7_4.py linguist-generated
+desktop/package-lock.json linguist-generated
+molforge-core/Cargo.lock linguist-generated
+*.json linguist-generated

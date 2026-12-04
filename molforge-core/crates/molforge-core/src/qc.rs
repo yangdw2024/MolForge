@@ -97,7 +97,7 @@ pub fn run_tight_binding(mol: &Molecule) -> Result<TightBindingResult> {
         let is_pi_elem = matches!(a.z, 5 | 6 | 7 | 8 | 15 | 16);
         let d = deg.get(&a.id).copied().unwrap_or(0);
         let conj = a.aromatic || has_double_or_arom.get(&a.id).copied().unwrap_or(false);
-        if is_pi_elem && (conj || (a.z == 6 && d <= 3 && d >= 2)) {
+        if is_pi_elem && (conj || (a.z == 6 && (2..=3).contains(&d))) {
             pi_atoms.push(idx);
         }
     }
@@ -231,6 +231,7 @@ pub fn run_tight_binding(mol: &Molecule) -> Result<TightBindingResult> {
     })
 }
 
+#[allow(clippy::needless_range_loop)]
 fn jacobi_symmetric_nxn(mut a: Vec<Vec<f64>>) -> (Vec<f64>, Vec<Vec<f64>>) {
     let n = a.len();
     let mut v = vec![vec![0.0_f64; n]; n];
@@ -323,14 +324,14 @@ pub fn parse_qc_log(text: &str) -> Result<ParsedQcLog> {
                     total_energy = Some(e);
                 }
             }
-        } else if trimmed.starts_with("Alpha  occ. eigenvalues --") {
-            for tok in trimmed["Alpha  occ. eigenvalues --".len()..].split_whitespace() {
+        } else if let Some(rest) = trimmed.strip_prefix("Alpha  occ. eigenvalues --") {
+            for tok in rest.split_whitespace() {
                 if let Ok(v) = tok.parse::<f64>() {
                     alpha_occ.push(v);
                 }
             }
-        } else if trimmed.starts_with("Alpha virt. eigenvalues --") {
-            for tok in trimmed["Alpha virt. eigenvalues --".len()..].split_whitespace() {
+        } else if let Some(rest) = trimmed.strip_prefix("Alpha virt. eigenvalues --") {
+            for tok in rest.split_whitespace() {
                 if let Ok(v) = tok.parse::<f64>() {
                     alpha_virt.push(v);
                 }

@@ -8,7 +8,24 @@ on:
 
 jobs:
   rust-core-checks:
-    name: Rust Core Tests (molforge-core)
+    name: Rust Core Tests & Clippy
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: molforge-core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: molforge-core
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  rust-calchem-feature-check:
+    name: Rust Core Optional CalChem Feature Check
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -18,8 +35,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "molforge-core -> target"
-      - run: cargo test --workspace --locked
+          workspaces: molforge-core
+          key: calchem-feature
+      - run: cargo check -p molforge-core --features calchem
 
   desktop-checks:
     name: Desktop Typecheck, Lint & Unit Tests
@@ -52,6 +70,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Validate npm package contents
+      - run: npm pack --dry-run
         working-directory: npm
-        run: npm pack --dry-run

@@ -120,9 +120,9 @@ pub fn analyze_geometry_shape(mol: &Molecule) -> String {
             }
         }
     }
-    for i in 0..3 {
-        for j in 0..3 {
-            cov[i][j] *= inv_n;
+    for row in &mut cov {
+        for val in row {
+            *val *= inv_n;
         }
     }
 

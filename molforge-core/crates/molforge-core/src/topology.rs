@@ -944,8 +944,8 @@ fn core_subgraph_mcs(
 
         // Collect feasible target candidates connected consistently with already mapped vertices
         let mut cands = Vec::new();
-        for tu in 0..st.nt {
-            if used_t[tu] {
+        for (tu, &is_used) in used_t.iter().enumerate().take(st.nt) {
+            if is_used {
                 continue;
             }
             let tz = st.tgt_mol.atoms[st.tgt_core[tu]].z;
@@ -1124,7 +1124,7 @@ mod tests {
         let sz = deg_z.to_radians().sin();
         let cx = deg_x.to_radians().cos();
         let sx = deg_x.to_radians().sin();
-        let mut out = Molecule::new(&format!("{}_rot", src.name));
+        let mut out = Molecule::new(format!("{}_rot", src.name));
         let mut idxs: Vec<usize> = (0..src.atoms.len()).collect();
         if reverse_order {
             idxs.reverse();

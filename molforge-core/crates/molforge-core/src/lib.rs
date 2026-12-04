@@ -7,6 +7,7 @@
 //! Python worker for RDKit/cclib/MDAnalysis extensions.
 
 pub mod binary;
+pub mod chemistry;
 pub mod commands;
 pub mod delivery;
 pub mod elements;

@@ -7,7 +7,9 @@
 [![PyPI](https://img.shields.io/pypi/v/molforge-studio)](https://pypi.org/project/molforge-studio/)
 [![npm](https://img.shields.io/npm/v/@yangdw2024/molforge)](https://www.npmjs.com/package/@yangdw2024/molforge)
 
-MolForge Studio (`v8.2.0`) is a lightweight desktop workbench focused on the practical front-half and orchestration steps of computational chemistry: drawing 2D molecules, inspecting synchronized 3D geometries via WebGPU, measuring internal coordinates, converting formats, preparing quantum-chemistry/MD input files, and dispatching local CLI calculations with clean provenance.
+MolForge Studio (`v0.9.0`) is a lightweight desktop workbench focused on the practical front-half and orchestration steps of computational chemistry: drawing 2D molecules, inspecting synchronized 3D geometries via WebGPU, measuring internal coordinates, converting formats (`XYZ`/`PDB`/`SDF`/`MOL2`/`GJF`/`POSCAR`), preparing quantum-chemistry/MD input files, and dispatching local CLI calculations with clean provenance.
+
+> **Versioning Note:** Starting with `0.9.0`, all crates (`molforge-core`, `molforge-server`), desktop builds, and CLI wrappers follow unified pre-1.0 SemVer. Earlier experimental tags (`v7.4.3`, `v8.1.0`, `v8.2.0`) remain archived in Git history.
 
 ---
 

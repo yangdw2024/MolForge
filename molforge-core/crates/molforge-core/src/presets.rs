@@ -177,6 +177,7 @@ fn ethanol() -> Molecule {
     )
 }
 
+#[allow(clippy::approx_constant)]
 fn caffeine() -> Molecule {
     // 3D heavy-atom + polar/methyl hydrogens geometry (C8H10N4O2, 24 atoms)
     from_spec(

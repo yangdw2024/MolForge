@@ -55,13 +55,14 @@ fn spawn_python_bridge() -> Option<Child> {
         return None;
     }
 
-    let root = PathBuf::from(r"E:\YDW\Trae_Chemdraw");
-    let py = PathBuf::from(r"D:\YDW\Trae_Gromacs\miniconda3\envs\molforge-webengine\python.exe");
-    if !py.is_file() {
-        return None;
-    }
+    let root = std::env::var("MOLFORGE_WORKSPACE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let py = std::env::var("MOLFORGE_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("python"));
     let molforge_dir = root.join("MolForge");
-    let py_path = format!("{};E:\\YDW\\Trae_Gaussian", molforge_dir.display());
+    let py_path = molforge_dir.display().to_string();
     let mut cmd = Command::new(py);
     cmd.args(["-m", "molforge.server.api_bridge", "--port", "18765"])
         .current_dir(&root)

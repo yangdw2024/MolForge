@@ -2,8 +2,10 @@
 """预生成 OSC 砌块真实 3D 坐标 -> Rust FragmentSpec 片段（审计修复 R11）。
 坐标来源：PubChem CanonicalSMILES + RDKit ETKDGv3 + MMFF94 弛豫；C60 嵌入失败时数学截角二十面体兜底。"""
 import json, math, sys
+from pathlib import Path
 
-OUT = r"E:\YDW\Trae_Chemdraw\docs\desktop\fix_20261120\probe\fragments_gen.rs.txt"
+BASE_DIR = Path(__file__).resolve().parent
+OUT = BASE_DIR / "fragments_gen.rs.txt"
 
 SPECS = [
     ("benzene", "Benzene (苯环)", "Aromatic", "c1ccccc1"),
@@ -14,7 +16,7 @@ SPECS = [
 ]
 
 def load_pubchem(name):
-    p = rf"E:\YDW\Trae_Chemdraw\docs\desktop\fix_20261120\probe\pubchem_{name}.json"
+    p = BASE_DIR / f"pubchem_{name}.json"
     with open(p, encoding="utf-8") as f:
         d = json.load(f)
     props = d["PropertyTable"]["Properties"][0]
