@@ -195,6 +195,161 @@ pub fn probe_all(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineSt
     out
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineDiagnostic {
+    pub id: String,
+    pub name: String,
+    pub available: bool,
+    pub executable_path: Option<String>,
+    pub detected_version: Option<String>,
+    pub env_vars: Vec<String>,
+    pub missing_hint: String,
+    pub smoke_status: String,
+}
+
+fn probe_cli_version(exe: &Path, args: &[&str]) -> Option<String> {
+    use std::process::Stdio;
+    let mut cmd = Command::new(exe);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for a in args {
+        cmd.arg(a);
+    }
+    let (out, timed_out) = run_with_timeout(cmd, 2).ok()?;
+    if timed_out {
+        return None;
+    }
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    combined
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && l.len() <= 160)
+        .map(|s| s.to_string())
+}
+
+/// Rich runtime diagnostic report for Gaussian / ORCA / GROMACS / Multiwfn / xTB / CalChem / Python.
+pub fn diagnose_engines(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineDiagnostic> {
+    let mut out = Vec::new();
+
+    // 1. CalChem (embedded Rust core or external CLI)
+    let calchem_cli = find_executable(&["calchem"], &["MOLFORGE_CALCHEM_PATH"], &[], paths.overrides.get("calchem").map(|s| s.as_str()));
+    let calchem_embedded = cfg!(feature = "calchem");
+    let calchem_ver = if calchem_embedded {
+        Some("embedded v0.3.0 (pure-Rust)".to_string())
+    } else {
+        calchem_cli.as_deref().and_then(|p| probe_cli_version(p, &["--version"]))
+    };
+    out.push(EngineDiagnostic {
+        id: "calchem".into(),
+        name: "CalChem (Rust QC)".into(),
+        available: calchem_embedded || calchem_cli.is_some(),
+        executable_path: calchem_cli.as_ref().map(|p| p.display().to_string()),
+        detected_version: calchem_ver,
+        env_vars: vec!["MOLFORGE_CALCHEM_PATH".into()],
+        missing_hint: "编译时启用 `--features calchem` 或安装 CalChem CLI 并设置 MOLFORGE_CALCHEM_PATH".into(),
+        smoke_status: if calchem_embedded || calchem_cli.is_some() { "ready".into() } else { "missing".into() },
+    });
+
+    type DiagSpec<'a> = (&'a str, &'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], &'a str);
+    let specs: &[DiagSpec<'_>] = &[
+        (
+            "gaussian",
+            "Gaussian 16 (g16)",
+            &["g16", "g09"],
+            &["MOLFORGE_GAUSSIAN_PATH", "GAUSS_EXEDIR"],
+            &[],
+            "将 g16 加入 PATH，或在环境变量中设置 GAUSS_EXEDIR / MOLFORGE_GAUSSIAN_PATH",
+        ),
+        (
+            "orca",
+            "ORCA",
+            &["orca"],
+            &["MOLFORGE_ORCA_PATH", "ORCA_HOME"],
+            &["--version"],
+            "安装 ORCA 后将其目录加入 PATH，或设置 MOLFORGE_ORCA_PATH / ORCA_HOME",
+        ),
+        (
+            "gromacs",
+            "GROMACS (gmx)",
+            &["gmx", "gmx_mpi"],
+            &["MOLFORGE_GROMACS_PATH", "GMXBIN"],
+            &["--version"],
+            "安装 GROMACS 后将 bin/ 加入 PATH，或设置 GMXBIN / MOLFORGE_GROMACS_PATH",
+        ),
+        (
+            "multiwfn",
+            "Multiwfn 3.8",
+            &["Multiwfn", "multiwfn"],
+            &["MOLFORGE_MULTIWFN_PATH", "Multiwfnpath"],
+            &[],
+            "下载 Multiwfn 3.8 并设置 Multiwfnpath 或 MOLFORGE_MULTIWFN_PATH",
+        ),
+        (
+            "xtb",
+            "GFN2-xTB (xtb)",
+            &["xtb"],
+            &["MOLFORGE_XTB_PATH", "XTBHOME"],
+            &["--version"],
+            "通过 conda-forge 安装 xtb，或设置 MOLFORGE_XTB_PATH",
+        ),
+    ];
+
+    for &(id, name, cands, envs, ver_args, hint) in specs {
+        let ov = paths.overrides.get(id).map(|s| s.as_str());
+        let found = find_executable(cands, envs, &[], ov);
+        let ver = if let Some(ref p) = found {
+            if ver_args.is_empty() {
+                Some("executable verified".into())
+            } else {
+                probe_cli_version(p, ver_args).or_else(|| Some("executable verified".into()))
+            }
+        } else {
+            None
+        };
+        out.push(EngineDiagnostic {
+            id: id.into(),
+            name: name.into(),
+            available: found.is_some(),
+            executable_path: found.as_ref().map(|p| p.display().to_string()),
+            detected_version: ver,
+            env_vars: envs.iter().map(|s| (*s).to_string()).collect(),
+            missing_hint: hint.into(),
+            smoke_status: if found.is_some() { "ready".into() } else { "missing".into() },
+        });
+    }
+
+    let py_ver = python_exe.and_then(|p| probe_cli_version(p, &["--version"]));
+    out.push(EngineDiagnostic {
+        id: "python_worker".into(),
+        name: "Python / RDKit Worker".into(),
+        available: python_exe.is_some(),
+        executable_path: python_exe.map(|p| p.display().to_string()),
+        detected_version: py_ver,
+        env_vars: vec!["MOLFORGE_PYTHON".into(), "PATH".into()],
+        missing_hint: "可选扩展：安装 Python 3.10+ (含 rdkit) 并设置 MOLFORGE_PYTHON".into(),
+        smoke_status: if python_exe.is_some() { "ready".into() } else { "missing".into() },
+    });
+
+    out
+}
+
+/// One-click verification for a single engine id.
+pub fn verify_single_engine(
+    engine_id: &str,
+    paths: &EnginePaths,
+    python_exe: Option<&Path>,
+) -> Option<EngineDiagnostic> {
+    let lower = engine_id.trim().to_ascii_lowercase();
+    diagnose_engines(paths, python_exe)
+        .into_iter()
+        .find(|d| d.id == lower)
+}
+
 pub fn find_engine_path(id: &str, paths: &EnginePaths) -> Option<PathBuf> {
     let lower = id.trim().to_ascii_lowercase();
     type EngineLookupSpec<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str]);

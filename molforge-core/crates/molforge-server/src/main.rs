@@ -14,7 +14,7 @@ use molforge_core::qc;
 use molforge_core::skills;
 use molforge_core::summary;
 use molforge_core::workflow::{self, WorkflowRun};
-use molforge_core::{binary, delivery, elements, io, topology};
+use molforge_core::{binary, chemistry, delivery, elements, io, provenance, topology};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -2111,6 +2111,59 @@ fn handle_request(
             match delivery::build_collaborator_delivery_package(&req_pkg) {
                 Ok(res) => json_response(200, &json!(res)),
                 Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/provenance/export") => {
+            let body = read_json(req);
+            let req_prov: provenance::ProvenanceExportRequest =
+                serde_json::from_value(body).unwrap_or_default();
+            let mol = state.lock().unwrap().bus.mol.clone();
+            match provenance::export_provenance_bundle(&mol, &req_prov) {
+                Ok(res) => json_response(200, &json!(res)),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/provenance/validate") => {
+            let body = read_json(req);
+            let target = body.get("bundle").unwrap_or(&body);
+            let res = provenance::validate_provenance_bundle(target);
+            json_response(200, &json!(res))
+        }
+        (Method::Post, "/api/chemistry/validate") => {
+            let mut mol = state.lock().unwrap().bus.mol.clone();
+            let validation = chemistry::validate_chemistry(&mol);
+            let aromaticity = chemistry::perceive_aromaticity(&mut mol);
+            let stereocenters = chemistry::perceive_stereocenters(&mol);
+            let sync = chemistry::check_2d_3d_consistency(&mol);
+            json_response(
+                200,
+                &json!({
+                    "ok": true,
+                    "validation": validation,
+                    "aromaticity": aromaticity,
+                    "stereocenters": stereocenters,
+                    "sync_2d_3d": sync,
+                }),
+            )
+        }
+        (Method::Get, "/api/engines/diagnose") => {
+            let (paths, py) = {
+                let st = state.lock().unwrap();
+                (st.engine_paths.clone(), st.python_exe.clone())
+            };
+            let diagnostics = engines::diagnose_engines(&paths, py.as_deref());
+            json_response(200, &json!({ "ok": true, "diagnostics": diagnostics }))
+        }
+        (Method::Post, "/api/engines/verify") => {
+            let body = read_json(req);
+            let eng_id = body["engine_id"].as_str().unwrap_or("");
+            let (paths, py) = {
+                let st = state.lock().unwrap();
+                (st.engine_paths.clone(), st.python_exe.clone())
+            };
+            match engines::verify_single_engine(eng_id, &paths, py.as_deref()) {
+                Some(diag) => json_response(200, &json!({ "ok": true, "diagnostic": diag })),
+                None => err_response(404, format!("unknown engine_id: {eng_id}")),
             }
         }
         (Method::Post, "/api/ai/plan_workflow") => {

@@ -566,4 +566,74 @@ export const molApi = {
       method: "POST",
       body: JSON.stringify(params),
     }),
+  exportProvenanceBundle: (params: {
+    engine_name?: string;
+    engine_version?: string;
+    method?: string;
+    basis?: string;
+    keywords?: string;
+    artifact_paths?: string[];
+    output_dir?: string;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      bundle: Record<string, unknown>;
+      manifest_path: string | null;
+      structure_xyz_path: string | null;
+    }>("/api/provenance/export", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  validateProvenanceBundle: (bundle: Record<string, unknown>) =>
+    requestJson<{
+      valid: boolean;
+      schema_version: string | null;
+      errors: string[];
+      warnings: string[];
+    }>("/api/provenance/validate", {
+      method: "POST",
+      body: JSON.stringify({ bundle }),
+    }),
+  validateChemistry: () =>
+    requestJson<{
+      ok: boolean;
+      validation: { valid: boolean; charge: number; multiplicity: number; total_electrons: number; issues: Array<Record<string, unknown>> };
+      aromaticity: { aromatic_rings: number[][]; aromatic_atoms: number[]; aromatic_bonds: number };
+      stereocenters: Array<{ atom_id: number; parity: string; signed_volume: number }>;
+      sync_2d_3d: { consistent: boolean; issues: string[] };
+    }>("/api/chemistry/validate", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  diagnoseEngines: () =>
+    requestJson<{
+      ok: boolean;
+      diagnostics: Array<{
+        id: string;
+        name: string;
+        available: boolean;
+        executable_path: string | null;
+        detected_version: string | null;
+        env_vars: string[];
+        missing_hint: string;
+        smoke_status: string;
+      }>;
+    }>("/api/engines/diagnose"),
+  verifyEngine: (engine_id: string) =>
+    requestJson<{
+      ok: boolean;
+      diagnostic: {
+        id: string;
+        name: string;
+        available: boolean;
+        executable_path: string | null;
+        detected_version: string | null;
+        env_vars: string[];
+        missing_hint: string;
+        smoke_status: string;
+      };
+    }>("/api/engines/verify", {
+      method: "POST",
+      body: JSON.stringify({ engine_id }),
+    }),
 };

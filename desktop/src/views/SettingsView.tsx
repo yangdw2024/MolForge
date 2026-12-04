@@ -26,6 +26,32 @@ export const SettingsView: React.FC = () => {
   const [modelName, setModelName] = useState("");
   const [newKey, setNewKey] = useState("");
   const [savedFlag, setSavedFlag] = useState(false);
+  const [diagMap, setDiagMap] = useState<
+    Record<string, { detected_version: string | null; missing_hint: string; env_vars: string[]; smoke_status: string }>
+  >({});
+  const [diagRunning, setDiagRunning] = useState(false);
+
+  const runEngineDiagnostics = async () => {
+    setDiagRunning(true);
+    try {
+      const res = await molApi.diagnoseEngines();
+      const next: typeof diagMap = {};
+      for (const d of res.diagnostics) {
+        next[d.id] = {
+          detected_version: d.detected_version,
+          missing_hint: d.missing_hint,
+          env_vars: d.env_vars,
+          smoke_status: d.smoke_status,
+        };
+      }
+      setDiagMap(next);
+      pushNotification("success", "外部计算引擎探测诊断完成");
+    } catch (err) {
+      pushNotification("error", "引擎诊断失败", String(err));
+    } finally {
+      setDiagRunning(false);
+    }
+  };
 
   useEffect(() => {
     void molApi.getPreferences().then((p) => {
@@ -212,32 +238,82 @@ export const SettingsView: React.FC = () => {
                       {eng.available ? "已就绪" : "未检测到"}
                     </span>
                   </td>
-                  <td className="p-2 mono-num max-w-[360px] truncate" title={eng.executable_path || eng.diagnostic} style={{ color: "var(--text-secondary)", userSelect: "text" }}>
-                    {eng.executable_path || eng.diagnostic}
+                  <td className="p-2 mono-num max-w-[360px] truncate" title={eng.executable_path || diagMap[eng.id]?.missing_hint || eng.diagnostic} style={{ color: "var(--text-secondary)", userSelect: "text" }}>
+                    <div>{eng.executable_path || eng.diagnostic}</div>
+                    {diagMap[eng.id]?.detected_version && (
+                      <div className="text-[10.5px]" style={{ color: "var(--accent-primary)" }}>
+                        {diagMap[eng.id].detected_version}
+                      </div>
+                    )}
+                    {!eng.available && diagMap[eng.id]?.missing_hint && (
+                      <div className="text-[10.5px]" style={{ color: "var(--semantic-warning)" }}>
+                        {diagMap[eng.id].missing_hint}
+                      </div>
+                    )}
                   </td>
                   <td className="p-2 text-right">
-                    {eng.id !== "calchem" && (
+                    <div className="inline-flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={async () => {
-                          if (!window.molforgeDesktop) return;
-                          const dlg = await window.molforgeDesktop.dialogs.openExecutableFile();
-                          if (dlg.cancelled || !dlg.filePath) return;
-                          const updated = await molApi.configureEngine(eng.id, dlg.filePath);
-                          useStudioStore.setState({ enginesStatus: updated.engines });
-                          pushNotification("success", `已配置 ${eng.name} 路径`, dlg.filePath);
+                          try {
+                            const r = await molApi.verifyEngine(eng.id);
+                            setDiagMap((prev) => ({
+                              ...prev,
+                              [eng.id]: {
+                                detected_version: r.diagnostic.detected_version,
+                                missing_hint: r.diagnostic.missing_hint,
+                                env_vars: r.diagnostic.env_vars,
+                                smoke_status: r.diagnostic.smoke_status,
+                              },
+                            }));
+                            pushNotification(
+                              r.diagnostic.available ? "success" : "warning",
+                              `${eng.name}: ${r.diagnostic.detected_version || r.diagnostic.missing_hint}`,
+                            );
+                          } catch (err) {
+                            pushNotification("error", `校验 ${eng.name} 失败`, String(err));
+                          }
                         }}
                         className="studio-btn !h-6 !px-2 text-[11px]"
                       >
-                        <FolderOpen size={11} />
-                        <span>指定 .exe...</span>
+                        <ShieldCheck size={11} />
+                        <span>校验</span>
                       </button>
-                    )}
+                      {eng.id !== "calchem" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.molforgeDesktop) return;
+                            const dlg = await window.molforgeDesktop.dialogs.openExecutableFile();
+                            if (dlg.cancelled || !dlg.filePath) return;
+                            const updated = await molApi.configureEngine(eng.id, dlg.filePath);
+                            useStudioStore.setState({ enginesStatus: updated.engines });
+                            pushNotification("success", `已配置 ${eng.name} 路径`, dlg.filePath);
+                          }}
+                          className="studio-btn !h-6 !px-2 text-[11px]"
+                        >
+                          <FolderOpen size={11} />
+                          <span>指定 .exe...</span>
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={diagRunning}
+            onClick={() => void runEngineDiagnostics()}
+            className="studio-btn text-[11.5px]"
+          >
+            <RefreshCw size={12} className={diagRunning ? "animate-spin" : ""} />
+            <span>{diagRunning ? "探测版本与环境变量中..." : "一键探测版本与缺失引导"}</span>
+          </button>
         </div>
       </section>
 

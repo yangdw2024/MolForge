@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yangdw2024/MolForge/schemas/provenance_bundle.schema.json",
+  "title": "MolForge Scientific Provenance Bundle (v1)",
+  "description": "Unified, verifiable job provenance manifest linking molecular structure, engine parameters & version, output metrics, and associated calculation artifacts (.log, .fchk, .cube, .xtc) for zero-friction handoff across MolForge, MolNova, WaveCraft, and gaussian-dsh-plugin.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "bundle_id",
+    "created_at_utc",
+    "molforge_version",
+    "structure",
+    "engine",
+    "metrics",
+    "artifacts",
+    "handoff"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "molforge.provenance.v1"
+    },
+    "bundle_id": {
+      "type": "string",
+      "minLength": 4
+    },
+    "created_at_utc": {
+      "type": "string",
+      "description": "ISO-8601 UTC timestamp"
+    },
+    "molforge_version": {
+      "type": "string"
+    },
+    "structure": {
+      "type": "object",
+      "required": ["name", "formula", "num_atoms", "num_bonds", "charge", "multiplicity", "xyz_sha256"],
+      "properties": {
+        "name": { "type": "string" },
+        "formula": { "type": "string" },
+        "num_atoms": { "type": "integer", "minimum": 1 },
+        "num_bonds": { "type": "integer", "minimum": 0 },
+        "charge": { "type": "integer" },
+        "multiplicity": { "type": "integer", "minimum": 1 },
+        "has_3d": { "type": "boolean" },
+        "xyz_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "xyz": { "type": "string" }
+      }
+    },
+    "chemistry_validation": {
+      "type": "object",
+      "required": ["valid", "total_electrons", "issues"],
+      "properties": {
+        "valid": { "type": "boolean" },
+        "total_electrons": { "type": "integer" },
+        "issues": { "type": "array" }
+      }
+    },
+    "engine": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "executable": { "type": ["string", "null"] },
+        "method": { "type": ["string", "null"] },
+        "basis": { "type": ["string", "null"] },
+        "keywords": { "type": ["string", "null"] },
+        "parameters": { "type": "object" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "energy_hartree": { "type": ["number", "null"] },
+        "homo_ev": { "type": ["number", "null"] },
+        "lumo_ev": { "type": ["number", "null"] },
+        "gap_ev": { "type": ["number", "null"] },
+        "dipole_debye": { "type": ["number", "null"] },
+        "mpp_angstrom": { "type": ["number", "null"] },
+        "sdp_angstrom": { "type": ["number", "null"] },
+        "converged": { "type": ["boolean", "null"] },
+        "extra": { "type": "object" }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["role", "path", "format"],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": ["structure", "input", "log", "checkpoint", "cube", "trajectory", "archive", "other"]
+          },
+          "path": { "type": "string" },
+          "format": { "type": "string" },
+          "size_bytes": { "type": ["integer", "null"] },
+          "sha256": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "handoff": {
+      "type": "object",
+      "required": ["molnova", "wavecraft", "gaussian_dsh_plugin"],
+      "properties": {
+        "molnova": { "type": "object" },
+        "wavecraft": { "type": "object" },
+        "gaussian_dsh_plugin": { "type": "object" }
+      }
+    }
+  }
+}

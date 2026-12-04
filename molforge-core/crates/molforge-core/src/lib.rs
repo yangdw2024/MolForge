@@ -17,6 +17,7 @@ pub mod io;
 pub mod jobs;
 pub mod model;
 pub mod presets;
+pub mod provenance;
 pub mod python_worker;
 pub mod qc;
 pub mod skills;
