@@ -32,6 +32,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -222,7 +229,7 @@ def main() -> int:
     out_text = json.dumps(report, indent=2, ensure_ascii=False)
     if args.report:
         Path(args.report).write_text(out_text, encoding="utf-8")
-    print(out_text)
+    print(json.dumps(report, indent=2, ensure_ascii=True))
     return 0 if all_ok else 1
 
 

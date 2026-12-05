@@ -1105,10 +1105,10 @@ pub fn compute_pairwise_rdf(mol: &Molecule, r_max: f64, n_bins: usize) -> Result
     }
 
     let mut num_pairs = 0usize;
-    for i in 0..n {
-        let pi = mol.atoms[i].pos;
-        for j in (i + 1)..n {
-            let pj = mol.atoms[j].pos;
+    for (i, a) in mol.atoms.iter().enumerate() {
+        let pi = a.pos;
+        for b in &mol.atoms[(i + 1)..] {
+            let pj = b.pos;
             let dx = pi[0] - pj[0];
             let dy = pi[1] - pj[1];
             let dz = pi[2] - pj[2];
