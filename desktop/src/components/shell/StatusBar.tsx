@@ -125,7 +125,7 @@ export const StatusBar: React.FC = () => {
         </button>
 
         <span className="mono-num hidden lg:inline" style={{ color: "var(--text-muted)" }}>
-          v8.1.0
+          v0.10.0
         </span>
       </div>
     </footer>

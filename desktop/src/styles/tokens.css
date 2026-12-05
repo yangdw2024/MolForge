@@ -1,57 +1,59 @@
 @import "tailwindcss";
 
 /* ==========================================================================
-   MolForge Studio Design System Tokens
+   MolForge Studio Design System Tokens (MolNova-Inspired Workstation Polish)
    Obsidian Laboratory (Dark) & Arctic Laboratory (Light)
+   Typography: Arial (Latin / Formula / Numbers) + Microsoft YaHei (CJK)
    ========================================================================== */
 
 :root,
 :root[data-theme="obsidian"] {
   color-scheme: dark;
-  --bg-primary: #0B1220;
-  --bg-secondary: #111B2B;
-  --bg-panel: #172336;
-  --bg-elevated: #1D2D44;
-  --bg-input: #0E1726;
-  --border-subtle: #26364B;
-  --border-strong: #374F6E;
-  --text-primary: #F0F4F8;
-  --text-secondary: #9AAFC3;
-  --text-muted: #647A92;
-  --accent-primary: #31B7A5;
-  --accent-hover: #3BC7B4;
-  --accent-soft: rgba(49, 183, 165, 0.14);
-  --accent-contrast: #07201E;
-  --semantic-info: #6BA9ED;
-  --semantic-info-soft: rgba(107, 169, 237, 0.14);
-  --semantic-warning: #E5AE60;
-  --semantic-warning-soft: rgba(229, 174, 96, 0.14);
-  --semantic-error: #E57878;
-  --semantic-error-soft: rgba(229, 120, 120, 0.14);
-  --chart-series-1: #31B7A5;
-  --chart-series-2: #56B4E9;
-  --chart-series-3: #E69F00;
-  --chart-series-4: #CC79A7;
-  --shadow-panel: 0 4px 18px rgba(0, 0, 0, 0.34);
-  --shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.62);
-  --grid-dot: rgba(154, 175, 195, 0.08);
+  --bg-primary: #141720;
+  --bg-secondary: #1A1F2B;
+  --bg-panel: #212736;
+  --bg-elevated: #2A3245;
+  --bg-input: #11151E;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.30);
+  --text-primary: #EEF2F7;
+  --text-secondary: #A3B1C6;
+  --text-muted: #6E7E96;
+  --accent-primary: #2DD4BF;
+  --accent-hover: #5EEAD4;
+  --accent-soft: rgba(45, 212, 191, 0.13);
+  --accent-contrast: #06211E;
+  --semantic-info: #60A5FA;
+  --semantic-info-soft: rgba(96, 165, 250, 0.14);
+  --semantic-warning: #F5B962;
+  --semantic-warning-soft: rgba(245, 185, 98, 0.14);
+  --semantic-error: #F87171;
+  --semantic-error-soft: rgba(248, 113, 113, 0.14);
+  --chart-series-1: #2DD4BF;
+  --chart-series-2: #60A5FA;
+  --chart-series-3: #F5B962;
+  --chart-series-4: #D884B8;
+  --shadow-panel: 0 6px 24px rgba(0, 0, 0, 0.36);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.68);
+  --grid-dot: rgba(163, 177, 198, 0.09);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
 }
 
 :root[data-theme="arctic"] {
   color-scheme: light;
-  --bg-primary: #F5F7FA;
-  --bg-secondary: #EDF2F6;
+  --bg-primary: #F4F6F9;
+  --bg-secondary: #EBF0F5;
   --bg-panel: #FFFFFF;
-  --bg-elevated: #E4ECF3;
+  --bg-elevated: #E3EAF2;
   --bg-input: #F8FAFC;
-  --border-subtle: #DCE4EB;
-  --border-strong: #B6C6D6;
-  --text-primary: #172433;
-  --text-secondary: #657587;
-  --text-muted: #8FA0B2;
-  --accent-primary: #087F79;
-  --accent-hover: #066B66;
-  --accent-soft: rgba(8, 127, 121, 0.10);
+  --border-subtle: rgba(15, 23, 42, 0.10);
+  --border-strong: rgba(15, 23, 42, 0.22);
+  --text-primary: #141E2B;
+  --text-secondary: #56677C;
+  --text-muted: #8495AA;
+  --accent-primary: #0D9488;
+  --accent-hover: #0F766E;
+  --accent-soft: rgba(13, 148, 136, 0.10);
   --accent-contrast: #FFFFFF;
   --semantic-info: #2563EB;
   --semantic-info-soft: rgba(37, 99, 235, 0.10);
@@ -59,13 +61,14 @@
   --semantic-warning-soft: rgba(180, 83, 9, 0.10);
   --semantic-error: #DC2626;
   --semantic-error-soft: rgba(220, 38, 38, 0.10);
-  --chart-series-1: #087F79;
+  --chart-series-1: #0D9488;
   --chart-series-2: #0284C7;
   --chart-series-3: #D97706;
   --chart-series-4: #9333EA;
-  --shadow-panel: 0 2px 10px rgba(23, 36, 51, 0.06);
-  --shadow-modal: 0 18px 48px rgba(23, 36, 51, 0.16);
-  --grid-dot: rgba(23, 36, 51, 0.07);
+  --shadow-panel: 0 4px 16px rgba(15, 23, 42, 0.06);
+  --shadow-modal: 0 20px 52px rgba(15, 23, 42, 0.16);
+  --grid-dot: rgba(15, 23, 42, 0.065);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 * {
@@ -82,11 +85,20 @@ body,
   overflow: hidden;
   background-color: var(--bg-primary);
   color: var(--text-primary);
-  font-family: "Microsoft YaHei UI", "Microsoft YaHei", Arial, system-ui, -apple-system, sans-serif;
+  font-family: Arial, "Microsoft YaHei", "Microsoft YaHei UI", sans-serif;
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.48;
+  letter-spacing: 0.01em;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   user-select: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
 }
 
 :root[data-density="comfortable"] body {
@@ -97,7 +109,7 @@ body,
 code,
 pre,
 .font-mono {
-  font-family: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+  font-family: Arial, "Microsoft YaHei", "Cascadia Code", Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -112,13 +124,16 @@ pre,
 .studio-surface {
   background-color: var(--bg-panel);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: 12px;
+  box-shadow: var(--surface-highlight), var(--shadow-panel);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .studio-inset {
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: 9px;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .studio-btn {
@@ -127,15 +142,16 @@ pre,
   justify-content: center;
   gap: 6px;
   height: 30px;
-  padding: 0 10px;
-  border-radius: 7px;
+  padding: 0 11px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-panel);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 90ms ease;
+  box-shadow: var(--surface-highlight);
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, box-shadow 130ms ease, transform 90ms ease;
 }
 
 .studio-btn:hover:not(:disabled) {
@@ -166,23 +182,30 @@ select:focus-visible {
   border-color: var(--accent-primary);
   color: var(--accent-contrast);
   font-weight: 600;
+  box-shadow: 0 2px 10px rgba(45, 212, 191, 0.22);
 }
 
 .studio-btn-primary:hover:not(:disabled) {
   background-color: var(--accent-hover);
   border-color: var(--accent-hover);
+  box-shadow: 0 4px 14px rgba(45, 212, 191, 0.30);
 }
 
 .studio-input {
   height: 30px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-input);
   color: var(--text-primary);
   font-size: 12px;
   user-select: text;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: border-color 130ms ease, background-color 130ms ease, box-shadow 130ms ease;
+}
+
+.studio-input:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .studio-input::placeholder {
@@ -196,8 +219,8 @@ select:focus-visible {
 }
 
 .studio-scroll::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 .studio-scroll::-webkit-scrollbar-thumb {

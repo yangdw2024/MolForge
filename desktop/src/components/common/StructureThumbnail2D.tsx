@@ -117,7 +117,7 @@ export const StructureThumbnail2D: React.FC<Props> = ({
               fontSize={9.5}
               fontWeight={700}
               fill={col}
-              fontFamily="Arial, sans-serif"
+              fontFamily="Arial, 'Microsoft YaHei', sans-serif"
             >
               {a.symbol}
             </text>

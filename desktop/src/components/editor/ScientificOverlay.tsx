@@ -76,10 +76,10 @@ export const DualUnitColorBarSvg: React.FC<ColorBarProps> = ({
             ))}
           </linearGradient>
         </defs>
-        <text x={bx} y={12} fontSize="10" fontFamily="system-ui, sans-serif" fill={muted}>
+        <text x={bx} y={12} fontSize="10" fontFamily="Arial, 'Microsoft YaHei', sans-serif" fill={muted}>
           ESP (a.u.)
         </text>
-        <text x={bx + bw} y={12} textAnchor="end" fontSize="10" fontFamily="system-ui, sans-serif" fill={muted}>
+        <text x={bx + bw} y={12} textAnchor="end" fontSize="10" fontFamily="Arial, 'Microsoft YaHei', sans-serif" fill={muted}>
           {palette} · Mid {(midAu).toFixed(3)} a.u.
         </text>
         <rect x={bx} y={by} width={bw} height={bh} rx={3} fill="url(#molforge-cbar-h)" stroke={fg} strokeWidth={0.8} />
@@ -123,7 +123,7 @@ export const DualUnitColorBarSvg: React.FC<ColorBarProps> = ({
             </text>
           </g>
         )}
-        <text x={bx} y={h - 3} fontSize="9.5" fontFamily="system-ui, sans-serif" fill={muted}>
+        <text x={bx} y={h - 3} fontSize="9.5" fontFamily="Arial, 'Microsoft YaHei', sans-serif" fill={muted}>
           kcal/mol
         </text>
       </svg>
@@ -154,10 +154,10 @@ export const DualUnitColorBarSvg: React.FC<ColorBarProps> = ({
           ))}
         </linearGradient>
       </defs>
-      <text x={bx - 4} y={13} textAnchor="end" fontSize="9.5" fontFamily="system-ui, sans-serif" fill={fg}>
+      <text x={bx - 4} y={13} textAnchor="end" fontSize="9.5" fontFamily="Arial, 'Microsoft YaHei', sans-serif" fill={fg}>
         a.u.
       </text>
-      <text x={bx + bw + 4} y={13} textAnchor="start" fontSize="9.5" fontFamily="system-ui, sans-serif" fill={muted}>
+      <text x={bx + bw + 4} y={13} textAnchor="start" fontSize="9.5" fontFamily="Arial, 'Microsoft YaHei', sans-serif" fill={muted}>
         kcal/mol
       </text>
       <rect x={bx} y={by} width={bw} height={bh} rx={3} fill="url(#molforge-cbar-v)" stroke={fg} strokeWidth={0.8} />
@@ -189,7 +189,7 @@ export const DualUnitColorBarSvg: React.FC<ColorBarProps> = ({
           strokeDasharray="3,2"
         />
       )}
-      <text x={w / 2} y={h - 5} textAnchor="middle" fontSize="9" fontFamily="system-ui, sans-serif" fill={muted}>
+      <text x={w / 2} y={h - 5} textAnchor="middle" fontSize="9" fontFamily="Arial, 'Microsoft YaHei', sans-serif" fill={muted}>
         {palette} · 白点 {midAu.toFixed(3)} a.u.
       </text>
     </svg>

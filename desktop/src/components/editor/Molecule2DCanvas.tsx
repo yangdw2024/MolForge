@@ -407,7 +407,7 @@ export const Molecule2DCanvas: React.FC<Props> = ({
                     fontSize={a.symbol === "H" ? 10 : 12}
                     fontWeight={700}
                     fill={textColor}
-                    fontFamily="Arial, sans-serif"
+                    fontFamily="Arial, 'Microsoft YaHei', sans-serif"
                   >
                     {a.symbol}
                     {a.formal_charge !== 0
