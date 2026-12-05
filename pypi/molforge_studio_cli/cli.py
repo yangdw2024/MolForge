@@ -1,4 +1,4 @@
-"""CLI launcher and local HTTP core probe for MolForge Studio 8.1.0."""
+"""CLI launcher, CDXML extractor, and local HTTP core probe for MolForge Studio."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 GITHUB_REPO = "yangdw2024/MolForge"
 RELEASE_TAG = f"v{__version__}"
 DEFAULT_SERVER_URL = "http://127.0.0.1:18765"
@@ -123,10 +123,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--server", action="store_true", help="Launch native Rust molforge-server")
     parser.add_argument("--download", action="store_true", help="Download official Windows portable binary from GitHub Releases")
     parser.add_argument("--port", type=int, default=18765, help="Server port (when using --server)")
+    parser.add_argument("--cdxml", default="", help="Extract canonical SMILES from a .cdxml file or directory")
+    parser.add_argument("--out", default="", help="Output CSV path (used with --cdxml)")
     args, extra = parser.parse_known_args(argv)
 
     if args.version:
         print(f"molforge-studio {__version__}")
+        return 0
+
+    if args.cdxml:
+        from .cdxml import batch_extract_cdxml
+
+        target = Path(args.cdxml)
+        out_csv = Path(args.out) if args.out else (target.parent if target.is_file() else target) / "cdxml_smiles.csv"
+        rows = batch_extract_cdxml(target, out_csv)
+        print(f"Extracted {len(rows)} molecules -> {out_csv}")
         return 0
 
     if args.status:
