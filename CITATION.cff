@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software in your research, please cite it as below."
+type: software
+title: "MolForge Studio: AI-Native Computational Chemistry Workbench"
+version: "0.10.0"
+date-released: "2026-12-07"
+license: "Apache-2.0"
+repository-code: "https://github.com/yangdw2024/MolForge"
+url: "https://github.com/yangdw2024/MolForge"
+authors:
+  - family-names: "Yang"
+    given-names: "dw"
+    orcid: "https://orcid.org/0009-0006-6247-4924"
+abstract: "Lightweight AI-assisted molecular workbench for 2D/3D structure preparation, chemical validity verification, Core-First orientation, local QC/MD engine orchestration, and verifiable provenance bundles (molforge.provenance.v1)."
+keywords:
+  - "computational-chemistry"
+  - "molecular-modeling"
+  - "cheminformatics"
+  - "rust"
+  - "webgpu"
+  - "organic-photovoltaics"
