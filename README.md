@@ -6,6 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/yangdw2024/MolForge)](https://github.com/yangdw2024/MolForge/releases)
 [![PyPI](https://img.shields.io/pypi/v/molforge-studio)](https://pypi.org/project/molforge-studio/)
 [![npm](https://img.shields.io/npm/v/@yangdw2024/molforge)](https://www.npmjs.com/package/@yangdw2024/molforge)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24931903.svg)](https://doi.org/10.5281/zenodo.24931903)
 
 MolForge Studio (`v0.10.0`) is a lightweight desktop workbench focused on the practical front-half and orchestration steps of computational chemistry: drawing 2D molecules, inspecting synchronized 3D geometries via WebGPU, measuring internal coordinates, converting formats (`XYZ`/`PDB`/`SDF`/`MOL2`/`GJF`/`POSCAR`/`CDXML`), preparing quantum-chemistry/MD input files (Gaussian/ORCA/CalChem/REST/GROMACS), and dispatching local CLI calculations with clean provenance.
 
