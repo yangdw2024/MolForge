@@ -7,6 +7,7 @@
 [![PyPI](https://img.shields.io/pypi/v/molforge-studio)](https://pypi.org/project/molforge-studio/)
 [![npm](https://img.shields.io/npm/v/@yangdw2024/molforge)](https://www.npmjs.com/package/@yangdw2024/molforge)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24931903.svg)](https://doi.org/10.5281/zenodo.24931903)
+[![CI](https://img.shields.io/github/actions/workflow/status/yangdw2024/MolForge/ci.yml?branch=master&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/yangdw2024/MolForge/actions/workflows/ci.yml) [![Website](https://img.shields.io/badge/Website-Live_Portal-2563eb?style=flat-square&logo=githubpages&logoColor=white)](https://yangdw2024.github.io/MolForge/) [![Platform](https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-475569?style=flat-square)](https://yangdw2024.github.io/MolForge/) [![MCP](https://img.shields.io/badge/MCP-Compatible-10b981?style=flat-square)](glama.json)
 
 MolForge Studio (`v0.10.0`) is a lightweight desktop workbench focused on the practical front-half and orchestration steps of computational chemistry: drawing 2D molecules, inspecting synchronized 3D geometries via WebGPU, measuring internal coordinates, converting formats (`XYZ`/`PDB`/`SDF`/`MOL2`/`GJF`/`POSCAR`/`CDXML`), preparing quantum-chemistry/MD input files (Gaussian/ORCA/CalChem/REST/GROMACS), and dispatching local CLI calculations with clean provenance.
 
@@ -125,3 +126,10 @@ npm run pack:win
 ## License
 
 Licensed under the [Apache License, Version 2.0](./LICENSE). Copyright 2026 MolForge Team (yangdw2024).
+
+---
+
+## Governance & Resources
+
+- **Interactive Website**: [https://yangdw2024.github.io/MolForge/](https://yangdw2024.github.io/MolForge/)
+- **Trust & Policies**: [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md)
