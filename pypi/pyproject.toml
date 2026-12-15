@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "molforge-studio"
-version = "0.10.0"
+version = "0.10.1"
 description = "MolForge Studio CLI launcher and HTTP SDK for lightweight 2D/3D molecular structure prep and local engine orchestration"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -39,6 +39,9 @@ keywords = [
     "computational-chemistry",
 ]
 dependencies = []
+
+[project.optional-dependencies]
+cdxml = ["rdkit"]
 
 [project.scripts]
 molforge = "molforge_studio_cli.cli:main"

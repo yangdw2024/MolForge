@@ -23,7 +23,7 @@ const NAV_ITEMS: Array<{
   { route: "overview", label: "工作台首页", hint: "项目概览与快速启动", icon: LayoutDashboard },
   { route: "library", label: "分子库", hint: "预设体系与结构数据库", icon: Database },
   { route: "editor", label: "分子编辑器", hint: "2D 绘图与 WebGPU 3D", icon: Atom },
-  { route: "analysis", label: "分析中心", hint: "紧束缚能级与 79 项分析", icon: FlaskConical },
+  { route: "analysis", label: "分析中心", hint: "紧束缚能级与波函数分析", icon: FlaskConical },
   { route: "hub", label: "MolForge Hub", hint: "插件、技能、工作流与 AI 编排", icon: Boxes },
   { route: "jobs", label: "任务中心", hint: "实时计算队列与日志", icon: Activity },
   { route: "reports", label: "结果与导出", hint: ".mforge 与量化输入归档", icon: FileOutput },

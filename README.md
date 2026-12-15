@@ -9,7 +9,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24931903.svg)](https://doi.org/10.5281/zenodo.24931903)
 [![CI](https://img.shields.io/github/actions/workflow/status/yangdw2024/MolForge/ci.yml?branch=master&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/yangdw2024/MolForge/actions/workflows/ci.yml) [![Website](https://img.shields.io/badge/Website-Live_Portal-2563eb?style=flat-square&logo=githubpages&logoColor=white)](https://yangdw2024.github.io/MolForge/) [![Platform](https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-475569?style=flat-square)](https://yangdw2024.github.io/MolForge/) [![MCP](https://img.shields.io/badge/MCP-Compatible-10b981?style=flat-square)](glama.json)
 
-MolForge Studio (`v0.10.0`) is a lightweight desktop workbench focused on the practical front-half and orchestration steps of computational chemistry: drawing 2D molecules, inspecting synchronized 3D geometries via WebGPU, measuring internal coordinates, converting formats (`XYZ`/`PDB`/`SDF`/`MOL2`/`GJF`/`POSCAR`/`CDXML`), preparing quantum-chemistry/MD input files (Gaussian/ORCA/CalChem/REST/GROMACS), and dispatching local CLI calculations with clean provenance.
+MolForge Studio (`v0.10.1`) is a lightweight desktop workbench focused on the practical front-half and orchestration steps of computational chemistry: drawing 2D molecules, inspecting synchronized 3D geometries via WebGPU, measuring internal coordinates, converting formats (`XYZ`/`PDB`/`SDF`/`MOL2`/`GJF`/`POSCAR`/`CDXML`), preparing quantum-chemistry/MD input files (Gaussian/ORCA/CalChem/REST/GROMACS), and dispatching local CLI calculations with clean provenance.
 
 > **Versioning Note:** Starting with `0.9.0`, all crates (`molforge-core`, `molforge-server`), desktop builds, and CLI wrappers follow unified pre-1.0 SemVer. Earlier experimental tags (`v7.4.3`, `v8.1.0`, `v8.2.0`) remain archived in Git history.
 
@@ -83,7 +83,7 @@ Every feature listed below is implemented in this repository and can be traced d
 
 ## Quick Start
 
-- **Windows Desktop Binaries (`v8.2.0`)**: Download `MolForge-Studio-8.2.0-win-x64-setup.exe` or `MolForge-Studio-8.2.0-win-x64-portable.exe` from [GitHub Releases](https://github.com/yangdw2024/MolForge/releases/tag/v8.2.0).
+- **Windows Desktop Binaries (`v0.10.1`)**: Download `MolForge-Studio-0.10.1-win-x64-setup.exe` or `MolForge-Studio-0.10.1-win-x64-portable.exe` from [GitHub Releases](https://github.com/yangdw2024/MolForge/releases/tag/v0.10.1).
 - **PyPI Launcher (`molforge-studio`)**:
   ```bash
   pip install -U molforge-studio
@@ -116,7 +116,7 @@ npm run pack:win
 
 ## 中文简介
 
-**MolForge Studio (`v8.2.0`)** 是一款轻量级分子结构准备、三维检查与本地计算引擎调度工作台（**Electron 35 + React 19 + WebGPU + 纯 Rust 内核**）。
+**MolForge Studio (`v0.10.1`)** 是一款轻量级分子结构准备、三维检查与本地计算引擎调度工作台（**Electron 35 + React 19 + WebGPU + 纯 Rust 内核**）。
 
 - **明确边界**：MolForge 聚焦于「2D 草绘 / 3D 构型检查 / 格式转换 / 输入文件生成与本地 CLI 工具调度」；若需要原生 Rust/CUDA 量子化学求解引擎请使用 [CalChem](https://github.com/yangdw2024/CalChem)，需要高性能三维波函数/等值面渲染请使用 [WaveCraft](https://github.com/yangdw2024/WaveCraft)，需要完整 GROMACS 动力学全流程请使用 [GROMACS-GUI](https://github.com/yangdw2024/GROMACS-GUI)。
 - 原 PyQt6 `v7.4.3` 代码（含 `run_molforge.bat`）已完整归档于 `legacy-v7` 分支与 `v7.4.3` 标签。

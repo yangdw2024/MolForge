@@ -94,7 +94,7 @@ export const OverviewView: React.FC = () => {
               2D/3D 分子建模、有机半导体与量化科研工作站
             </h1>
             <p className="text-[12.5px]" style={{ color: "var(--text-secondary)" }}>
-              基于真实 RDKit 拓扑、CommandBus 原子级事务栈、32 万原子 WebGPU 渲染管线及 79 项分析引擎。
+              基于纯 Rust 拓扑内核、CommandBus 原子级事务栈、WebGPU 3D 渲染管线及本地量化/波函数分析引擎。
             </p>
           </div>
 

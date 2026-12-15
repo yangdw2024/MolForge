@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.10.0"
+__version__ = "0.10.1"
 GITHUB_REPO = "yangdw2024/MolForge"
 RELEASE_TAG = f"v{__version__}"
 DEFAULT_SERVER_URL = "http://127.0.0.1:18765"
@@ -136,7 +136,11 @@ def main(argv: list[str] | None = None) -> int:
 
         target = Path(args.cdxml)
         out_csv = Path(args.out) if args.out else (target.parent if target.is_file() else target) / "cdxml_smiles.csv"
-        rows = batch_extract_cdxml(target, out_csv)
+        try:
+            rows = batch_extract_cdxml(target, out_csv)
+        except (RuntimeError, ImportError, OSError) as exc:
+            print(f"CDXML extraction failed: {exc}", file=sys.stderr)
+            return 1
         print(f"Extracted {len(rows)} molecules -> {out_csv}")
         return 0
 

@@ -14,7 +14,7 @@ export const AnalysisPlotChart: React.FC<Props> = ({ result }) => {
       <div className="studio-surface p-8 text-center space-y-1.5">
         <div className="text-[13px] font-semibold">尚未运行分析项</div>
         <p className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
-          请从左侧选择 79 项分析中的任意模块（如 WFN-02 / CORE-01 / OSC 专题）执行实算或解析。
+          请从左侧分析方法目录中选择任意模块（如 CORE-01 / PROP-MPP / WFN-12）执行实算或解析。
         </p>
       </div>
     );

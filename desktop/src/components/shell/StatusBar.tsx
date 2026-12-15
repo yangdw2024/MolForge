@@ -1,5 +1,6 @@
 import React from "react";
 import { AlertCircle, Bell, CheckCircle2, Cpu, Loader2, RefreshCw, X } from "lucide-react";
+import { APP_VERSION } from "../../types/studio";
 import { useStudioStore } from "../../store/useStudioStore";
 
 export const StatusBar: React.FC = () => {
@@ -125,7 +126,7 @@ export const StatusBar: React.FC = () => {
         </button>
 
         <span className="mono-num hidden lg:inline" style={{ color: "var(--text-muted)" }}>
-          v0.10.0
+          v{APP_VERSION}
         </span>
       </div>
     </footer>

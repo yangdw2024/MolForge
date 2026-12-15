@@ -47,6 +47,10 @@ contextBridge.exposeInMainWorld("molforgeDesktop", {
     openExternalHttps: (url) => ipcRenderer.invoke("sys:openExternal", url),
     restartBridge: () => ipcRenderer.invoke("engine:restart"),
   },
+  api: {
+    request: (path, init) => ipcRenderer.invoke("api:request", { path, init }),
+    requestBinary: (path) => ipcRenderer.invoke("api:requestBinary", path),
+  },
   onEvent: (channel, handler) => {
     if (!ALLOWED_EVENTS.has(channel) || typeof handler !== "function") {
       return () => {};

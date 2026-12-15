@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { APP_VERSION } from "../../types/studio";
 import { useStudioStore } from "../../store/useStudioStore";
 import { molApi } from "../../services/api";
 
@@ -340,7 +341,7 @@ export const MenuBar: React.FC = () => {
         },
         {
           id: "analysis_catalog",
-          label: "79 项科学分析全景浏览器 (Results Matrix)...",
+          label: "科学分析全景浏览器 (Analysis Catalog)...",
           action: () => setRoute("analysis"),
         },
         {
@@ -497,8 +498,8 @@ export const MenuBar: React.FC = () => {
         { id: "div1", label: "", divider: true },
         {
           id: "about",
-          label: "关于 MolForge Studio 8.1...",
-          action: () => alert("MolForge Studio 8.1\n\nAI 原生科学工作台 · 零 Python 原生 Rust 内核 + WebGPU 渲染\n集成分子建模、高精度量化计算、OSC 有机光伏材料设计与自动化科研技能。"),
+          label: `关于 MolForge Studio ${APP_VERSION}...`,
+          action: () => alert(`MolForge Studio ${APP_VERSION}\n\nAI 原生科学工作台 · 零 Python 原生 Rust 内核 + WebGPU 渲染\n集成分子建模、高精度量化计算、OSC 有机光伏材料设计与自动化科研技能。`),
         },
       ],
     },

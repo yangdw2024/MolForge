@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import net from "node:net";
@@ -19,6 +20,8 @@ const __dirname = path.dirname(__filename);
 
 const BRIDGE_HOST = "127.0.0.1";
 const BRIDGE_PORT = 18765;
+const BRIDGE_AUTH_TOKEN =
+  process.env.MOLFORGE_AUTH_TOKEN?.trim() || crypto.randomBytes(32).toString("hex");
 
 interface WindowBounds {
   width: number;
@@ -283,6 +286,7 @@ async function ensurePythonBridge(): Promise<{ ok: boolean; detail: string }> {
       ...process.env,
       MOLFORGE_HOST: BRIDGE_HOST,
       MOLFORGE_PORT: String(BRIDGE_PORT),
+      MOLFORGE_AUTH_TOKEN: BRIDGE_AUTH_TOKEN,
       PYTHONPATH: pyPath,
       MOLFORGE_DATA_DIR: localDataDir,
       MOLFORGE_ALLOW_ANY_DRIVE: "1",
@@ -624,6 +628,51 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("engine:restart", () => ensurePythonBridge());
+
+  ipcMain.handle(
+    "api:request",
+    async (
+      _event,
+      payload: { path: string; init?: { method?: string; body?: string; headers?: Record<string, string> } }
+    ) => {
+      const apiPath = typeof payload?.path === "string" ? payload.path : "";
+      if (!apiPath.startsWith("/api/")) {
+        throw new Error("Invalid API path");
+      }
+      const res = await fetch(`http://${BRIDGE_HOST}:${BRIDGE_PORT}${apiPath}`, {
+        method: payload.init?.method ?? "GET",
+        body: payload.init?.body,
+        headers: {
+          "Content-Type": "application/json",
+          ...(payload.init?.headers ?? {}),
+          Authorization: `Bearer ${BRIDGE_AUTH_TOKEN}`,
+        },
+      });
+      const text = await res.text();
+      let data: unknown = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = { ok: false, error: text || `HTTP ${res.status}` };
+      }
+      return { ok: res.ok, status: res.status, data };
+    }
+  );
+
+  ipcMain.handle("api:requestBinary", async (_event, apiPath: string) => {
+    if (typeof apiPath !== "string" || !apiPath.startsWith("/api/")) {
+      throw new Error("Invalid binary API path");
+    }
+    const res = await fetch(`http://${BRIDGE_HOST}:${BRIDGE_PORT}${apiPath}`, {
+      headers: {
+        Authorization: `Bearer ${BRIDGE_AUTH_TOKEN}`,
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`Binary fetch failed: HTTP ${res.status}`);
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  });
 }
 
 app.whenReady().then(async () => {

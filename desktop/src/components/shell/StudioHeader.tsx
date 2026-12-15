@@ -11,6 +11,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { APP_VERSION } from "../../types/studio";
 import { useStudioStore } from "../../store/useStudioStore";
 import { molApi } from "../../services/api";
 
@@ -361,7 +362,7 @@ export const StudioHeader: React.FC = () => {
         },
         {
           id: "all_analysis",
-          label: "全部 79 项分析方法目录...",
+          label: "全部科学分析方法目录...",
           action: () => setRoute("analysis"),
         },
       ],
@@ -528,10 +529,10 @@ export const StudioHeader: React.FC = () => {
         { id: "div1", label: "", divider: true },
         {
           id: "about",
-          label: "关于 MolForge Studio 8.1...",
+          label: `关于 MolForge Studio ${APP_VERSION}...`,
           action: () => {
             window.alert(
-              "MolForge Studio 8.1.0\nAI 原生计算化学工作台 (AI-Native Scientific Workbench)\nWebGPU 60FPS 渲染 · Rust 核心 · Multiwfn / Gaussian / ORCA / xTB 原生适配"
+              `MolForge Studio ${APP_VERSION}\nAI 原生计算化学工作台 (AI-Native Scientific Workbench)\nWebGPU 60FPS 渲染 · Rust 核心 · Multiwfn / Gaussian / ORCA / xTB 原生适配`
             );
           },
         },

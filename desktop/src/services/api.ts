@@ -28,9 +28,22 @@ export function resolveApiBase(): string {
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const base = resolveApiBase();
+  const desktopApi = typeof window !== "undefined" ? window.molforgeDesktop?.api : undefined;
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      if (desktopApi) {
+        const res = await desktopApi.request(path, {
+          method: init?.method,
+          body: typeof init?.body === "string" ? init.body : undefined,
+          headers: init?.headers as Record<string, string> | undefined,
+        });
+        const data = res.data as { error?: string } | null;
+        if (!res.ok) {
+          throw new Error(data?.error || `HTTP ${res.status}`);
+        }
+        return res.data as T;
+      }
       const res = await fetch(`${base}${path}`, {
         headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
         ...init,
@@ -160,6 +173,13 @@ export const molApi = {
     requestJson<{ ok: boolean; version: string; document: DocumentSummary }>("/api/health"),
   getDocument: () => requestJson<DocumentSummary>("/api/document"),
   async getBinaryMolecule(): Promise<BinaryMoleculeData> {
+    const desktopApi = typeof window !== "undefined" ? window.molforgeDesktop?.api : undefined;
+    if (desktopApi) {
+      const bytes = await desktopApi.requestBinary("/api/document/binary");
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      return decodeBinaryMolecule(copy.buffer);
+    }
     const res = await fetch(`${resolveApiBase()}/api/document/binary`);
     if (!res.ok) throw new Error(`Binary fetch failed: HTTP ${res.status}`);
     return decodeBinaryMolecule(await res.arrayBuffer());

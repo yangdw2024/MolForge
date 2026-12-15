@@ -118,7 +118,7 @@ export const AnalysisView: React.FC = () => {
 
   return (
     <div data-testid="view-analysis" className="h-full flex min-h-0">
-      {/* Left: 79 CapabilityResolver Catalog */}
+      {/* Left: CapabilityResolver Catalog */}
       <aside
         className="w-[300px] shrink-0 border-r flex flex-col min-h-0 p-3 gap-2.5"
         style={{ backgroundColor: "var(--bg-secondary)", borderColor: "var(--border-subtle)" }}

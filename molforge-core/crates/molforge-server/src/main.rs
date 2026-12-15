@@ -28,10 +28,12 @@ struct AppState {
     hub: HubRegistry,
     workflow_runs: Vec<WorkflowRun>,
     preferences: Value,
+    auth_token: String,
+    bound_port: u16,
 }
 
 impl AppState {
-    fn new() -> Self {
+    fn new(auth_token: String, bound_port: u16) -> Self {
         let initial = presets::build_preset("caffeine").expect("caffeine preset");
         let python_exe = python_worker::discover_python();
         Self {
@@ -49,6 +51,8 @@ impl AppState {
                 "ai_model": "deepseek-chat",
                 "ai_base_url": "https://api.deepseek.com/v1"
             }),
+            auth_token,
+            bound_port,
         }
     }
 
@@ -57,30 +61,99 @@ impl AppState {
     }
 }
 
-fn cors_headers() -> Vec<Header> {
-    vec![
-        Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap(),
-        Header::from_bytes("Access-Control-Allow-Methods", "GET, POST, OPTIONS").unwrap(),
-        Header::from_bytes("Access-Control-Allow-Headers", "Content-Type, Authorization").unwrap(),
-    ]
+fn generate_auth_token() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let mut out = String::with_capacity(64);
+    for _ in 0..4 {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u32(std::process::id());
+        let val = h.finish();
+        out.push_str(&format!("{val:016x}"));
+    }
+    out
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn header_value<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
+    req.headers()
+        .iter()
+        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str().trim())
+}
+
+fn is_allowed_host(host: Option<&str>, bound_port: u16) -> bool {
+    let Some(h) = host else {
+        return false;
+    };
+    let h_lower = h.to_ascii_lowercase();
+    let expected = [
+        format!("127.0.0.1:{bound_port}"),
+        format!("localhost:{bound_port}"),
+        format!("[::1]:{bound_port}"),
+    ];
+    if expected.contains(&h_lower) {
+        return true;
+    }
+    if bound_port == 80 && (h_lower == "127.0.0.1" || h_lower == "localhost" || h_lower == "[::1]") {
+        return true;
+    }
+    false
+}
+
+fn validate_origin(origin: Option<&str>, bound_port: u16) -> Result<Option<String>, ()> {
+    let Some(raw) = origin else {
+        return Ok(None);
+    };
+    let lower = raw.to_ascii_lowercase();
+    let allowed = [
+        "http://127.0.0.1:5178",
+        "http://localhost:5178",
+        &format!("http://127.0.0.1:{bound_port}"),
+        &format!("http://localhost:{bound_port}"),
+    ];
+    if allowed.iter().any(|a| lower == *a) {
+        Ok(Some(raw.to_string()))
+    } else {
+        Err(())
+    }
+}
+
+fn cors_headers(allowed_origin: Option<&str>) -> Vec<Header> {
+    let mut headers = Vec::new();
+    if let Some(origin) = allowed_origin {
+        if let Ok(h) = Header::from_bytes("Access-Control-Allow-Origin", origin.as_bytes()) {
+            headers.push(h);
+        }
+        headers.push(Header::from_bytes("Vary", "Origin").unwrap());
+        headers.push(Header::from_bytes("Access-Control-Allow-Methods", "GET, POST, OPTIONS").unwrap());
+        headers.push(
+            Header::from_bytes("Access-Control-Allow-Headers", "Content-Type, Authorization").unwrap(),
+        );
+    }
+    headers
 }
 
 fn json_response(status: u16, body: &Value) -> Response<std::io::Cursor<Vec<u8>>> {
     let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
     let mut resp = Response::from_data(bytes).with_status_code(StatusCode(status));
     resp.add_header(Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap());
-    for h in cors_headers() {
-        resp.add_header(h);
-    }
     resp
 }
 
 fn bin_response(status: u16, bytes: Vec<u8>) -> Response<std::io::Cursor<Vec<u8>>> {
     let mut resp = Response::from_data(bytes).with_status_code(StatusCode(status));
     resp.add_header(Header::from_bytes("Content-Type", "application/octet-stream").unwrap());
-    for h in cors_headers() {
-        resp.add_header(h);
-    }
     resp
 }
 
@@ -94,12 +167,129 @@ fn read_bytes(req: &mut Request) -> Vec<u8> {
     buf
 }
 
-fn read_json(req: &mut Request) -> Value {
+fn read_json(req: &mut Request) -> Result<Value, String> {
     let bytes = read_bytes(req);
-    if bytes.is_empty() {
-        return json!({});
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(json!({}));
     }
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}))
+    serde_json::from_slice(&bytes).map_err(|_| "invalid json".to_string())
+}
+
+macro_rules! parse_json_body {
+    ($req:expr) => {
+        match read_json($req) {
+            Ok(v) => v,
+            Err(e) => return err_response(400, e),
+        }
+    };
+}
+
+fn sanitize_disk_path(raw: &str, allowed_exts: &[&str]) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("invalid or empty path".to_string());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err("only absolute paths are allowed".to_string());
+    }
+    for comp in path.components() {
+        if matches!(comp, std::path::Component::ParentDir) {
+            return Err("path traversal ('..') is forbidden".to_string());
+        }
+    }
+    let lower = trimmed.replace('/', "\\").to_ascii_lowercase();
+    if lower.starts_with("c:\\windows")
+        || lower.starts_with("c:\\program files")
+        || lower.starts_with("\\etc")
+        || lower.starts_with("\\usr")
+        || lower.starts_with("\\bin")
+        || lower.starts_with("\\sbin")
+        || lower.starts_with("\\system")
+    {
+        return Err("writing to protected system directories is forbidden".to_string());
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !allowed_exts.iter().any(|e| *e == ext) {
+        return Err(format!("unsupported file extension '.{ext}'"));
+    }
+    Ok(path)
+}
+
+fn validate_ai_base_url(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("ai_base_url cannot be empty".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("https://") {
+        return Err("ai_base_url must use https://".to_string());
+    }
+    let rest = &trimmed[8..];
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("invalid ai_base_url authority".to_string());
+    }
+    let host = if authority.starts_with('[') {
+        authority
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('[')
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host_lower = host.to_ascii_lowercase();
+    if host_lower.is_empty()
+        || host_lower == "localhost"
+        || host_lower.ends_with(".local")
+        || host_lower.ends_with(".internal")
+    {
+        return Err("ai_base_url cannot target local or internal hosts".to_string());
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        let forbidden = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_multicast()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        };
+        if forbidden {
+            return Err("ai_base_url cannot target private, loopback, or link-local IPs".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn mask_preferences(prefs: &Value) -> Value {
+    let mut cloned = prefs.clone();
+    if let Some(obj) = cloned.as_object_mut() {
+        if let Some(key_val) = obj.get("ai_api_key").and_then(|v| v.as_str()) {
+            let masked = if key_val.is_empty() {
+                String::new()
+            } else if key_val.len() > 8 {
+                format!("{}...{}", &key_val[..2], &key_val[key_val.len() - 4..])
+            } else {
+                "****".to_string()
+            };
+            obj.insert("ai_api_key".to_string(), json!(masked));
+        }
+    }
+    cloned
 }
 
 fn hex_color(rgb: [u8; 3]) -> String {
@@ -123,9 +313,17 @@ fn main() {
         .unwrap_or(18765);
     let addr = format!("{host}:{port}");
 
+    let (auth_token, generated) = match std::env::var("MOLFORGE_AUTH_TOKEN") {
+        Ok(tok) if !tok.trim().is_empty() => (tok.trim().to_string(), false),
+        _ => (generate_auth_token(), true),
+    };
+
     let server = tiny_http::Server::http(&addr).expect("failed to bind molforge-server");
-    let state = Arc::new(Mutex::new(AppState::new()));
+    let state = Arc::new(Mutex::new(AppState::new(auth_token.clone(), port)));
     println!("molforge-server listening on http://{addr}");
+    if generated {
+        println!("molforge-server auth token: {auth_token}");
+    }
 
     for mut req in server.incoming_requests() {
         let state = state.clone();
@@ -377,14 +575,54 @@ fn handle_request(
     req: &mut Request,
     state: &Arc<Mutex<AppState>>,
 ) -> Response<std::io::Cursor<Vec<u8>>> {
+    let (bound_port, expected_token) = {
+        let st = state.lock().unwrap();
+        (st.bound_port, st.auth_token.clone())
+    };
+
+    if !is_allowed_host(header_value(req, "Host"), bound_port) {
+        return err_response(403, "forbidden host");
+    }
+
+    let allowed_origin = match validate_origin(header_value(req, "Origin"), bound_port) {
+        Ok(orig) => orig,
+        Err(()) => return err_response(403, "forbidden origin"),
+    };
+
     if *req.method() == Method::Options {
         let mut resp = Response::from_data(Vec::new()).with_status_code(StatusCode(204));
-        for h in cors_headers() {
+        for h in cors_headers(allowed_origin.as_deref()) {
             resp.add_header(h);
         }
         return resp;
     }
 
+    let path = req.url().split('?').next().unwrap_or("/");
+    if path != "/api/health" {
+        let provided = header_value(req, "Authorization")
+            .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+            .map(str::trim)
+            .unwrap_or("");
+        if !constant_time_eq(provided.as_bytes(), expected_token.as_bytes()) {
+            let mut resp = err_response(401, "unauthorized");
+            for h in cors_headers(allowed_origin.as_deref()) {
+                resp.add_header(h);
+            }
+            return resp;
+        }
+    }
+
+    let mut resp = handle_route(req, state);
+    for h in cors_headers(allowed_origin.as_deref()) {
+        resp.add_header(h);
+    }
+    resp
+}
+
+fn handle_route(
+    req: &mut Request,
+    state: &Arc<Mutex<AppState>>,
+) -> Response<std::io::Cursor<Vec<u8>>> {
     let path = req.url().split('?').next().unwrap_or("/");
     let method = req.method().clone();
 
@@ -567,7 +805,7 @@ fn handle_request(
             json_response(200, &json!({ "items": items }))
         }
         (Method::Post, "/api/library/inspect_smiles") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let items: Vec<Value> = body["items"].as_array().cloned().unwrap_or_default();
             let st = state.lock().unwrap();
             let inspected = python_worker::inspect_smiles_batch_via_worker(st.python_exe.as_deref(), &items);
@@ -611,24 +849,40 @@ fn handle_request(
         }
         (Method::Get, "/api/preferences") => {
             let st = state.lock().unwrap();
-            json_response(200, &st.preferences)
+            json_response(200, &mask_preferences(&st.preferences))
         }
         (Method::Post, "/api/preferences") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
+            if let Some(url) = body.get("ai_base_url").and_then(|v| v.as_str()) {
+                if let Err(msg) = validate_ai_base_url(url) {
+                    return err_response(400, msg);
+                }
+            }
             let mut st = state.lock().unwrap();
             if let (Some(dst), Some(src)) = (st.preferences.as_object_mut(), body.as_object()) {
                 for (k, v) in src {
+                    if k == "ai_api_key" {
+                        if let Some(s) = v.as_str() {
+                            if s == "****" || s.contains("...") {
+                                continue;
+                            }
+                        }
+                    }
                     dst.insert(k.clone(), v.clone());
                 }
             }
-            json_response(200, &st.preferences)
+            json_response(200, &mask_preferences(&st.preferences))
         }
         (Method::Post, "/api/build/preset") => {
-            let body = read_json(req);
-            let name = body["id"]
+            let body = parse_json_body!(req);
+            let Some(name) = body["id"]
                 .as_str()
                 .or_else(|| body["name"].as_str())
-                .unwrap_or("caffeine");
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return err_response(400, "preset id or name is required");
+            };
             let Some(mol) = presets::build_preset(name) else {
                 return err_response(404, format!("unknown preset '{name}'"));
             };
@@ -637,7 +891,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
         }
         (Method::Post, "/api/build/smiles") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let smiles = body["smiles"].as_str().unwrap_or("").trim();
             if smiles.is_empty() {
                 return err_response(400, "smiles is required");
@@ -656,7 +910,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/open") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let file_path = body["path"].as_str().unwrap_or("");
             let content_bytes = if let Some(b64) = body["content_base64"].as_str() {
                 match base64::engine::general_purpose::STANDARD.decode(b64) {
@@ -692,7 +946,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/export") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let fmt = body["format"].as_str().unwrap_or("xyz").to_ascii_lowercase();
             let out_path = body["path"].as_str();
             let st = state.lock().unwrap();
@@ -707,8 +961,15 @@ fn handle_request(
                 _ => return err_response(400, format!("unsupported export format '{fmt}'")),
             };
             if let Some(p) = out_path {
-                if let Err(e) = std::fs::write(p, content.as_bytes()) {
-                    return err_response(500, format!("failed to write '{p}': {e}"));
+                let safe_path = match sanitize_disk_path(
+                    p,
+                    &["xyz", "pdb", "mol", "sdf", "gjf", "inp", "orca", "rest", "ctrl"],
+                ) {
+                    Ok(sp) => sp,
+                    Err(e) => return err_response(400, e),
+                };
+                if let Err(e) = std::fs::write(&safe_path, content.as_bytes()) {
+                    return err_response(500, format!("failed to write '{}': {e}", safe_path.display()));
                 }
             }
             let filename = format!("{}.{fmt}", st.bus.mol.name.replace(' ', "_"));
@@ -728,7 +989,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/project/import_mforge_bytes") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let raw = if let Some(b64) = body["base64"].as_str() {
                 match base64::engine::general_purpose::STANDARD.decode(b64) {
                     Ok(b) => b,
@@ -750,30 +1011,38 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/project/save_mforge") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(p) = body["path"].as_str() else {
                 return err_response(400, "path is required");
             };
+            let safe_path = match sanitize_disk_path(p, &["mforge"]) {
+                Ok(sp) => sp,
+                Err(e) => return err_response(400, e),
+            };
             let st = state.lock().unwrap();
             match io::export_mforge_bytes(&st.bus.mol) {
-                Ok(bytes) => match std::fs::write(p, bytes) {
-                    Ok(_) => json_response(200, &json!({ "ok": true, "path": p })),
+                Ok(bytes) => match std::fs::write(&safe_path, bytes) {
+                    Ok(_) => json_response(200, &json!({ "ok": true, "path": safe_path.to_string_lossy() })),
                     Err(e) => err_response(500, e.to_string()),
                 },
                 Err(e) => err_response(500, e.to_string()),
             }
         }
         (Method::Post, "/api/project/open_mforge") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(p) = body["path"].as_str() else {
                 return err_response(400, "path is required");
             };
-            match std::fs::read(p).and_then(|b| {
+            let safe_path = match sanitize_disk_path(p, &["mforge"]) {
+                Ok(sp) => sp,
+                Err(e) => return err_response(400, e),
+            };
+            match std::fs::read(&safe_path).and_then(|b| {
                 io::import_mforge_bytes(&b)
                     .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
             }) {
                 Ok(mut mol) => {
-                    mol.source_path = Some(p.to_string());
+                    mol.source_path = Some(safe_path.to_string_lossy().to_string());
                     let mut st = state.lock().unwrap();
                     st.bus.replace_document(mol);
                     json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
@@ -804,7 +1073,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
         }
         (Method::Post, "/api/edit/add_atom") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let z = body["atomic_num"]
                 .as_u64()
                 .or_else(|| body["z"].as_u64())
@@ -838,7 +1107,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/add_bond") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let a = body["atom_a"].as_u64().or_else(|| body["a"].as_u64());
             let b = body["atom_b"].as_u64().or_else(|| body["b"].as_u64());
             let (Some(a), Some(b)) = (a, b) else {
@@ -857,7 +1126,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/delete_bond") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let mut st = state.lock().unwrap();
             let pair = if let Some(bid) = body["bond_id"].as_u64() {
                 st.bus.mol.bond(bid as u32).map(|b| (b.a, b.b))
@@ -874,7 +1143,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/cycle_bond_order") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let mut st = state.lock().unwrap();
             let pair = if let Some(bid) = body["bond_id"].as_u64() {
                 st.bus.mol.bond(bid as u32).map(|b| (b.a, b.b))
@@ -891,7 +1160,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/change_element") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(id) = body["atom_id"].as_u64().or_else(|| body["id"].as_u64()) else {
                 return err_response(400, "atom_id required");
             };
@@ -912,7 +1181,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/move_atom") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(id) = body["atom_id"].as_u64().or_else(|| body["id"].as_u64()) else {
                 return err_response(400, "atom_id required");
             };
@@ -955,7 +1224,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/add_ring") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let size = body["size"].as_u64().unwrap_or(6) as u8;
             let aromatic = body["aromatic"].as_bool().unwrap_or(true);
             let attach_to = body["attach_to"].as_u64().map(|v| v as u32);
@@ -1001,7 +1270,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/set_bond_order") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let order = body["order"].as_u64().unwrap_or(0) as u8;
             if !(1..=4).contains(&order) {
                 return err_response(400, "order must be 1/2/3/4(aromatic)");
@@ -1028,7 +1297,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/insert_fragment") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let frag_id = body["fragment_id"].as_str().unwrap_or("").trim().to_ascii_lowercase();
             let anchor_atom_id = body["anchor_atom_id"].as_u64().map(|v| v as u32);
             let attach = body["attach_to_existing"].as_bool().unwrap_or(true);
@@ -1106,7 +1375,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/delete_atoms") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             // 兼容前端 {atom_ids:[…]} 与历史 {ids:[…]} 两种载荷
             let ids: Vec<u32> = body["ids"]
                 .as_array()
@@ -1124,7 +1393,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/delete_indices") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let indices: Vec<usize> = body["indices"]
                 .as_array()
                 .map(|arr| arr.iter().filter_map(|v| v.as_u64().map(|x| x as usize)).collect())
@@ -1141,7 +1410,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/set_charge_spin") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let charge = body["charge"].as_i64().map(|v| v as i32);
             let multiplicity = body["multiplicity"].as_u64().map(|v| v as u32);
             let mut st = state.lock().unwrap();
@@ -1155,7 +1424,7 @@ fn handle_request(
         }
 
         (Method::Post, "/api/edit/set_atom_charge") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(id) = body["atom_id"].as_u64().or_else(|| body["id"].as_u64()) else {
                 return err_response(400, "atom_id required");
             };
@@ -1186,7 +1455,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/qc/parse_log") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let text = if let Some(t) = body["text"].as_str() {
                 t.to_string()
             } else if let Some(p) = body["path"].as_str() {
@@ -1203,7 +1472,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/qc/export_input") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             // 兼容前端 {kind} 与历史 {engine}
             let engine = body["engine"]
                 .as_str()
@@ -1222,7 +1491,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "engine": engine, "content": content }))
         }
         (Method::Post, "/api/qc/run_calchem") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let method = body["method"].as_str().unwrap_or("HF").to_string();
             let basis = body["basis"].as_str().unwrap_or("STO-3G").to_string();
             // 兼容前端 {mode:"opt"|"sp"} 与历史 {optimize:bool}
@@ -1248,7 +1517,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/qc/reorganization_energy") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let resolve_e = |val_key: &str, path_key: &str| -> std::result::Result<f64, String> {
                 if let Some(v) = body[val_key].as_f64() {
                     return Ok(v);
@@ -1295,7 +1564,7 @@ fn handle_request(
             )
         }
         (Method::Post, "/api/qc/run_xtb") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             // 兼容前端 {gfn_level, apply_geometry} 与历史 {method, optimize}
             let method = body["method"]
                 .as_str()
@@ -1372,7 +1641,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/qc/run_external") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let engine = body["engine"].as_str().unwrap_or("orca").to_ascii_lowercase();
             let keywords = body["keywords"].as_str().unwrap_or("");
             let method = body["method"].as_str().unwrap_or("B3LYP");
@@ -1435,7 +1704,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/md/generate_gromacs") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let nsteps = body["nsteps_md"]
                 .as_u64()
                 .or_else(|| body["nsteps"].as_u64())
@@ -1476,7 +1745,7 @@ fn handle_request(
             )
         }
         (Method::Post, "/api/analysis/run") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let analysis_id = body["analysis_id"].as_str().unwrap_or("CORE-01");
             let input_file = body["input_file"].as_str();
             let (mol, paths) = {
@@ -1489,7 +1758,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/analysis/run_multiwfn") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let analysis_id = body["analysis_id"].as_str().unwrap_or("WFN-01");
             let input_file = body["input_file"].as_str();
             let (mol, paths) = {
@@ -1502,7 +1771,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/jobs/submit") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let kind = body["kind"].as_str().unwrap_or("tight_binding").to_string();
             let label = body["label"].as_str().unwrap_or("Background Job").to_string();
             let params = body["params"].clone();
@@ -1641,7 +1910,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "job": job }))
         }
         (Method::Post, "/api/engines/configure") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(engine) = body["tool_id"].as_str().or_else(|| body["engine"].as_str()) else {
                 return err_response(400, "tool_id is required");
             };
@@ -1669,7 +1938,7 @@ fn handle_request(
             )
         }
         (Method::Post, "/api/jobs/cancel") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let id = body["job_id"]
                 .as_str()
                 .or_else(|| body["id"].as_str())
@@ -1713,7 +1982,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "capabilities": caps }))
         }
         (Method::Post, "/api/hub/favorite") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(id) = body["id"].as_str() else {
                 return err_response(400, "id is required");
             };
@@ -1722,7 +1991,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "id": id, "favorite": favorite }))
         }
         (Method::Post, "/api/hub/pin") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(id) = body["id"].as_str() else {
                 return err_response(400, "id is required");
             };
@@ -1731,7 +2000,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "id": id, "pinned": pinned }))
         }
         (Method::Post, "/api/hub/install") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(id) = body["id"].as_str() else {
                 return err_response(400, "id is required");
             };
@@ -1740,7 +2009,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": ok, "id": id }))
         }
         (Method::Post, "/api/hub/uninstall_impact") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(id) = body["id"].as_str() else {
                 return err_response(400, "id is required");
             };
@@ -1751,7 +2020,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "impact": impact }))
         }
         (Method::Post, "/api/skills/import") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let markdown = body["markdown"].as_str().unwrap_or("");
             let source = body["source"].as_str().unwrap_or("local://imported-skill");
             let caps: Vec<String> = body["capabilities"]
@@ -1780,7 +2049,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "runs": st.workflow_runs }))
         }
         (Method::Post, "/api/workflows/run") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let wf_id = body["workflow_id"].as_str().unwrap_or("");
             let approved = body["approved"].as_bool().unwrap_or(false);
             let param_overrides = body.get("params").cloned();
@@ -1815,7 +2084,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/ai/chat") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let prompt = body["prompt"].as_str().unwrap_or("").trim().to_string();
             if prompt.is_empty() {
                 return err_response(400, "提问内容不能为空");
@@ -1971,7 +2240,7 @@ fn handle_request(
             }))
         }
         (Method::Post, "/api/geometry/orient") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let apply = body["apply"].as_bool().unwrap_or(false);
             let mol_snap = {
                 let st = state.lock().unwrap();
@@ -2010,7 +2279,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/geometry/align_batch") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let Some(ref_path) = body["reference_path"].as_str().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
                 return err_response(400, "reference_path is required");
             };
@@ -2103,7 +2372,7 @@ fn handle_request(
             )
         }
         (Method::Post, "/api/delivery/build_package") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let req_pkg: delivery::DeliveryPackageRequest = match serde_json::from_value(body) {
                 Ok(v) => v,
                 Err(e) => return err_response(400, format!("invalid delivery request: {e}")),
@@ -2114,7 +2383,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/provenance/export") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let req_prov: provenance::ProvenanceExportRequest =
                 serde_json::from_value(body).unwrap_or_default();
             let mol = state.lock().unwrap().bus.mol.clone();
@@ -2124,7 +2393,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/provenance/validate") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let target = body.get("bundle").unwrap_or(&body);
             let res = provenance::validate_provenance_bundle(target);
             json_response(200, &json!(res))
@@ -2155,7 +2424,7 @@ fn handle_request(
             json_response(200, &json!({ "ok": true, "diagnostics": diagnostics }))
         }
         (Method::Post, "/api/engines/verify") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let eng_id = body["engine_id"].as_str().unwrap_or("");
             let (paths, py) = {
                 let st = state.lock().unwrap();
@@ -2167,7 +2436,7 @@ fn handle_request(
             }
         }
         (Method::Post, "/api/ai/plan_workflow") => {
-            let body = read_json(req);
+            let body = parse_json_body!(req);
             let query = body["query"].as_str().unwrap_or("");
             let st = state.lock().unwrap();
             let proposal = workflow::plan_workflow_from_intent(

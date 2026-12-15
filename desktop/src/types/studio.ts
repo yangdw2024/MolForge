@@ -426,8 +426,18 @@ export interface MolForgeDesktopBridge {
     openExternalHttps: (url: string) => Promise<{ ok: boolean }>;
     restartBridge: () => Promise<{ ok: boolean; detail: string }>;
   };
+  api?: {
+    request: (
+      path: string,
+      init?: { method?: string; body?: string; headers?: Record<string, string> }
+    ) => Promise<{ ok: boolean; status: number; data: unknown }>;
+    requestBinary: (path: string) => Promise<Uint8Array>;
+  };
   onEvent: (channel: string, handler: (payload: unknown) => void) => () => void;
 }
+
+declare const __APP_VERSION__: string | undefined;
+export const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.10.0";
 
 declare global {
   interface Window {

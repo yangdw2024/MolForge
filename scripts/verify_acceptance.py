@@ -77,19 +77,30 @@ def find_free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def http_json(url: str, payload: dict[str, Any] | None = None, timeout: int = 15) -> dict[str, Any]:
+def http_json(
+    url: str,
+    payload: dict[str, Any] | None = None,
+    timeout: int = 15,
+    auth_token: str | None = None,
+) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Content-Type": "application/json"} if data is not None else {}
+    headers: dict[str, str] = {"Content-Type": "application/json"} if data is not None else {}
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
     req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
 def run_live_server_checks(server_bin: Path) -> dict[str, Any]:
+    import secrets
+
     port = find_free_port()
     base = f"http://127.0.0.1:{port}"
+    token = secrets.token_hex(32)
     env = os.environ.copy()
     env["MOLFORGE_PORT"] = str(port)
+    env["MOLFORGE_AUTH_TOKEN"] = token
     proc = subprocess.Popen(
         [str(server_bin)],
         env=env,
@@ -114,12 +125,12 @@ def run_live_server_checks(server_bin: Path) -> dict[str, Any]:
             return results
 
         # 1. Chemistry validation on active preset molecule
-        chem = http_json(f"{base}/api/chemistry/validate", {})
+        chem = http_json(f"{base}/api/chemistry/validate", {}, auth_token=token)
         chem_ok = bool(chem.get("ok") and chem.get("validation", {}).get("valid") and chem.get("sync_2d_3d", {}).get("consistent"))
         results["checks"]["chemistry_validate"] = {"ok": chem_ok, "valid": chem.get("validation", {}).get("valid")}
 
         # 2. Core-First 3D orientation
-        ori = http_json(f"{base}/api/geometry/orient", {})
+        ori = http_json(f"{base}/api/geometry/orient", {}, auth_token=token)
         ori_ok = bool(ori.get("ok") and ori.get("orientation", {}).get("rotation_3x3"))
         results["checks"]["geometry_orient"] = {
             "ok": ori_ok,
@@ -130,6 +141,7 @@ def run_live_server_checks(server_bin: Path) -> dict[str, Any]:
         gjf_res = http_json(
             f"{base}/api/qc/export_input",
             {"format": "gjf", "method": "B3LYP", "basis": "6-31G(d)", "optimize": True},
+            auth_token=token,
         )
         gjf_txt = gjf_res.get("content", "") or gjf_res.get("text", "")
         results["checks"]["qc_input_generation"] = {
@@ -138,7 +150,7 @@ def run_live_server_checks(server_bin: Path) -> dict[str, Any]:
         }
 
         # 4. Run built-in zero-dependency QC engine (Tight-Binding SCF / HOMO-LUMO gap)
-        tb = http_json(f"{base}/api/qc/tight_binding", {})
+        tb = http_json(f"{base}/api/qc/tight_binding", {}, auth_token=token)
         tb_gap = tb.get("gap_ev") if tb.get("gap_ev") is not None else tb.get("result", {}).get("gap_ev")
         tb_ok = bool(tb_gap is not None and float(tb_gap) > 0.0)
         results["checks"]["builtin_qc_tight_binding"] = {
@@ -155,9 +167,10 @@ def run_live_server_checks(server_bin: Path) -> dict[str, Any]:
                     "method": "tight-binding",
                     "output_dir": tmpdir,
                 },
+                auth_token=token,
             )
             bundle = prov_exp.get("bundle", {})
-            prov_val = http_json(f"{base}/api/provenance/validate", {"bundle": bundle})
+            prov_val = http_json(f"{base}/api/provenance/validate", {"bundle": bundle}, auth_token=token)
             manifest_exists = bool(prov_exp.get("manifest_path") and Path(prov_exp["manifest_path"]).is_file())
             results["checks"]["provenance_bundle"] = {
                 "ok": bool(prov_exp.get("ok") and prov_val.get("valid") and manifest_exists),
@@ -166,7 +179,7 @@ def run_live_server_checks(server_bin: Path) -> dict[str, Any]:
             }
 
         # 6. External engine auto-detection & honest capability matrix
-        diag = http_json(f"{base}/api/engines/diagnose")
+        diag = http_json(f"{base}/api/engines/diagnose", auth_token=token)
         engines = diag.get("diagnostics", [])
         engine_matrix = {
             e["id"]: {
