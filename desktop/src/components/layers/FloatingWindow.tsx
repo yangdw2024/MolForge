@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { GripHorizontal, Minus, Square, X } from "lucide-react";
+import { GripHorizontal, Maximize2, Minimize2, Minus, Square, X } from "lucide-react";
 
 // 全局递增 z 计数：最后交互的浮窗永远在最上层
 let nextFloatingZ = 40;
@@ -92,13 +92,15 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     readStoredBounds(id, initialPos, initialSize, minWidth, minHeight)
   );
   const [isMinimized, setIsMinimized] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
   const [zIndex, setZIndex] = useState(30);
 
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const resizeRef = useRef<{
-    axis: "x" | "y" | "xy";
+    axis: "x" | "y" | "xy" | "left";
     startX: number;
     startY: number;
+    origX: number;
     origW: number;
     origH: number;
   } | null>(null);
@@ -185,14 +187,16 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
-  const handleResizeStart = (axis: "x" | "y" | "xy") => (e: React.MouseEvent) => {
+  const handleResizeStart = (axis: "x" | "y" | "xy" | "left") => (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     bringToFront();
+    if (isMaximized) setIsMaximized(false);
     resizeRef.current = {
       axis,
       startX: e.clientX,
       startY: e.clientY,
+      origX: bounds.x,
       origW: bounds.width,
       origH: bounds.height,
     };
@@ -205,8 +209,17 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         clampBounds(
           {
             ...prev,
-            width: resizeRef.current!.axis !== "y" ? resizeRef.current!.origW + dw : prev.width,
-            height: resizeRef.current!.axis !== "x" ? resizeRef.current!.origH + dh : prev.height,
+            x: resizeRef.current!.axis === "left" ? resizeRef.current!.origX + dw : prev.x,
+            width:
+              resizeRef.current!.axis === "left"
+                ? resizeRef.current!.origW - dw
+                : resizeRef.current!.axis !== "y"
+                  ? resizeRef.current!.origW + dw
+                  : prev.width,
+            height:
+              resizeRef.current!.axis !== "x" && resizeRef.current!.axis !== "left"
+                ? resizeRef.current!.origH + dh
+                : prev.height,
           },
           minWidth,
           minHeight
@@ -233,10 +246,10 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
       onMouseDown={bringToFront}
       className="absolute flex flex-col rounded-2xl border backdrop-blur-2xl overflow-hidden select-none shadow-2xl"
       style={{
-        left: bounds.x,
-        top: bounds.y,
-        width: isMinimized ? 240 : bounds.width,
-        height: isMinimized ? 38 : bounds.height,
+        left: isMaximized ? 12 : bounds.x,
+        top: isMaximized ? 44 : bounds.y,
+        width: isMaximized ? "calc(100% - 24px)" : isMinimized ? 240 : bounds.width,
+        height: isMaximized ? "calc(100% - 60px)" : isMinimized ? 38 : bounds.height,
         zIndex,
         backgroundColor: "color-mix(in srgb, var(--bg-secondary) 92%, transparent)",
         borderColor: "var(--border-subtle)",
@@ -245,9 +258,12 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     >
       {/* Title Bar / Drag Handle (double-click to reset position & size) */}
       <div
-        onMouseDown={handleDragStart}
-        onDoubleClick={resetBounds}
-        className="h-[38px] shrink-0 px-3 flex items-center justify-between border-b cursor-grab active:cursor-grabbing"
+        onMouseDown={isMaximized ? undefined : handleDragStart}
+        onDoubleClick={() => {
+          setIsMaximized(false);
+          resetBounds();
+        }}
+        className={`h-[38px] shrink-0 px-3 flex items-center justify-between border-b ${isMaximized ? "" : "cursor-grab active:cursor-grabbing"}`}
         style={{ borderColor: "var(--border-subtle)", backgroundColor: "color-mix(in srgb, var(--bg-primary) 55%, transparent)" }}
         title="拖拽移动浮窗，双击恢复默认位置与尺寸"
       >
@@ -261,7 +277,22 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           {headerExtra}
           <button
             type="button"
-            onClick={() => setIsMinimized(!isMinimized)}
+            onClick={() => {
+              setIsMinimized(false);
+              setIsMaximized((v) => !v);
+            }}
+            className="p-1 rounded hover:bg-[var(--bg-elevated)] cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+            title={isMaximized ? "还原窗口" : "最大化窗口"}
+          >
+            {isMaximized ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIsMaximized(false);
+              setIsMinimized(!isMinimized);
+            }}
             className="p-1 rounded hover:bg-[var(--bg-elevated)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             title={isMinimized ? "展开" : "最小化"}
@@ -288,8 +319,13 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
       )}
 
       {/* Edge & Corner Resize Handles */}
-      {!isMinimized && (
+      {!isMinimized && !isMaximized && (
         <>
+          <div
+            onMouseDown={handleResizeStart("left")}
+            className="absolute left-0 top-10 bottom-3 w-1.5 cursor-ew-resize z-20 hover:bg-[var(--accent-primary)]/35 transition-colors"
+            title="拖拽调整左边界宽度"
+          />
           <div
             onMouseDown={handleResizeStart("x")}
             className="absolute right-0 top-10 bottom-3 w-1.5 cursor-ew-resize z-20 hover:bg-[var(--accent-primary)]/35 transition-colors"

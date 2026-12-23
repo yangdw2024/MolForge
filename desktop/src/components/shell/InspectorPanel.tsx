@@ -75,6 +75,8 @@ export const InspectorPanel: React.FC = () => {
       <div
         role="separator"
         aria-orientation="vertical"
+        onDoubleClick={() => setInspectorWidth(320)}
+        title="拖拽调整属性检查器宽度，双击恢复 320px"
         onMouseDown={(e) => {
           dragRef.current = { startX: e.clientX, startW: inspectorWidth };
           const onMove = (ev: MouseEvent) => {

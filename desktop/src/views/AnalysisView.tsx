@@ -4,6 +4,8 @@ import {
   FileCode2,
   FileSpreadsheet,
   FlaskConical,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   Search,
   Upload,
@@ -38,6 +40,16 @@ export const AnalysisView: React.FC = () => {
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string>("CORE-01");
   const [qcPreview, setQcPreview] = useState<{ kind: string; content: string } | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const raw = window.localStorage.getItem("molforge.analysisSidebarWidth");
+      const n = raw ? Number(raw) : NaN;
+      return Number.isFinite(n) ? Math.max(200, Math.min(540, n)) : 300;
+    } catch {
+      return 300;
+    }
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const [engineTab, setEngineTab] = useState<EngineTab>("calchem");
   const [ccMethod, setCcMethod] = useState("rhf");
@@ -117,19 +129,68 @@ export const AnalysisView: React.FC = () => {
     }
   };
 
+  const startSidebarResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    let latest = startW;
+    const onMove = (ev: MouseEvent) => {
+      latest = Math.max(200, Math.min(540, startW + (ev.clientX - startX)));
+      setSidebarWidth(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      try {
+        window.localStorage.setItem("molforge.analysisSidebarWidth", String(Math.round(latest)));
+      } catch {
+        // ignore storage errors
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   return (
-    <div data-testid="view-analysis" className="h-full flex min-h-0">
-      {/* Left: CapabilityResolver Catalog */}
-      <aside
-        className="w-[300px] shrink-0 border-r flex flex-col min-h-0 p-3 gap-2.5"
-        style={{ backgroundColor: "var(--bg-secondary)", borderColor: "var(--border-subtle)" }}
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold flex items-center gap-1.5">
-            <FlaskConical size={14} style={{ color: "var(--accent-primary)" }} />
-            <span>分析方法目录 ({analysisCatalog.length})</span>
-          </h2>
+    <div data-testid="view-analysis" className="h-full flex min-h-0 relative">
+      {/* Left: Resizable & Collapsible CapabilityResolver Catalog */}
+      {sidebarCollapsed ? (
+        <div
+          className="w-9 shrink-0 border-r flex flex-col items-center py-2.5 gap-2"
+          style={{ backgroundColor: "var(--bg-secondary)", borderColor: "var(--border-subtle)" }}
+        >
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(false)}
+            className="p-1.5 rounded-md hover:bg-[var(--bg-elevated)] cursor-pointer"
+            style={{ color: "var(--accent-primary)" }}
+            title="展开分析方法目录"
+          >
+            <PanelLeftOpen size={15} />
+          </button>
         </div>
+      ) : (
+        <>
+          <aside
+            data-testid="analysis-sidebar"
+            className="shrink-0 flex flex-col min-h-0 p-3 gap-2.5"
+            style={{ width: sidebarWidth, backgroundColor: "var(--bg-secondary)" }}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <h2 className="text-[13px] font-semibold flex items-center gap-1.5 truncate">
+                <FlaskConical size={14} style={{ color: "var(--accent-primary)" }} />
+                <span className="truncate">分析方法目录 ({analysisCatalog.length})</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                className="p-1 rounded hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
+                style={{ color: "var(--text-muted)" }}
+                title="收起目录面板"
+              >
+                <PanelLeftClose size={14} />
+              </button>
+            </div>
 
         <div className="relative">
           <Search size={12.5} className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: "var(--text-muted)" }} />
@@ -188,6 +249,24 @@ export const AnalysisView: React.FC = () => {
           })}
         </div>
       </aside>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        onMouseDown={startSidebarResize}
+        onDoubleClick={() => {
+          setSidebarWidth(300);
+          try {
+            window.localStorage.setItem("molforge.analysisSidebarWidth", "300");
+          } catch {
+            // ignore
+          }
+        }}
+        title="拖拽调整目录宽度，双击恢复 300px"
+        className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent-primary)] transition-colors"
+        style={{ backgroundColor: "var(--border-subtle)" }}
+      />
+      </>
+      )}
 
       {/* Center: Charts, Actions & Results */}
       <div className="flex-1 min-w-0 studio-scroll p-4 space-y-4">
