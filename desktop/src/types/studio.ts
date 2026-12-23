@@ -1,4 +1,55 @@
-export type StudioTheme = "obsidian" | "arctic";
+export type StudioTheme =
+  | "obsidian"
+  | "deep-space"
+  | "emerald"
+  | "midnight"
+  | "amber"
+  | "nord"
+  | "arctic"
+  | "paper"
+  | "aqua-light";
+
+export interface ThemePresetMeta {
+  id: StudioTheme;
+  label: string;
+  desc: string;
+  kind: "dark" | "light";
+  swatchBg: string;
+  swatchAccent: string;
+}
+
+export const THEME_PRESETS: ThemePresetMeta[] = [
+  { id: "obsidian", label: "曜石深空 (Obsidian)", desc: "纯正炭灰底 · 钴蓝强调", kind: "dark", swatchBg: "#0F1115", swatchAccent: "#3B82F6" },
+  { id: "deep-space", label: "深空蓝 (Deep Space)", desc: "冷调深蓝底 · 天蓝强调", kind: "dark", swatchBg: "#06090F", swatchAccent: "#38BDF8" },
+  { id: "emerald", label: "翡翠极光 (Emerald)", desc: "纯正炭灰底 · 翠绿点缀", kind: "dark", swatchBg: "#0F1115", swatchAccent: "#10B981" },
+  { id: "midnight", label: "午夜紫 (Midnight)", desc: "纯正炭灰底 · 紫罗兰强调", kind: "dark", swatchBg: "#0F1115", swatchAccent: "#8B5CF6" },
+  { id: "amber", label: "日暮琥珀 (Amber)", desc: "纯正炭灰底 · 暖橙强调", kind: "dark", swatchBg: "#0F1115", swatchAccent: "#F59E0B" },
+  { id: "nord", label: "北欧冰川 (Nord)", desc: "柔和岩蓝灰 · 冰青强调", kind: "dark", swatchBg: "#2E3440", swatchAccent: "#88C0D0" },
+  { id: "arctic", label: "科研纯白 (Arctic)", desc: "投影首选 · 纯白钴蓝", kind: "light", swatchBg: "#F4F6F9", swatchAccent: "#2563EB" },
+  { id: "paper", label: "暖纸护眼 (Paper)", desc: "米白纸感 · 适合久读", kind: "light", swatchBg: "#F7F3EB", swatchAccent: "#B45309" },
+  { id: "aqua-light", label: "清朗青白 (Aqua)", desc: "淡青白底 · 清晰清爽", kind: "light", swatchBg: "#F0F7F9", swatchAccent: "#0284C7" },
+];
+
+export function isLightTheme(theme: StudioTheme): boolean {
+  return theme === "arctic" || theme === "paper" || theme === "aqua-light";
+}
+
+export interface FontPresetMeta {
+  id: string;
+  label: string;
+  stack: string;
+}
+
+export const FONT_PRESETS: FontPresetMeta[] = [
+  { id: "arial-yahei", label: "Arial + 微软雅黑（默认）", stack: 'Arial, "Microsoft YaHei", "Microsoft YaHei UI", "PingFang SC", sans-serif' },
+  { id: "system", label: "系统默认无衬线", stack: 'system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif' },
+  { id: "yahei", label: "微软雅黑 / 苹方", stack: '"Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif' },
+  { id: "kaiti", label: "楷体 (KaiTi)", stack: '"KaiTi", "STKaiti", "Kaiti SC", serif' },
+  { id: "songti", label: "宋体 (SimSun)", stack: '"SimSun", "STSong", "Songti SC", serif' },
+  { id: "times", label: "Times New Roman", stack: '"Times New Roman", "SimSun", Georgia, serif' },
+  { id: "georgia", label: "Georgia", stack: 'Georgia, "Noto Serif CJK SC", "SimSun", serif' },
+  { id: "mono", label: "等宽编程字体", stack: '"Cascadia Code", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace' },
+];
 export type NavRoute =
   | "overview"
   | "library"
@@ -9,7 +60,7 @@ export type NavRoute =
   | "reports"
   | "settings";
 
-export type RepresentationMode = "ball_stick" | "cpk" | "stick" | "wireframe";
+export type RepresentationMode = "ball_stick" | "cpk" | "stick" | "licorice" | "wireframe";
 export type ViewLayoutMode = "split" | "3d" | "2d";
 export type EditTool = "select" | "atom" | "bond" | "ring" | "erase" | "fragment";
 

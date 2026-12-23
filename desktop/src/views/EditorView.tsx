@@ -14,6 +14,7 @@ import {
   Table,
 } from "lucide-react";
 import { molApi } from "../services/api";
+import { isLightTheme } from "../types/studio";
 import { DEFAULT_RING_TEMPLATES, useStudioStore } from "../store/useStudioStore";
 import { Molecule2DCanvas } from "../components/editor/Molecule2DCanvas";
 import { Viewport3D } from "../components/editor/Viewport3D";
@@ -211,7 +212,7 @@ export const EditorView: React.FC = () => {
               totalAtoms={summary?.num_atoms ?? 0}
               selectedIndices={selectedIndices}
               onSelectIndices={setSelectedIndices}
-              darkTheme={theme === "obsidian"}
+              darkTheme={!isLightTheme(theme)}
               showAtomIds={showAtomIds}
               activeTool={activeTool}
               activeElementZ={activeElementZ}
@@ -290,7 +291,7 @@ export const EditorView: React.FC = () => {
               onToggleCell={() => setShowCell(!showCell)}
               showAxes={showAxes}
               onToggleAxes={() => setShowAxes(!showAxes)}
-              darkTheme={theme === "obsidian"}
+              darkTheme={!isLightTheme(theme)}
               selectedIndices={selectedIndices}
               onSelectIndices={setSelectedIndices}
               fitNonce={fitNonce}
@@ -417,7 +418,7 @@ export const EditorView: React.FC = () => {
                   key={opt.id}
                   type="button"
                   onClick={() => setLayoutMode(opt.id)}
-                  className="h-5.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
+                  className="h-5.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
                   style={{
                     backgroundColor: layoutMode === opt.id ? "var(--accent-primary)" : "transparent",
                     color: layoutMode === opt.id ? "var(--accent-contrast)" : "var(--text-secondary)",
@@ -427,6 +428,38 @@ export const EditorView: React.FC = () => {
                 </button>
               ))}
             </div>
+
+            {layoutMode === "split" && (
+              <div
+                className="flex items-center gap-0.5 p-0.5 rounded-lg"
+                style={{ backgroundColor: "var(--bg-primary)", border: "1px solid var(--border-subtle)" }}
+                title="水平分栏比例预设（也可直接拖拽中缝或双击复位）"
+              >
+                {(
+                  [
+                    { label: "65:35", ratio: 0.65 },
+                    { label: "50:50", ratio: 0.5 },
+                    { label: "35:65", ratio: 0.35 },
+                  ] as const
+                ).map((p) => {
+                  const active = Math.abs(splitRatio - p.ratio) < 0.03;
+                  return (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => setSplitRatio(p.ratio)}
+                      className="h-5.5 px-1.5 rounded text-[10px] mono-num font-medium cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                        color: active ? "var(--accent-primary)" : "var(--text-muted)",
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="h-4 border-r border-[var(--border-subtle)] mx-0.5" />
 

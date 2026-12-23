@@ -28,6 +28,7 @@ export const JobsView: React.FC = () => {
   const cancelBackgroundJob = useStudioStore((s) => s.cancelBackgroundJob);
 
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
 
   const hasActive = jobs.some((j) => j.status === "pending" || j.status === "running");
 
@@ -35,6 +36,7 @@ export const JobsView: React.FC = () => {
     void refreshJobs();
     const timer = setInterval(() => {
       void refreshJobs();
+      if (hasActive) setNowSec(Date.now() / 1000);
     }, hasActive ? 450 : 2500);
     return () => clearInterval(timer);
   }, [hasActive, refreshJobs]);
@@ -117,6 +119,8 @@ export const JobsView: React.FC = () => {
                     const duration =
                       job.finished_at && job.started_at
                         ? `${((job.finished_at - job.started_at) * 1000).toFixed(0)} ms`
+                        : job.status === "running" && job.started_at
+                        ? `运行中 ${Math.max(0, nowSec - job.started_at).toFixed(1)} s`
                         : job.status === "running"
                         ? "执行中..."
                         : "—";

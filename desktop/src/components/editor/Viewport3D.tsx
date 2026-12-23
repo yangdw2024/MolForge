@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Box, Camera, Crosshair, Download, Eye, EyeOff, Layers, Maximize2, Tag } from "lucide-react";
 import { WebGPUMolEngine, type EngineTelemetry } from "../../engine/WebGPUMolEngine";
+import { downloadOffline3DHtml } from "../../utils/exportOfflineHtml";
 import type { Mat3, ScientificCameraPreset } from "../../engine/camera";
 import {
   buildEspSurfaceMesh,
@@ -44,6 +45,7 @@ const REPR_OPTIONS: Array<{ id: RepresentationMode; label: string }> = [
   { id: "ball_stick", label: "球棍" },
   { id: "cpk", label: "CPK" },
   { id: "stick", label: "棍状" },
+  { id: "licorice", label: "甘草棒" },
   { id: "wireframe", label: "线框" },
 ];
 
@@ -816,6 +818,18 @@ export const Viewport3D: React.FC<Props> = ({
           <Crosshair size={11.5} />
           <span>轴</span>
         </button>
+
+        {data && (
+          <button
+            type="button"
+            onClick={() => downloadOffline3DHtml(data, "MolForge_Structure")}
+            className="studio-btn !h-6 !px-1.5 text-[11px] whitespace-nowrap shrink-0"
+            title="导出零外链、严格 CSP 的离线交互式 3D HTML 分享文件"
+          >
+            <Download size={11.5} />
+            <span>HTML</span>
+          </button>
+        )}
       </div>
     </div>
   );

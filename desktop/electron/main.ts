@@ -197,7 +197,6 @@ function resolvePythonBridgeLaunch(): {
   const repoRoots = [
     process.env.MOLFORGE_REPO_ROOT,
     path.resolve(__dirname, "..", "..", "MolForge"),
-    "E:\\YDW\\Trae_Chemdraw\\MolForge",
   ].filter((p): p is string => Boolean(p && fs.existsSync(p)));
   const molforgeRoot = repoRoots[0] ?? "";
 
@@ -235,15 +234,15 @@ function resolvePythonBridgeLaunch(): {
     };
   }
 
-  // 3. 回退到本机 Python 运行时
+  // 3. 回退到本机 Python 运行时（仅环境变量或 PATH）
   const envPy = process.env.MOLFORGE_PYTHON;
-  const candidates = [
-    envPy,
-    "D:\\YDW\\Trae_Gromacs\\miniconda3\\envs\\molforge-webengine\\python.exe",
-    "python",
-  ].filter((p): p is string => Boolean(p && p.trim()));
+  const candidates = [envPy, "python3", "python"].filter((p): p is string =>
+    Boolean(p && p.trim())
+  );
 
-  const pythonExe = candidates.find((p) => p === "python" || fs.existsSync(p));
+  const pythonExe = candidates.find(
+    (p) => p === "python" || p === "python3" || fs.existsSync(p)
+  );
   if (!pythonExe) return null;
   return {
     kind: "python",
@@ -270,9 +269,9 @@ async function ensurePythonBridge(): Promise<{ ok: boolean; detail: string }> {
     bridgeProcess = null;
   }
 
-  const pyPath = [cfg.molforgeRoot, "E:\\YDW\\Trae_Gaussian"]
-    .filter((p) => fs.existsSync(p))
-    .join(";");
+  const pyPath = [cfg.molforgeRoot, process.env.MOLFORGE_EXTRA_PYTHONPATH]
+    .filter((p): p is string => Boolean(p && fs.existsSync(p)))
+    .join(path.delimiter);
   const localDataDir =
     cfg.molforgeRoot && fs.existsSync(path.join(cfg.molforgeRoot, "user_data"))
       ? path.join(cfg.molforgeRoot, "user_data")

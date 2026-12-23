@@ -18,7 +18,65 @@ interface FloatingWindowProps {
   headerExtra?: React.ReactNode;
 }
 
+interface FloatingBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function clampBounds(
+  b: FloatingBounds,
+  minWidth: number,
+  minHeight: number
+): FloatingBounds {
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+  const width = Math.max(minWidth, Math.min(Math.max(minWidth, vw - 24), b.width));
+  const height = Math.max(minHeight, Math.min(Math.max(minHeight, vh - 60), b.height));
+  const x = Math.max(8, Math.min(Math.max(8, vw - 100), b.x));
+  const y = Math.max(36, Math.min(Math.max(36, vh - 72), b.y));
+  return { x, y, width, height };
+}
+
+function readStoredBounds(
+  id: string,
+  initialPos: { x: number; y: number },
+  initialSize: { width: number; height: number },
+  minWidth: number,
+  minHeight: number
+): FloatingBounds {
+  const fallback: FloatingBounds = {
+    x: initialPos.x,
+    y: initialPos.y,
+    width: initialSize.width,
+    height: initialSize.height,
+  };
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(`molforge.floating.${id}`);
+    if (!raw) return clampBounds(fallback, minWidth, minHeight);
+    const parsed = JSON.parse(raw) as Partial<FloatingBounds>;
+    if (
+      typeof parsed.x === "number" &&
+      typeof parsed.y === "number" &&
+      typeof parsed.width === "number" &&
+      typeof parsed.height === "number"
+    ) {
+      return clampBounds(
+        { x: parsed.x, y: parsed.y, width: parsed.width, height: parsed.height },
+        minWidth,
+        minHeight
+      );
+    }
+  } catch {
+    // ignore corrupt storage entry
+  }
+  return clampBounds(fallback, minWidth, minHeight);
+}
+
 export const FloatingWindow: React.FC<FloatingWindowProps> = ({
+  id,
   title,
   icon,
   initialPos = { x: 80, y: 80 },
@@ -30,23 +88,60 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   children,
   headerExtra,
 }) => {
-  const [pos, setPos] = useState(initialPos);
-  const [size, setSize] = useState(initialSize);
+  const [bounds, setBounds] = useState<FloatingBounds>(() =>
+    readStoredBounds(id, initialPos, initialSize, minWidth, minHeight)
+  );
   const [isMinimized, setIsMinimized] = useState(false);
   const [zIndex, setZIndex] = useState(30);
 
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
-  const resizeRef = useRef<{ startX: number; startY: number; origW: number; origH: number } | null>(null);
+  const resizeRef = useRef<{
+    axis: "x" | "y" | "xy";
+    startX: number;
+    startY: number;
+    origW: number;
+    origH: number;
+  } | null>(null);
 
-  // 每次打开都提升到最上层（hook 必须在早退之前无条件调用）
+  const saveBounds = (next: FloatingBounds) => {
+    try {
+      window.localStorage.setItem(`molforge.floating.${id}`, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  // 每次打开都提升到最上层并钳制到当前视口（hook 必须在早退之前无条件调用）
   useEffect(() => {
-    if (isOpen) setZIndex(nextFloatingZ++);
-  }, [isOpen]);
+    if (isOpen) {
+      setZIndex(nextFloatingZ++);
+      setBounds((prev) => clampBounds(prev, minWidth, minHeight));
+    }
+  }, [isOpen, minWidth, minHeight]);
+
+  // 响应窗口尺寸变化防止浮窗飞出可视区域
+  useEffect(() => {
+    const onResize = () => {
+      setBounds((prev) => clampBounds(prev, minWidth, minHeight));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [minWidth, minHeight]);
 
   if (!isOpen) return null;
 
   const bringToFront = () => {
     setZIndex(nextFloatingZ++);
+  };
+
+  const resetBounds = () => {
+    const next = clampBounds(
+      { x: initialPos.x, y: initialPos.y, width: initialSize.width, height: initialSize.height },
+      minWidth,
+      minHeight
+    );
+    setBounds(next);
+    saveBounds(next);
   };
 
   const handleDragStart = (e: React.MouseEvent) => {
@@ -55,55 +150,78 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     dragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
-      origX: pos.x,
-      origY: pos.y,
+      origX: bounds.x,
+      origY: bounds.y,
     };
 
     const onMove = (ev: MouseEvent) => {
       if (!dragRef.current) return;
       const dx = ev.clientX - dragRef.current.startX;
       const dy = ev.clientY - dragRef.current.startY;
-      setPos({
-        x: Math.max(10, Math.min(window.innerWidth - 100, dragRef.current.origX + dx)),
-        y: Math.max(40, Math.min(window.innerHeight - 80, dragRef.current.origY + dy)),
-      });
+      setBounds((prev) =>
+        clampBounds(
+          {
+            ...prev,
+            x: dragRef.current!.origX + dx,
+            y: dragRef.current!.origY + dy,
+          },
+          minWidth,
+          minHeight
+        )
+      );
     };
 
     const onUp = () => {
       dragRef.current = null;
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      setBounds((curr) => {
+        saveBounds(curr);
+        return curr;
+      });
     };
 
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
 
-  const handleResizeStart = (e: React.MouseEvent) => {
+  const handleResizeStart = (axis: "x" | "y" | "xy") => (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     bringToFront();
     resizeRef.current = {
+      axis,
       startX: e.clientX,
       startY: e.clientY,
-      origW: size.width,
-      origH: size.height,
+      origW: bounds.width,
+      origH: bounds.height,
     };
 
     const onMove = (ev: MouseEvent) => {
       if (!resizeRef.current) return;
       const dw = ev.clientX - resizeRef.current.startX;
       const dh = ev.clientY - resizeRef.current.startY;
-      setSize({
-        width: Math.max(minWidth, resizeRef.current.origW + dw),
-        height: Math.max(minHeight, resizeRef.current.origH + dh),
-      });
+      setBounds((prev) =>
+        clampBounds(
+          {
+            ...prev,
+            width: resizeRef.current!.axis !== "y" ? resizeRef.current!.origW + dw : prev.width,
+            height: resizeRef.current!.axis !== "x" ? resizeRef.current!.origH + dh : prev.height,
+          },
+          minWidth,
+          minHeight
+        )
+      );
     };
 
     const onUp = () => {
       resizeRef.current = null;
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      setBounds((curr) => {
+        saveBounds(curr);
+        return curr;
+      });
     };
 
     window.addEventListener("mousemove", onMove);
@@ -113,23 +231,25 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   return (
     <div
       onMouseDown={bringToFront}
-      className="absolute flex flex-col rounded-2xl border backdrop-blur-2xl overflow-hidden select-none transition-all duration-75 shadow-2xl"
+      className="absolute flex flex-col rounded-2xl border backdrop-blur-2xl overflow-hidden select-none shadow-2xl"
       style={{
-        left: pos.x,
-        top: pos.y,
-        width: isMinimized ? 240 : size.width,
-        height: isMinimized ? 38 : size.height,
+        left: bounds.x,
+        top: bounds.y,
+        width: isMinimized ? 240 : bounds.width,
+        height: isMinimized ? 38 : bounds.height,
         zIndex,
-        backgroundColor: "color-mix(in srgb, var(--bg-secondary) 88%, transparent)",
+        backgroundColor: "color-mix(in srgb, var(--bg-secondary) 92%, transparent)",
         borderColor: "var(--border-subtle)",
-        boxShadow: "0 24px 60px rgba(0, 0, 0, 0.45)",
+        boxShadow: "var(--shadow-modal)",
       }}
     >
-      {/* Title Bar / Drag Handle */}
+      {/* Title Bar / Drag Handle (double-click to reset position & size) */}
       <div
         onMouseDown={handleDragStart}
+        onDoubleClick={resetBounds}
         className="h-[38px] shrink-0 px-3 flex items-center justify-between border-b cursor-grab active:cursor-grabbing"
-        style={{ borderColor: "var(--border-subtle)", backgroundColor: "color-mix(in srgb, var(--bg-primary) 50%, transparent)" }}
+        style={{ borderColor: "var(--border-subtle)", backgroundColor: "color-mix(in srgb, var(--bg-primary) 55%, transparent)" }}
+        title="拖拽移动浮窗，双击恢复默认位置与尺寸"
       >
         <div className="flex items-center gap-2 text-[12px] font-semibold truncate" style={{ color: "var(--text-primary)" }}>
           <GripHorizontal size={14} style={{ color: "var(--text-muted)" }} />
@@ -142,7 +262,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           <button
             type="button"
             onClick={() => setIsMinimized(!isMinimized)}
-            className="p-1 rounded hover:bg-[var(--bg-tertiary)] cursor-pointer"
+            className="p-1 rounded hover:bg-[var(--bg-elevated)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             title={isMinimized ? "展开" : "最小化"}
           >
@@ -167,12 +287,25 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         </div>
       )}
 
-      {/* Resize Handle */}
+      {/* Edge & Corner Resize Handles */}
       {!isMinimized && (
-        <div
-          onMouseDown={handleResizeStart}
-          className="absolute right-0 bottom-0 w-3 h-3 cursor-nwse-resize z-20 hover:bg-[var(--accent-primary)]/40 transition-colors"
-        />
+        <>
+          <div
+            onMouseDown={handleResizeStart("x")}
+            className="absolute right-0 top-10 bottom-3 w-1.5 cursor-ew-resize z-20 hover:bg-[var(--accent-primary)]/35 transition-colors"
+            title="拖拽调整宽度"
+          />
+          <div
+            onMouseDown={handleResizeStart("y")}
+            className="absolute left-3 right-3 bottom-0 h-1.5 cursor-ns-resize z-20 hover:bg-[var(--accent-primary)]/35 transition-colors"
+            title="拖拽调整高度"
+          />
+          <div
+            onMouseDown={handleResizeStart("xy")}
+            className="absolute right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-30 hover:bg-[var(--accent-primary)]/45 transition-colors"
+            title="拖拽调整宽高"
+          />
+        </>
       )}
     </div>
   );

@@ -499,7 +499,7 @@ print(json.dumps(results))
         .collect()
 }
 
-/// Call DeepSeek / OpenAI-compatible chat API via Windows curl.exe or Python
+/// Call OpenAI-compatible chat API via system curl (key passed via stdin config, never CLI args)
 pub fn ai_chat_request(
     base_url: &str,
     api_key: &str,
@@ -507,7 +507,13 @@ pub fn ai_chat_request(
     system_prompt: &str,
     user_prompt: &str,
 ) -> Result<String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
     let endpoint = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    if !endpoint.to_ascii_lowercase().starts_with("https://") {
+        return Err(CoreError::External("AI endpoint must use https://".into()));
+    }
     let payload = serde_json::json!({
         "model": model,
         "messages": [
@@ -519,24 +525,39 @@ pub fn ai_chat_request(
     });
     let payload_str = payload.to_string();
 
-    let mut cmd = Command::new("curl.exe");
+    let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let mut cmd = Command::new(curl_bin);
     cmd.arg("-s")
+        .arg("--proto")
+        .arg("=https")
+        .arg("--proto-redir")
+        .arg("=https")
         .arg("-X")
         .arg("POST")
         .arg(&endpoint)
         .arg("-H")
         .arg("Content-Type: application/json")
         .arg("--max-time")
-        .arg("15");
+        .arg("15")
+        .arg("--config")
+        .arg("-")
+        .arg("-d")
+        .arg(&payload_str)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
-    if !api_key.trim().is_empty() {
-        cmd.arg("-H").arg(format!("Authorization: Bearer {}", api_key.trim()));
+    let mut child = cmd.spawn().map_err(|e| {
+        CoreError::External(format!("Failed to invoke {curl_bin} for AI request: {e}"))
+    })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let key_trimmed = api_key.trim();
+        if !key_trimmed.is_empty() && !key_trimmed.contains('\r') && !key_trimmed.contains('\n') && !key_trimmed.contains('"') {
+            let _ = writeln!(stdin, "header = \"Authorization: Bearer {key_trimmed}\"");
+        }
     }
-
-    cmd.arg("-d").arg(&payload_str);
-
-    let output = cmd.output().map_err(|e| {
-        CoreError::External(format!("Failed to invoke curl.exe for AI request: {e}"))
+    let output = child.wait_with_output().map_err(|e| {
+        CoreError::External(format!("Failed while waiting for {curl_bin}: {e}"))
     })?;
 
     if !output.status.success() {

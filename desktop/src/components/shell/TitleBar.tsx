@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { molApi } from "../../services/api";
+import { isLightTheme } from "../../types/studio";
 import { useStudioStore } from "../../store/useStudioStore";
 
 export const MolForgeLogoMark: React.FC<{ size?: number }> = ({ size = 18 }) => (
@@ -167,11 +168,11 @@ export const TitleBar: React.FC = () => {
           data-testid="theme-toggle-btn"
           className="studio-btn !h-7 !px-2.5"
           onClick={toggleTheme}
-          title={theme === "obsidian" ? "切换至 Arctic Laboratory (浅色)" : "切换至 Obsidian Laboratory (深色)"}
+          title={!isLightTheme(theme) ? "切换至浅色科研主题" : "切换至深色实验室主题"}
         >
-          {theme === "obsidian" ? <Sun size={13.5} /> : <Moon size={13.5} />}
+          {!isLightTheme(theme) ? <Sun size={13.5} /> : <Moon size={13.5} />}
           <span className="hidden lg:inline text-[11.5px]">
-            {theme === "obsidian" ? "Arctic 浅色" : "Obsidian 深色"}
+            {!isLightTheme(theme) ? "浅色" : "深色"}
           </span>
         </button>
 

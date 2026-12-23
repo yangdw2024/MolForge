@@ -143,12 +143,12 @@ export const OverviewView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => void openFilePath("E:\\YDW\\test_wsl\\ydw-PM6-ClFFCl.pdb")}
+            onClick={() => void openStructureDialog()}
             className="studio-btn"
-            title="加载 321,554 原子大体系测试晶体框与 GPU 性能"
+            title="导入本地大体系 PDB/CIF/XYZ 结构以测试 WebGPU 渲染性能"
           >
             <Sparkles size={13.5} style={{ color: "var(--semantic-info)" }} />
-            <span>32 万原子 WebGPU 实测体系</span>
+            <span>大体系 WebGPU 性能实测</span>
           </button>
         </div>
       </section>

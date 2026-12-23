@@ -2,16 +2,29 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 
+function readServerRouteSources(): string {
+  const srcDir = path.resolve(__dirname, "../../molforge-core/crates/molforge-server/src");
+  const files: string[] = [path.join(srcDir, "main.rs")];
+  const routesDir = path.join(srcDir, "routes");
+  if (fs.existsSync(routesDir)) {
+    for (const entry of fs.readdirSync(routesDir)) {
+      if (entry.endsWith(".rs")) {
+        files.push(path.join(routesDir, entry));
+      }
+    }
+  }
+  return files.map((f) => fs.readFileSync(f, "utf-8")).join("\n");
+}
+
 describe("API Parity Contract Verification", () => {
   it("ensures every frontend endpoint in api.ts is implemented in molforge-server", () => {
     const apiTsPath = path.resolve(__dirname, "../src/services/api.ts");
-    const mainRsPath = path.resolve(__dirname, "../../molforge-core/crates/molforge-server/src/main.rs");
+    const serverSrc = readServerRouteSources();
 
     expect(fs.existsSync(apiTsPath)).toBe(true);
-    expect(fs.existsSync(mainRsPath)).toBe(true);
+    expect(serverSrc.length).toBeGreaterThan(1000);
 
     const apiTsContent = fs.readFileSync(apiTsPath, "utf-8");
-    const mainRsContent = fs.readFileSync(mainRsPath, "utf-8");
 
     // Extract all "/api/..." string literals from api.ts
     const endpointRegex = /"(\/api\/[a-zA-Z0-9_/]+)"/g;
@@ -26,8 +39,7 @@ describe("API Parity Contract Verification", () => {
 
     const missingInBackend: string[] = [];
     for (const endpoint of frontendEndpoints) {
-      // Endpoint must appear inside main.rs
-      if (!mainRsContent.includes(`"${endpoint}"`)) {
+      if (!serverSrc.includes(`"${endpoint}"`)) {
         missingInBackend.push(endpoint);
       }
     }
@@ -40,8 +52,7 @@ describe("API Parity Contract Verification", () => {
   });
 
   it("ensures critical scientific routes (/api/ai/chat, clean_3d, insert_fragment, inspect_smiles, run_external) exist", () => {
-    const mainRsPath = path.resolve(__dirname, "../../molforge-core/crates/molforge-server/src/main.rs");
-    const mainRsContent = fs.readFileSync(mainRsPath, "utf-8");
+    const serverSrc = readServerRouteSources();
 
     const criticalRoutes = [
       "/api/ai/chat",
@@ -59,7 +70,7 @@ describe("API Parity Contract Verification", () => {
     ];
 
     for (const route of criticalRoutes) {
-      expect(mainRsContent).toContain(`"${route}"`);
+      expect(serverSrc).toContain(`"${route}"`);
     }
   });
 });

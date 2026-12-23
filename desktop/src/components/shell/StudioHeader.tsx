@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { APP_VERSION } from "../../types/studio";
+import { isLightTheme } from "../../types/studio";
 import { useStudioStore } from "../../store/useStudioStore";
 import { molApi } from "../../services/api";
 
@@ -720,11 +721,11 @@ export const StudioHeader: React.FC = () => {
           data-testid="theme-toggle-btn"
           className="studio-btn !h-7 !px-2"
           onClick={toggleTheme}
-          title={theme === "obsidian" ? "切换至 Arctic 浅色" : "切换至 Obsidian 深色"}
+          title={!isLightTheme(theme) ? "切换至浅色主题" : "切换至深色主题"}
         >
-          {theme === "obsidian" ? <Sun size={12.5} /> : <Moon size={12.5} />}
+          {!isLightTheme(theme) ? <Sun size={12.5} /> : <Moon size={12.5} />}
           <span className="hidden xl:inline text-[11px]">
-            {theme === "obsidian" ? "浅色" : "深色"}
+            {!isLightTheme(theme) ? "浅色" : "深色"}
           </span>
         </button>
 

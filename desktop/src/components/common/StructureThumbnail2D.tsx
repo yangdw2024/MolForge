@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import type { Preview2DStructure } from "../../types/studio";
+import { isLightTheme, type Preview2DStructure } from "../../types/studio";
 import { useStudioStore } from "../../store/useStudioStore";
 
 interface Props {
@@ -16,8 +16,8 @@ export const StructureThumbnail2D: React.FC<Props> = ({
   className = "",
 }) => {
   const theme = useStudioStore((s) => s.theme);
-  const bondStroke = theme === "arctic" ? "#33475B" : "#94A7BD";
-  const labelBg = theme === "arctic" ? "#FFFFFF" : "#172336";
+  const bondStroke = isLightTheme(theme) ? "#33475B" : "#94A7BD";
+  const labelBg = isLightTheme(theme) ? "#FFFFFF" : "#172336";
 
   const layout = useMemo(() => {
     if (!preview || preview.atoms.length === 0) return null;

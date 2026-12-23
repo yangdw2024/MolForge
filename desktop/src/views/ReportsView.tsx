@@ -13,7 +13,7 @@ export const ReportsView: React.FC = () => {
   const [batchInputsText, setBatchInputsText] = useState("");
   const [referencePath, setReferencePath] = useState("");
   const [assetDir, setAssetDir] = useState("");
-  const [outputDir, setOutputDir] = useState("D:\\YDW\\MolForge_Scratch\\collaborator_delivery");
+  const [outputDir, setOutputDir] = useState("");
   const [packageName, setPackageName] = useState("MolForge_Collaborator_Delivery");
   const [allowHalogenSwap, setAllowHalogenSwap] = useState(true);
   const [runningPack, setRunningPack] = useState(false);
@@ -229,7 +229,7 @@ export const ReportsView: React.FC = () => {
               rows={3}
               value={batchInputsText}
               onChange={(e) => setBatchInputsText(e.target.value)}
-              placeholder={"E:\\data\\A1.fchk\nE:\\data\\A2.fchk"}
+              placeholder={"path/to/A1.fchk\npath/to/A2.fchk"}
               className="studio-input w-full !h-auto py-1.5 mono-num"
             />
           </label>

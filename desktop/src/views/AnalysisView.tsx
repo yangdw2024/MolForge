@@ -48,6 +48,7 @@ export const AnalysisView: React.FC = () => {
   const [gmxTemp, setGmxTemp] = useState(298.15);
   const [gmxSteps, setGmxSteps] = useState(500000);
   const [activeGmxTab, setActiveGmxTab] = useState("minim.mdp");
+  const [capExpanded, setCapExpanded] = useState(false);
   const [engineBusy, setEngineBusy] = useState(false);
 
   const [reorgOpen, setReorgOpen] = useState(false);
@@ -190,6 +191,47 @@ export const AnalysisView: React.FC = () => {
 
       {/* Center: Charts, Actions & Results */}
       <div className="flex-1 min-w-0 studio-scroll p-4 space-y-4">
+        {/* Single-line collapsible CapabilityNotice bar */}
+        {enginesStatus.length > 0 && (
+          <div className="studio-inset px-3 py-1.5 text-[11.5px]">
+            <button
+              type="button"
+              onClick={() => setCapExpanded((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 cursor-pointer text-left"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <span className="truncate">
+                引擎能力状态：{" "}
+                <strong style={{ color: "var(--accent-primary)" }}>
+                  {enginesStatus.filter((e) => e.available).length} / {enginesStatus.length}
+                </strong>{" "}
+                就绪（点击{capExpanded ? "折叠" : "展开"}详情与缺失提示）
+              </span>
+              <span className="mono-num text-[10.5px] shrink-0" style={{ color: "var(--text-muted)" }}>
+                {capExpanded ? "▲ 收起" : "▼ 详情"}
+              </span>
+            </button>
+            {capExpanded && (
+              <div className="mt-2 pt-2 border-t grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-1.5" style={{ borderColor: "var(--border-subtle)" }}>
+                {enginesStatus.map((eng) => (
+                  <div key={eng.id} className="flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded" style={{ backgroundColor: "var(--bg-primary)" }}>
+                    <span className="truncate font-medium">{eng.name}</span>
+                    <span
+                      className="mono-num text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                      style={{
+                        backgroundColor: eng.available ? "var(--accent-soft)" : "var(--bg-secondary)",
+                        color: eng.available ? "var(--accent-primary)" : "var(--text-muted)",
+                      }}
+                    >
+                      {eng.available ? "就绪" : "未探测到"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Top Action Ribbon */}
         <div className="studio-surface p-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">

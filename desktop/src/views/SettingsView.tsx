@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Check, Cpu, FolderOpen, KeyRound, Monitor, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
 import { molApi } from "../services/api";
 import { useStudioStore } from "../store/useStudioStore";
-import type { LlmPreferences } from "../types/studio";
+import { FONT_PRESETS, THEME_PRESETS, type LlmPreferences } from "../types/studio";
 
 export const SettingsView: React.FC = () => {
   const theme = useStudioStore((s) => s.theme);
@@ -11,6 +11,10 @@ export const SettingsView: React.FC = () => {
   const setReducedMotion = useStudioStore((s) => s.setReducedMotion);
   const uiDensity = useStudioStore((s) => s.uiDensity);
   const setUiDensity = useStudioStore((s) => s.setUiDensity);
+  const fontSize = useStudioStore((s) => s.fontSize);
+  const setFontSize = useStudioStore((s) => s.setFontSize);
+  const fontPreset = useStudioStore((s) => s.fontPreset);
+  const setFontPreset = useStudioStore((s) => s.setFontPreset);
   const autosaveEnabled = useStudioStore((s) => s.autosaveEnabled);
   const setAutosaveEnabled = useStudioStore((s) => s.setAutosaveEnabled);
   const resetWorkspaceLayout = useStudioStore((s) => s.resetWorkspaceLayout);
@@ -89,39 +93,68 @@ export const SettingsView: React.FC = () => {
           <span>外观主题、缩放与交互偏好</span>
         </h2>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => setTheme("obsidian")}
-            className="studio-inset p-3 text-left cursor-pointer space-y-1"
-            style={theme === "obsidian" ? { borderColor: "var(--accent-primary)", backgroundColor: "var(--accent-soft)" } : undefined}
-          >
-            <div className="flex items-center justify-between font-semibold text-[12.5px]">
-              <span>Obsidian Laboratory（深空科研黑）</span>
-              {theme === "obsidian" && <Check size={14} style={{ color: "var(--accent-primary)" }} />}
-            </div>
-            <div className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-              主背景 #0B1220 · 面板 #172336 · 强调色 #31B7A5，适合长时间 3D 建模与谱图观察
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTheme("arctic")}
-            className="studio-inset p-3 text-left cursor-pointer space-y-1"
-            style={theme === "arctic" ? { borderColor: "var(--accent-primary)", backgroundColor: "var(--accent-soft)" } : undefined}
-          >
-            <div className="flex items-center justify-between font-semibold text-[12.5px]">
-              <span>Arctic Laboratory（极地明亮白）</span>
-              {theme === "arctic" && <Check size={14} style={{ color: "var(--accent-primary)" }} />}
-            </div>
-            <div className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-              独立优化 #F5F7FA / #FFFFFF 高对比度层次与论文白底图表配色
-            </div>
-          </button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {THEME_PRESETS.map((tp) => {
+            const active = theme === tp.id;
+            return (
+              <button
+                key={tp.id}
+                type="button"
+                onClick={() => setTheme(tp.id)}
+                className="studio-inset p-2.5 text-left cursor-pointer space-y-1 transition-colors"
+                style={active ? { borderColor: "var(--accent-primary)", backgroundColor: "var(--accent-soft)" } : undefined}
+              >
+                <div className="flex items-center justify-between gap-2 font-semibold text-[12px]">
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0 border"
+                      style={{
+                        background: `linear-gradient(135deg, ${tp.swatchBg} 50%, ${tp.swatchAccent} 50%)`,
+                        borderColor: "var(--border-strong)",
+                      }}
+                    />
+                    <span className="truncate">{tp.label}</span>
+                  </span>
+                  {active && <Check size={13} className="shrink-0" style={{ color: "var(--accent-primary)" }} />}
+                </div>
+                <div className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                  {tp.kind === "dark" ? "暗色" : "浅色"} · {tp.desc}
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex flex-wrap items-center gap-4 pt-2 border-t text-[12px]" style={{ borderColor: "var(--border-subtle)" }}>
+          <div className="flex items-center gap-1.5">
+            <span style={{ color: "var(--text-secondary)" }}>字体预设：</span>
+            <select
+              value={fontPreset}
+              onChange={(e) => setFontPreset(e.target.value)}
+              className="studio-input !h-7"
+            >
+              {FONT_PRESETS.map((fp) => (
+                <option key={fp.id} value={fp.id}>
+                  {fp.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span style={{ color: "var(--text-secondary)" }}>全局字号：</span>
+            <input
+              type="range"
+              min={12}
+              max={26}
+              step={1}
+              value={fontSize}
+              onChange={(e) => setFontSize(Number(e.target.value))}
+              className="w-24 accent-[var(--accent-primary)]"
+              aria-label="全局字号缩放"
+            />
+            <span className="mono-num text-[11.5px] w-9">{fontSize}px</span>
+          </div>
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"

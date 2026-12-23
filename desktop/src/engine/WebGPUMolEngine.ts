@@ -23,6 +23,7 @@ export class WebGPUMolEngine {
   private cylinderPipeline: GPURenderPipeline | null = null;
   private cellPipeline: GPURenderPipeline | null = null;
   private surfacePipeline: GPURenderPipeline | null = null;
+  private surfaceDepthPrepassPipeline: GPURenderPipeline | null = null;
 
   private uniformBuffer: GPUBuffer | null = null;
   private sphereBindGroup: GPUBindGroup | null = null;
@@ -246,6 +247,37 @@ export class WebGPUMolEngine {
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: {
         depthWriteEnabled: false,
+        depthCompare: "less-equal",
+        format: "depth24plus",
+      },
+    });
+
+    // 2-Pass depth pre-write pipeline for translucent isosurfaces (prevents internal striping & backface bleed)
+    this.surfaceDepthPrepassPipeline = device.createRenderPipeline({
+      layout: pipelineLayout,
+      vertex: {
+        module: surfMod,
+        entryPoint: "vs_main",
+        buffers: [
+          {
+            arrayStride: 40,
+            stepMode: "vertex",
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: "float32x3" },
+              { shaderLocation: 1, offset: 12, format: "float32x3" },
+              { shaderLocation: 2, offset: 24, format: "float32x4" },
+            ],
+          },
+        ],
+      },
+      fragment: {
+        module: surfMod,
+        entryPoint: "fs_main",
+        targets: [{ format: this.format, writeMask: 0 }],
+      },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: {
+        depthWriteEnabled: true,
         depthCompare: "less",
         format: "depth24plus",
       },
@@ -340,6 +372,7 @@ export class WebGPUMolEngine {
 
   private getBondRadius(): number {
     if (this.mode === "cpk") return 0.0;
+    if (this.mode === "licorice") return 0.16;
     if (this.mode === "stick") return 0.165 * this.bondScale;
     if (this.mode === "wireframe") return 0.032 * this.bondScale;
     return 0.088 * this.bondScale;
@@ -367,6 +400,8 @@ export class WebGPUMolEngine {
       if (this.showHydrogens || z !== 1) {
         if (this.mode === "cpk") {
           r = vdwRadii[i] * this.atomScale;
+        } else if (this.mode === "licorice") {
+          r = 0.16;
         } else if (this.mode === "stick") {
           r = 0.165 * this.bondScale;
         } else if (this.mode === "wireframe") {
@@ -613,7 +648,19 @@ export class WebGPUMolEngine {
       pass.setVertexBuffer(0, this.cellBuffer);
       pass.draw(this.cellVertCount);
     }
-    if (this.surfacePipeline && this.surfaceBindGroup) {
+    if (this.surfacePipeline && this.surfaceBindGroup && this.surfaceEntries.length > 0) {
+      // Pass 1: depth pre-write (colorWrite disabled) to lock closest outer surface
+      if (this.surfaceDepthPrepassPipeline) {
+        pass.setPipeline(this.surfaceDepthPrepassPipeline);
+        pass.setBindGroup(0, this.surfaceBindGroup);
+        for (const s of this.surfaceEntries) {
+          if (s.buffer && s.vertexCount > 0) {
+            pass.setVertexBuffer(0, s.buffer);
+            pass.draw(s.vertexCount);
+          }
+        }
+      }
+      // Pass 2: shaded translucent surface against locked front depth
       pass.setPipeline(this.surfacePipeline);
       pass.setBindGroup(0, this.surfaceBindGroup);
       for (const s of this.surfaceEntries) {

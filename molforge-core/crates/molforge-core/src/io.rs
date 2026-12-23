@@ -987,6 +987,112 @@ pub fn write_poscar(mol: &Molecule) -> String {
     out
 }
 
+/// Decode text bytes with BOM-aware detection:
+/// UTF-16LE BOM -> UTF-16BE BOM -> UTF-8 BOM -> UTF-8 -> GBK (GB18030) fallback.
+pub fn decode_text_bytes(content: &[u8]) -> String {
+    if content.starts_with(&[0xFF, 0xFE]) && content.len() >= 2 {
+        let units: Vec<u16> = content[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if content.starts_with(&[0xFE, 0xFF]) && content.len() >= 2 {
+        let units: Vec<u16> = content[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes(*c))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if content.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(&content[3..]).into_owned();
+    }
+    if let Ok(s) = std::str::from_utf8(content) {
+        return s.to_string();
+    }
+    let (decoded, _, had_errors) = encoding_rs::GB18030.decode(content);
+    if !had_errors {
+        return decoded.into_owned();
+    }
+    String::from_utf8_lossy(content).into_owned()
+}
+
+/// Early-stop header reader (default 128 KiB) to probe huge `.fchk`/`.gro`/`.log`
+/// files without loading multi-GB contents into RAM.
+pub fn read_file_head(path: &std::path::Path, max_bytes: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let mut buf = Vec::with_capacity(max_bytes.min(131_072));
+    file.take(max_bytes as u64).read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FchkHeaderProbe {
+    pub file_bytes: u64,
+    pub number_of_atoms: Option<usize>,
+    pub number_of_basis: Option<usize>,
+    pub charge: Option<i32>,
+    pub multiplicity: Option<i32>,
+    pub title: String,
+}
+
+/// Probe a Gaussian `.fchk` file using only its first 128 KiB (safe for multi-GB files).
+pub fn probe_fchk_header(path: &std::path::Path) -> Result<FchkHeaderProbe> {
+    let file_bytes = std::fs::metadata(path)?.len();
+    let head = read_file_head(path, 131_072)?;
+    let text = decode_text_bytes(&head);
+    let mut lines = text.lines();
+    let title = lines.next().unwrap_or("").trim().to_string();
+    let mut number_of_atoms = None;
+    let mut number_of_basis = None;
+    let mut charge = None;
+    let mut multiplicity = None;
+    for line in lines {
+        if line.starts_with("Number of atoms") {
+            number_of_atoms = line.split_whitespace().last().and_then(|v| v.parse().ok());
+        } else if line.starts_with("Number of basis functions") {
+            number_of_basis = line.split_whitespace().last().and_then(|v| v.parse().ok());
+        } else if line.starts_with("Charge") && line.contains("I") {
+            charge = line.split_whitespace().last().and_then(|v| v.parse().ok());
+        } else if line.starts_with("Multiplicity") && line.contains("I") {
+            multiplicity = line.split_whitespace().last().and_then(|v| v.parse().ok());
+        }
+        if number_of_atoms.is_some()
+            && number_of_basis.is_some()
+            && charge.is_some()
+            && multiplicity.is_some()
+        {
+            break;
+        }
+    }
+    Ok(FchkHeaderProbe {
+        file_bytes,
+        number_of_atoms,
+        number_of_basis,
+        charge,
+        multiplicity,
+        title,
+    })
+}
+
+/// Safe bounded file size guard (default 256 MiB) before full in-memory text/structure parse.
+pub fn check_file_size_limit(path: &std::path::Path, max_bytes: u64) -> Result<u64> {
+    let len = std::fs::metadata(path)?.len();
+    if len > max_bytes {
+        return Err(CoreError::Parse(format!(
+            "文件过大（{} MB，上限 {} MB），请使用 128KB 头部探测或流式端点",
+            len / (1024 * 1024),
+            max_bytes / (1024 * 1024)
+        )));
+    }
+    Ok(len)
+}
+
 pub fn open_by_extension(path: &str, content: &[u8]) -> Result<Molecule> {
     let lower = path.to_ascii_lowercase();
     let fname = std::path::Path::new(path)
@@ -1002,7 +1108,7 @@ pub fn open_by_extension(path: &str, content: &[u8]) -> Result<Molecule> {
     let mut mol = if lower.ends_with(".mforge") {
         import_mforge_bytes(content)?
     } else {
-        let text = String::from_utf8_lossy(content);
+        let text = decode_text_bytes(content);
         if lower.ends_with(".pdb") || lower.ends_with(".ent") {
             parse_pdb(&text, stem)?
         } else if lower.ends_with(".mol") || lower.ends_with(".sdf") {

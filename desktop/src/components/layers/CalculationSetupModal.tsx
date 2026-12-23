@@ -178,7 +178,7 @@ export const CalculationSetupModal: React.FC<CalculationSetupModalProps> = ({
           <label className="block text-[11px] font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>
             任务类型 (Job Type)
           </label>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {(
               [
                 { id: "opt", label: "几何优化 (Opt)" },
@@ -191,7 +191,7 @@ export const CalculationSetupModal: React.FC<CalculationSetupModalProps> = ({
                 key={j.id}
                 type="button"
                 onClick={() => setJobType(j.id)}
-                className="h-7 rounded border text-[11px] font-medium cursor-pointer transition-colors"
+                className="h-7 px-2.5 rounded border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
                 style={{
                   backgroundColor: jobType === j.id ? "var(--accent-soft)" : "var(--bg-panel)",
                   borderColor: jobType === j.id ? "var(--accent-primary)" : "var(--border-subtle)",

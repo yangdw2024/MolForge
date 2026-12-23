@@ -1,32 +1,34 @@
 import { create } from "zustand";
 import { molApi } from "../services/api";
-import type {
-  AnalysisCatalogItem,
-  AnalysisRunResult,
-  Atoms2DPayload,
-  BinaryMoleculeData,
-  CalChemRunResult,
-  ChatMessage,
-  DocumentSummary,
-  EditTool,
-  ElementInfo,
-  ExternalEngineStatus,
-  FragmentInfo,
-  GromacsPipelineResult,
-  LibraryMoleculeEntry,
-  MultiwfnRunResult,
-  NavRoute,
-  QcParsedOrbitalResult,
-  RecentAnalysisRecord,
-  RecentProjectEntry,
-  RepresentationMode,
-  RingTemplateSpec,
-  StudioJob,
-  StudioNotification,
-  StudioTheme,
-  SystemTelemetry,
-  TightBindingResult,
-  ViewLayoutMode,
+import {
+  FONT_PRESETS,
+  isLightTheme,
+  type AnalysisCatalogItem,
+  type AnalysisRunResult,
+  type Atoms2DPayload,
+  type BinaryMoleculeData,
+  type CalChemRunResult,
+  type ChatMessage,
+  type DocumentSummary,
+  type EditTool,
+  type ElementInfo,
+  type ExternalEngineStatus,
+  type FragmentInfo,
+  type GromacsPipelineResult,
+  type LibraryMoleculeEntry,
+  type MultiwfnRunResult,
+  type NavRoute,
+  type QcParsedOrbitalResult,
+  type RecentAnalysisRecord,
+  type RecentProjectEntry,
+  type RepresentationMode,
+  type RingTemplateSpec,
+  type StudioJob,
+  type StudioNotification,
+  type StudioTheme,
+  type SystemTelemetry,
+  type TightBindingResult,
+  type ViewLayoutMode,
 } from "../types/studio";
 
 export const DEFAULT_RING_TEMPLATES: RingTemplateSpec[] = [
@@ -36,12 +38,37 @@ export const DEFAULT_RING_TEMPLATES: RingTemplateSpec[] = [
   { id: "thiophene", label: "噻吩环 (SC₄)", size: 5, aromatic: true, hetero: { 0: 16 } },
 ];
 
-function applyDomTheme(theme: StudioTheme, reducedMotion: boolean, density: "compact" | "comfortable") {
+function readAppearancePrefs(): { fontSize: number; fontPreset: string; theme?: StudioTheme } {
+  if (typeof window === "undefined") return { fontSize: 13, fontPreset: "arial-yahei" };
+  try {
+    const rawStr = window.localStorage.getItem("molforge.fontSize");
+    const parsedSize = rawStr ? Number(rawStr) : NaN;
+    const fontSize = Number.isFinite(parsedSize) ? Math.max(12, Math.min(26, Math.round(parsedSize))) : 13;
+    const fontPreset = window.localStorage.getItem("molforge.fontPreset") || "arial-yahei";
+    const theme = (window.localStorage.getItem("molforge.theme") || undefined) as StudioTheme | undefined;
+    return { fontSize, fontPreset, theme };
+  } catch {
+    return { fontSize: 13, fontPreset: "arial-yahei" };
+  }
+}
+
+function applyDomTheme(
+  theme: StudioTheme,
+  reducedMotion: boolean,
+  density: "compact" | "comfortable",
+  fontSize = 13,
+  fontPreset = "arial-yahei"
+) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   root.setAttribute("data-theme", theme);
   root.setAttribute("data-reduced-motion", reducedMotion ? "true" : "false");
   root.setAttribute("data-density", density);
+  const clampedSize = Math.max(12, Math.min(26, Math.round(fontSize)));
+  root.style.setProperty("--ui-font-size", `${clampedSize}px`);
+  root.style.setProperty("--ui-font-scale", String((clampedSize / 16).toFixed(3)));
+  const preset = FONT_PRESETS.find((f) => f.id === fontPreset) ?? FONT_PRESETS[0];
+  root.style.setProperty("--ui-font-family", preset.stack);
 }
 
 function nowTimeStr(): string {
@@ -54,6 +81,8 @@ export interface StudioStoreState {
   theme: StudioTheme;
   reducedMotion: boolean;
   uiDensity: "compact" | "comfortable";
+  fontSize: number;
+  fontPreset: string;
   activeRoute: NavRoute;
   navExpanded: boolean;
   showNavRail: boolean;
@@ -137,6 +166,8 @@ export interface StudioStoreState {
   toggleTheme: () => void;
   setReducedMotion: (v: boolean) => void;
   setUiDensity: (d: "compact" | "comfortable") => void;
+  setFontSize: (px: number) => void;
+  setFontPreset: (id: string) => void;
   setNavExpanded: (v: boolean) => void;
   setShowNavRail: (v: boolean) => void;
   setInspectorOpen: (v: boolean) => void;
@@ -195,6 +226,8 @@ export const useStudioStore = create<StudioStoreState>((set, get) => ({
   theme: "obsidian",
   reducedMotion: false,
   uiDensity: "compact",
+  fontSize: 13,
+  fontPreset: "arial-yahei",
   activeRoute: "overview",
   navExpanded: false,
   showNavRail: true,
@@ -324,7 +357,10 @@ export const useStudioStore = create<StudioStoreState>((set, get) => ({
         get().pushNotification("warning", "本地配置恢复降级为默认设置", String(err));
       }
     } else {
-      applyDomTheme("obsidian", false, "compact");
+      const prefs = readAppearancePrefs();
+      const th = prefs.theme ?? "obsidian";
+      applyDomTheme(th, false, "compact", prefs.fontSize, prefs.fontPreset);
+      set({ theme: th, fontSize: prefs.fontSize, fontPreset: prefs.fontPreset });
     }
 
     await get().refreshTelemetry();
@@ -427,23 +463,47 @@ export const useStudioStore = create<StudioStoreState>((set, get) => ({
 
   setRoute: (route) => set({ activeRoute: route }),
   setTheme: (theme) => {
-    applyDomTheme(theme, get().reducedMotion, get().uiDensity);
+    applyDomTheme(theme, get().reducedMotion, get().uiDensity, get().fontSize, get().fontPreset);
     set({ theme });
+    try {
+      window.localStorage.setItem("molforge.theme", theme);
+    } catch {
+      // ignore storage quota errors
+    }
     persistStatePatch({ theme });
   },
   toggleTheme: () => {
-    const next: StudioTheme = get().theme === "obsidian" ? "arctic" : "obsidian";
+    const next: StudioTheme = isLightTheme(get().theme) ? "obsidian" : "arctic";
     get().setTheme(next);
   },
   setReducedMotion: (v) => {
-    applyDomTheme(get().theme, v, get().uiDensity);
+    applyDomTheme(get().theme, v, get().uiDensity, get().fontSize, get().fontPreset);
     set({ reducedMotion: v });
     persistStatePatch({ reducedMotion: v });
   },
   setUiDensity: (d) => {
-    applyDomTheme(get().theme, get().reducedMotion, d);
+    applyDomTheme(get().theme, get().reducedMotion, d, get().fontSize, get().fontPreset);
     set({ uiDensity: d });
     persistStatePatch({ uiDensity: d });
+  },
+  setFontSize: (px) => {
+    const clamped = Math.max(12, Math.min(26, Math.round(px)));
+    applyDomTheme(get().theme, get().reducedMotion, get().uiDensity, clamped, get().fontPreset);
+    set({ fontSize: clamped });
+    try {
+      window.localStorage.setItem("molforge.fontSize", String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  },
+  setFontPreset: (id) => {
+    applyDomTheme(get().theme, get().reducedMotion, get().uiDensity, get().fontSize, id);
+    set({ fontPreset: id });
+    try {
+      window.localStorage.setItem("molforge.fontPreset", id);
+    } catch {
+      // ignore storage errors
+    }
   },
   setNavExpanded: (v) => {
     set({ navExpanded: v });

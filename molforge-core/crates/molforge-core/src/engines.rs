@@ -154,7 +154,7 @@ pub fn probe_all(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineSt
             "OpenBabel (obabel)",
             &["obabel"],
             &["MOLFORGE_OBABEL_PATH"],
-            &[r"E:\openbabel-install-msvc\bin\obabel.exe", r"D:\openbabel\bin\obabel.exe"],
+            &[],
             "化学格式与构象转换工具",
         ),
     ];
@@ -394,23 +394,81 @@ fn scratch_workdir(tag: &str, doc_id: &str) -> PathBuf {
     base.join(format!("molforge_{tag}_{doc_id}"))
 }
 
-/// 带超时护栏的外部进程执行：超过 secs 秒 kill 并标记 timed_out，绝不假完成。
-fn run_with_timeout(mut cmd: Command, secs: u64) -> Result<(std::process::Output, bool)> {
-    let mut child = cmd.spawn()?;
-    let start = std::time::Instant::now();
-    loop {
-        match child.try_wait()? {
-            Some(_) => return Ok((child.wait_with_output()?, false)),
-            None => {
-                if start.elapsed().as_secs() > secs {
-                    let _ = child.kill();
-                    let out = child.wait_with_output()?;
-                    return Ok((out, true));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
+struct ChildGuard {
+    child: Option<std::process::Child>,
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
         }
     }
+}
+
+/// 带超时护栏与 Drop 守护的外部进程执行：后台线程排空 stdout/stderr 防 64KB 管道死锁，
+/// 超时或异常提前返回时自动 kill 并回收子进程。
+fn run_with_timeout(mut cmd: Command, secs: u64) -> Result<(std::process::Output, bool)> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let mut guard = ChildGuard { child: Some(child) };
+    let start = std::time::Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        let res = match guard.child.as_mut() {
+            Some(c) => c.try_wait()?,
+            None => return Err(CoreError::External("process handle missing".into())),
+        };
+        match res {
+            Some(st) => {
+                guard.child = None;
+                break st;
+            }
+            None => {
+                if start.elapsed().as_secs() > secs {
+                    timed_out = true;
+                    if let Some(mut c) = guard.child.take() {
+                        let _ = c.kill();
+                        break c.wait()?;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    };
+
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    Ok((
+        std::process::Output {
+            status,
+            stdout,
+            stderr,
+        },
+        timed_out,
+    ))
 }
 
 /// 从 stdout 中按标记行提取最后一个浮点能量值（xtb/ORCA/Gaussian 通用）。
@@ -544,6 +602,63 @@ fn extract_in_paren_after(text: &str, marker: &str) -> Option<f64> {
     extract_first_f64(&line[p_start + 1..p_end])
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MultiwfnVersion {
+    Legacy38,
+    Modern2026,
+    Unknown(String),
+}
+
+/// Parse Multiwfn startup banner to gate menu sequences (3.8 vs 2026.x).
+pub fn parse_multiwfn_banner_version(banner: &str) -> MultiwfnVersion {
+    let lower = banner.to_ascii_lowercase();
+    if lower.contains("version 3.8") || lower.contains("multiwfn 3.8") || lower.contains("3.8(dev)") {
+        return MultiwfnVersion::Legacy38;
+    }
+    for tok in lower.split(|c: char| c.is_whitespace() || c == ',' || c == '(' || c == ')' || c == ':') {
+        if tok.starts_with("2026.") || tok.starts_with("2025.") {
+            return MultiwfnVersion::Modern2026;
+        }
+    }
+    if lower.contains("multiwfn") {
+        MultiwfnVersion::Unknown(banner.lines().next().unwrap_or("").trim().to_string())
+    } else {
+        MultiwfnVersion::Unknown(String::new())
+    }
+}
+
+/// Return safe Multiwfn interactive menu command sequence gated by detected version.
+/// Returns Err for menu sequences known to differ/conflict on legacy 3.8 vs 2026.x.
+pub fn multiwfn_menu_commands(
+    kind: &str,
+    has_wfn: bool,
+    version: &MultiwfnVersion,
+) -> Result<String> {
+    let seq = match kind {
+        "nci" => {
+            let mode = if has_wfn { "1" } else { "2" };
+            format!("20\n{mode}\n1\n2\n0\nq\n")
+        }
+        "esp" => "12\n0\n-1\n-1\nq\n".into(),
+        "mayer" => "9\n1\nn\n0\nq\n".into(),
+        "adch" => "7\n11\n1\nn\n0\nq\n".into(),
+        "hly" => {
+            if matches!(version, MultiwfnVersion::Legacy38) {
+                return Err(CoreError::External(
+                    "Multiwfn 3.8 不支持 Menu 7->27 HLY 序列，已拦截以防静默误执行 7->1 Hirshfeld。请升级 Multiwfn 2026+。".into(),
+                ));
+            }
+            "7\n27\n1\nn\n0\nq\n".into()
+        }
+        other => {
+            return Err(CoreError::External(format!(
+                "未登记的 Multiwfn 分析菜单类型: {other}"
+            )));
+        }
+    };
+    Ok(seq)
+}
+
 pub fn run_multiwfn_native(
     mol: &Molecule,
     analysis_id: &str,
@@ -579,10 +694,7 @@ pub fn run_multiwfn_native(
     let exe = find_executable(
         &["Multiwfn", "multiwfn"],
         &["MOLFORGE_MULTIWFN_PATH", "Multiwfnpath"],
-        &[
-            r"D:\Multiwfn\Multiwfn_3.8_bin_Win64\Multiwfn.exe",
-            r"E:\Multiwfn\Multiwfn.exe",
-        ],
+        &[],
         paths.overrides.get("multiwfn").map(|s| s.as_str()),
     )
     .ok_or_else(|| CoreError::External("Multiwfn executable not found".into()))?;
@@ -634,16 +746,18 @@ pub fn run_multiwfn_native(
         raw_input.clone()
     };
 
-    let commands: String = match kind {
-        "nci" => {
-            let mode = if has_wfn { "1" } else { "2" };
-            format!("20\n{mode}\n1\n2\n0\nq\n")
+    let detected_ver = probe_cli_version(&exe, &["--version"])
+        .map(|s| parse_multiwfn_banner_version(&s))
+        .unwrap_or_else(|| MultiwfnVersion::Unknown(String::new()));
+    let commands = multiwfn_menu_commands(kind, has_wfn, &detected_ver)?;
+
+    // 隔离沙箱：显式覆写 Multiwfnpath 并拷贝同目录 settings.ini，防止本机多版本串扰。
+    if let Some(exe_dir) = exe.parent() {
+        let src_ini = exe_dir.join("settings.ini");
+        if src_ini.is_file() {
+            let _ = std::fs::copy(&src_ini, workdir.join("settings.ini"));
         }
-        "esp" => "12\n0\n-1\n-1\nq\n".into(),
-        "mayer" => "9\n1\nn\n0\nq\n".into(),
-        "adch" => "7\n11\n1\nn\n0\nq\n".into(),
-        _ => unreachable!(),
-    };
+    }
 
     if kind == "nci" {
         let _ = std::fs::remove_file(workdir.join("output.txt"));
@@ -655,12 +769,59 @@ pub fn run_multiwfn_native(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(exe_dir) = exe.parent() {
+        cmd.env("Multiwfnpath", exe_dir);
+    }
     let mut child = cmd.spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(commands.as_bytes());
     }
-    let out = child.wait_with_output()?;
-    let stdout_all = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut guard = ChildGuard { child: Some(child) };
+    let stdout_pipe = guard.child.as_mut().and_then(|c| c.stdout.take());
+    let stderr_pipe = guard.child.as_mut().and_then(|c| c.stderr.take());
+    let out_handle = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let start = std::time::Instant::now();
+    let exit_status = loop {
+        match guard.child.as_mut().and_then(|c| c.try_wait().ok()) {
+            Some(Some(st)) => {
+                guard.child = None;
+                break st;
+            }
+            Some(None) => {
+                if start.elapsed().as_secs() > 600 {
+                    drop(guard);
+                    return Err(CoreError::External("Multiwfn execution timed out (600s)".into()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            None => {
+                return Err(CoreError::External("Multiwfn process terminated unexpectedly".into()));
+            }
+        }
+    };
+    let stdout_bytes = out_handle.join().unwrap_or_default();
+    let stderr_bytes = err_handle.join().unwrap_or_default();
+    let out = std::process::Output {
+        status: exit_status,
+        stdout: stdout_bytes,
+        stderr: stderr_bytes,
+    };
+    let stdout_all = io::decode_text_bytes(&out.stdout);
     let tail: String = stdout_all
         .lines()
         .rev()
