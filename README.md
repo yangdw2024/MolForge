@@ -61,12 +61,12 @@ Every feature listed below is implemented in this repository and can be traced d
 - **Built-in Lightweight Analyses**:
   - Tight-binding π-MO frontier orbital estimator (`CORE-01`) & heavy-atom least-squares plane planarity (`PROP-MPP` / MPP & SDP) (`molforge-core/crates/molforge-core/src/summary.rs`).
   - Pairwise Radial Distribution Function (`MD-RDF`) (`molforge-core/crates/molforge-core/src/engines.rs`).
-  - 4-point organic semiconductor reorganization energy endpoint (`/api/qc/reorganization_energy`) (`molforge-core/crates/molforge-server/src/routes/qc_md.rs`).
+  - 4-point organic semiconductor reorganization energy endpoint (`/api/qc/reorganization_energy`) (`molforge-core/crates/molforge-server/src/routes/analysis.rs`).
 - **Optional CalChem v0.3.0 Integration**: Compiled when built with `--features calchem` against a sibling `CalChem` workspace (`molforge-core/crates/molforge-core/src/qc.rs`), supporting `HF/RHF/UHF/RKS/UKS`, `B3LYP`, `B3LYP5`, `PBE`, `PBE0`, `BLYP`, `LDA/SVWN5`, `CAM-B3LYP`, `wB97X`, `wB97X-D`, and dipole magnitudes.
 - **External CLI Wrappers** *(require user-installed local binaries)*:
   - **Multiwfn 3.8**: `WFN-12` (promolecular or wavefunction NCI/RDG) plus `WFN-01` (ESP), `WFN-06` (Mayer bond order), and `WFN-08` (ADCH charges; strictly requires a real `.fchk`/`.fch`/`.wfn`/`.wfx`/`.molden` wavefunction file) (`molforge-core/crates/molforge-core/src/engines.rs`).
   - **Gaussian / ORCA / REST / GFN2-xTB**: Input generation and local subprocess execution (`molforge-core/crates/molforge-core/src/engines.rs`).
-  - **GROMACS Starter Templates**: Generates starter `minim.mdp`, `nvt.mdp`, `npt.mdp`, `md.mdp`, and `run_gmx.sh` via `/api/md/generate_gromacs` (`molforge-core/crates/molforge-server/src/routes/qc_md.rs`).
+  - **GROMACS Starter Templates**: Generates starter `minim.mdp`, `nvt.mdp`, `npt.mdp`, `md.mdp`, and `run_gmx.sh` via `/api/md/generate_gromacs` (`molforge-core/crates/molforge-server/src/routes/analysis.rs`).
 - **Local Job Queue & Workflow Provenance**: Sequential/background task tracking and reproducible workflow runs (`molforge-core/crates/molforge-core/src/{jobs.rs,workflow.rs,hub.rs}`, `desktop/src/views/{JobsView.tsx,HubView.tsx,AnalysisView.tsx}`).
 
 > **Legacy v7.4.3 Branch**: The earlier PyQt6 implementation (`run_molforge.bat`) is preserved on branch [`legacy-v7`](https://github.com/yangdw2024/MolForge/tree/legacy-v7) and tag `v7.4.3`.

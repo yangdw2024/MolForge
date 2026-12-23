@@ -60,6 +60,25 @@ pub fn handle(
                     return err_response(400, msg);
                 }
             }
+            if let Some(src) = body.as_object() {
+                for (k, v) in src {
+                    if let Some(tool_id) = k.strip_suffix("_path") {
+                        if matches!(
+                            tool_id,
+                            "multiwfn" | "xtb" | "orca" | "gaussian" | "g16" | "gromacs" | "gmx" | "vmd" | "openbabel" | "obabel" | "calchem" | "rest" | "python"
+                        ) {
+                            let Some(raw) = v.as_str() else {
+                                return err_response(400, format!("{k} must be a string path"));
+                            };
+                            if !raw.trim().is_empty() {
+                                if let Err(msg) = sanitize_engine_override(tool_id, raw) {
+                                    return err_response(400, msg);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let mut st = state.lock().unwrap();
             if let (Some(dst), Some(src)) = (st.preferences.as_object_mut(), body.as_object()) {
                 for (k, v) in src {
