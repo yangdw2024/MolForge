@@ -2,6 +2,20 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.10.3] - 2026-12-23
+
+### Security
+- **Enforced engine executable allowlist in `POST /api/preferences`** (`routes/workspace.rs`): all `*_path` engine overrides (`multiwfn_path`, `xtb_path`, `orca_path`, `gaussian_path`, `g16_path`, `gromacs_path`, `gmx_path`, `vmd_path`, `openbabel_path`, `obabel_path`, `calchem_path`, `rest_path`, `python_path`) are now validated via `sanitize_engine_override`, blocking arbitrary executables such as `cmd.exe` with HTTP `400`.
+- Verified **16/16 PASS** on live red-team security suite (`qa_molforge_v0102_redteam.py`).
+
+### Added
+- **Fully Adjustable Panels & Floating Windows (WaveCraft-Aligned)**:
+  - `AnalysisView`: resizable (`200–540px`, persisted in `localStorage`) and collapsible left catalog sidebar with double-click reset to `300px`.
+  - `FloatingWindow`: Maximize/Restore button and left-edge resize handle alongside existing drag, edge/corner resize, minimize, double-click reset, and bounds persistence.
+  - `InspectorPanel`: double-click divider reset to `320px`.
+- Removed legacy tracked AI prompt doc (`docs/CHATGPT_3D渲染架构咨询_提示词.md`).
+- Fixed stale `routes/qc_md.rs` references in `README.md` to `routes/analysis.rs`.
+
 ## [v0.10.2] - 2026-12-22
 
 ### Added

@@ -12,9 +12,9 @@
 
 ---
 
-## 全功能实测演示（`v0.10.2`）
+## 全功能实测演示（`v0.10.3`）
 
-![MolForge Studio v0.10.2 全功能演示](./docs/assets/molforge_demo_workflow.gif)
+![MolForge Studio v0.10.3 全功能演示](./docs/assets/molforge_demo_workflow.gif)
 
 | 2D/3D 分屏编辑器（纯正冷炭灰 + 钴蓝默认） | 50:50 分栏 + 甘草棒 (`Licorice 0.16 Å`) |
 | :---: | :---: |
@@ -32,7 +32,7 @@
 
 ## 快速开始
 
-- **Windows 桌面端（`v0.10.2`，零 Python 依赖）**：前往 [GitHub Releases](https://github.com/yangdw2024/MolForge/releases/tag/v0.10.2) 下载 `MolForge-Studio-0.10.2-win-x64-portable.exe` 或 `setup.exe`（附 `SHA256SUMS.txt`）。
+- **Windows 桌面端（`v0.10.3`，零 Python 依赖）**：前往 [GitHub Releases](https://github.com/yangdw2024/MolForge/releases/tag/v0.10.3) 下载 `MolForge-Studio-0.10.3-win-x64-portable.exe` 或 `setup.exe`（附 `SHA256SUMS.txt`）。
 - **PyPI CLI 启动器**：
   ```powershell
   pip install -U molforge-studio

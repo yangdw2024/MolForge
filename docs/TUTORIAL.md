@@ -1,4 +1,4 @@
-# MolForge Studio 完整使用说明书（v0.10.2）
+# MolForge Studio 完整使用说明书（v0.10.3）
 
 > **MolForge Studio** 是一款面向计算化学与有机光电材料科研的轻量级分子建模、三维检查、出版级出图与本地引擎编排工作台（**Electron 35 + React 19 + WebGPU + 纯 Rust 内核**）。  
 > 本说明书结构与工程规范对齐 [WaveCraft](https://github.com/yangdw2024/WaveCraft)。
@@ -29,9 +29,9 @@
 ## 1. 安装与启动方式
 
 ### 1.1 推荐：GitHub Releases 桌面端（开箱即用，零 Python 依赖）
-从 [Releases `v0.10.2`](https://github.com/yangdw2024/MolForge/releases/tag/v0.10.2) 下载并校验 `SHA256SUMS.txt`：
-- **Windows 便携版**：`MolForge-Studio-0.10.2-win-x64-portable.exe`（双击即用，自动在后台启动内置纯 Rust 内核 `molforge-server.exe`）。
-- **Windows 安装版**：`MolForge-Studio-0.10.2-win-x64-setup.exe`。
+从 [Releases `v0.10.3`](https://github.com/yangdw2024/MolForge/releases/tag/v0.10.3) 下载并校验 `SHA256SUMS.txt`：
+- **Windows 便携版**：`MolForge-Studio-0.10.3-win-x64-portable.exe`（双击即用，自动在后台启动内置纯 Rust 内核 `molforge-server.exe`）。
+- **Windows 安装版**：`MolForge-Studio-0.10.3-win-x64-setup.exe`。
 
 ### 1.2 CLI 启动器（PyPI / npm）
 ```powershell
