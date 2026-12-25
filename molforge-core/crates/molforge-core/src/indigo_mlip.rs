@@ -559,6 +559,7 @@ const KCAL_PER_HARTREE: f64 = 627.509_474_063_1;
 /// Optimize molecule geometry using MLIP (AIMNet2 / MACE-OFF / MACE-MP / Orb-v3 / UMA)
 /// or Force Field (GFN-FF / GFN2-xTB / MMFF94s / UFF).
 /// Never fabricates values: returns explicit `ok=false` + error if the selected backend is unavailable.
+#[allow(clippy::too_many_arguments)]
 pub fn run_mlip_optimize(
     python: Option<&Path>,
     mol: &Molecule,

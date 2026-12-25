@@ -76,6 +76,19 @@ pub fn handle(
                                 }
                             }
                         }
+                    } else if k == "engine_overrides" {
+                        if let Some(ov_map) = v.as_object() {
+                            for (tool_id, ov_val) in ov_map {
+                                let Some(raw) = ov_val.as_str() else {
+                                    return err_response(400, format!("engine_overrides.{tool_id} must be a string path"));
+                                };
+                                if !raw.trim().is_empty() {
+                                    if let Err(msg) = sanitize_engine_override(tool_id, raw) {
+                                        return err_response(400, msg);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
