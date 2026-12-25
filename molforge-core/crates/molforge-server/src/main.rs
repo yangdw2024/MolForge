@@ -104,7 +104,9 @@ fn handle_route(
         || path.starts_with("/api/qc/")
         || path.starts_with("/api/md/")
         || path.starts_with("/api/geometry/")
-        || path == "/api/chemistry/validate"
+        || path.starts_with("/api/chemistry/")
+        || path.starts_with("/api/scaffolds")
+        || path.starts_with("/api/polymer/")
     {
         return routes::analysis::handle(method, path, req, state);
     }

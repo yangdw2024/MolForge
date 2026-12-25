@@ -13,6 +13,7 @@ pub mod delivery;
 pub mod elements;
 pub mod engines;
 pub mod hub;
+pub mod indigo_mlip;
 pub mod io;
 pub mod jobs;
 pub mod model;

@@ -391,6 +391,80 @@ export const molApi = {
       method: "POST",
       body: JSON.stringify(params),
     }),
+  getMlipStatus: () =>
+    requestJson<{
+      ok: boolean;
+      runtime: Record<string, unknown>;
+      engines: Array<{ id: string; label: string; category: string; available: boolean; note: string }>;
+    }>("/api/qc/mlip/status"),
+  runMlip: (params: {
+    engine: string;
+    fmax?: number;
+    max_steps?: number;
+    apply_geometry?: boolean;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      engine: string;
+      energy_hartree: number | null;
+      energy_ev: number | null;
+      energy_kcal_mol: number | null;
+      fmax_ev_ang: number | null;
+      steps: number | null;
+      converged: boolean;
+      elapsed_ms: number;
+      error?: string | null;
+    }>("/api/qc/run_mlip", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  indigoKekule: (smiles: string) =>
+    requestJson<{
+      ok: boolean;
+      smiles: string;
+      formula: string;
+      mol_weight: number;
+      num_rings: number;
+      inchikey: string;
+      has_lowercase_aromatic: boolean;
+      engine: string;
+    }>("/api/chemistry/indigo_kekule", {
+      method: "POST",
+      body: JSON.stringify({ smiles }),
+    }),
+  validateGuardrails: (params: {
+    smiles: string;
+    label?: string;
+    role?: string;
+    expected_formula?: string;
+    expected_rings?: number;
+    expected_mw?: number;
+  }) =>
+    requestJson<{
+      passed: boolean;
+      gates: Array<{ gate: string; passed: boolean; message: string }>;
+      errors: string[];
+      metrics: Record<string, unknown>;
+    }>("/api/chemistry/guardrails", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  listScaffolds: () =>
+    requestJson<{
+      ok: boolean;
+      count: number;
+      items: Array<{ name: string; role: string; family: string; smiles: string; formula: string; mol_weight: number; num_rings: number; inchikey: string }>;
+    }>("/api/scaffolds"),
+  mutateScaffold: (scaffold_id: string, atom_swaps: Record<string, string>) =>
+    requestJson<{ ok: boolean; scaffold_id: string; smiles: string; formula: string; mol_weight: number; inchikey: string; engine: string }>("/api/scaffolds/mutate", {
+      method: "POST",
+      body: JSON.stringify({ scaffold_id, atom_swaps }),
+    }),
+  buildPolymer: (params: { smiles: string; n?: number; head_atom?: number; tail_atom?: number; upgrade_from_n?: number }) =>
+    requestJson<{ ok: boolean; smiles: string; formula: string; mol_weight: number; num_rings: number; inchikey: string; degree_n: number; self_verified_inchikey?: boolean | null }>("/api/polymer/build", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
   runExternalQc: (params: { engine: "orca" | "gaussian"; keywords?: string; method?: string; basis?: string }) =>
     requestJson<{
       ok: boolean;

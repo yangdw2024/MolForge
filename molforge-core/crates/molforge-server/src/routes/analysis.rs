@@ -12,6 +12,7 @@ use crate::state::{
 use base64::Engine as _;
 use molforge_core::commands::{CommandBus, EditCommand};
 use molforge_core::engines;
+use molforge_core::indigo_mlip;
 use molforge_core::presets;
 use molforge_core::python_worker;
 use molforge_core::qc;
@@ -547,6 +548,102 @@ pub fn handle(
                     "sync_2d_3d": sync,
                 }),
             )
+        }
+        (Method::Get, "/api/qc/mlip/status") => {
+            let paths = state.lock().unwrap().engine_paths.clone();
+            let py = python_worker::discover_python();
+            let caps = indigo_mlip::probe_mlip_capabilities(py.as_deref(), &paths);
+            json_response(200, &caps)
+        }
+        (Method::Post, "/api/qc/run_mlip") => {
+            let body = parse_json_body!(req);
+            let engine = body["engine"].as_str().unwrap_or("gfnff").to_string();
+            let fmax = body["fmax"].as_f64().unwrap_or(0.05);
+            let max_steps = body["max_steps"].as_u64().unwrap_or(200).clamp(1, 5000) as usize;
+            let apply_geometry = body["apply_geometry"].as_bool().unwrap_or(true);
+            let (mol, charge, mult, paths) = {
+                let st = state.lock().unwrap();
+                let (c, m, _) = summary::resolve_spin_state(&st.bus.mol);
+                (st.bus.mol.clone(), c, m, st.engine_paths.clone())
+            };
+            let py = python_worker::discover_python();
+            match indigo_mlip::run_mlip_optimize(
+                py.as_deref(),
+                &mol,
+                &engine,
+                fmax,
+                max_steps,
+                charge,
+                mult as usize,
+                &paths,
+            ) {
+                Ok(res) => {
+                    if apply_geometry && res.positions.len() == mol.atoms.len() {
+                        let pairs: Vec<(u32, [f64; 3])> = mol
+                            .atoms
+                            .iter()
+                            .zip(res.positions.iter())
+                            .map(|(a, &pos)| (a.id, pos))
+                            .collect();
+                        let mut st = state.lock().unwrap();
+                        let _ = st.bus.execute(EditCommand::ApplyGeometry { positions: pairs });
+                    }
+                    json_response(200, &json!(res))
+                }
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/chemistry/indigo_kekule") => {
+            let body = parse_json_body!(req);
+            let smiles = body["smiles"].as_str().unwrap_or("");
+            if smiles.trim().is_empty() {
+                return err_response(400, "smiles required");
+            }
+            let py = python_worker::discover_python();
+            match indigo_mlip::run_indigo_kekule(py.as_deref(), smiles) {
+                Ok(v) => json_response(200, &v),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/chemistry/guardrails") => {
+            let body = parse_json_body!(req);
+            let py = python_worker::discover_python();
+            match indigo_mlip::run_guardrails(py.as_deref(), &body) {
+                Ok(v) => json_response(200, &v),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Get, "/api/scaffolds") => {
+            let items = indigo_mlip::list_scaffolds(None, None);
+            json_response(200, &json!({ "ok": true, "count": items.len(), "items": items }))
+        }
+        (Method::Post, "/api/scaffolds/mutate") => {
+            let body = parse_json_body!(req);
+            let scaffold_id = body["scaffold_id"].as_str().unwrap_or("");
+            if scaffold_id.trim().is_empty() {
+                return err_response(400, "scaffold_id required");
+            }
+            let mut swaps = std::collections::HashMap::new();
+            if let Some(obj) = body["atom_swaps"].as_object() {
+                for (k, v) in obj {
+                    if let Some(vs) = v.as_str() {
+                        swaps.insert(k.clone(), vs.to_string());
+                    }
+                }
+            }
+            let py = python_worker::discover_python();
+            match indigo_mlip::mutate_scaffold(py.as_deref(), scaffold_id, &swaps) {
+                Ok(v) => json_response(200, &v),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/polymer/build") => {
+            let body = parse_json_body!(req);
+            let py = python_worker::discover_python();
+            match indigo_mlip::build_polymer_oligomer(py.as_deref(), &body) {
+                Ok(v) => json_response(200, &v),
+                Err(e) => err_response(400, e.to_string()),
+            }
         }
         _ => err_response(404, format!("unknown endpoint: {path}")),
     }

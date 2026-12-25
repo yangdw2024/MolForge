@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "molforge-core"
-version = "0.10.3"
+version = "0.11.0"
 dependencies = [
  "calchem-basis",
  "calchem-dft",
@@ -785,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "molforge-server"
-version = "0.10.3"
+version = "0.11.0"
 dependencies = [
  "base64",
  "molforge-core",

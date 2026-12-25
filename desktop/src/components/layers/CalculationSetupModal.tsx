@@ -16,7 +16,8 @@ export const CalculationSetupModal: React.FC<CalculationSetupModalProps> = ({
   const summary = useStudioStore((s) => s.summary);
   const runTask = useStudioStore((s) => s.runTask);
 
-  const [engine, setEngine] = useState<"gaussian" | "orca" | "xtb" | "calchem">("calchem");
+  const [engine, setEngine] = useState<"gaussian" | "orca" | "xtb" | "calchem" | "mlip">("calchem");
+  const [mlipEngine, setMlipEngine] = useState<string>("gfnff");
   const [jobType, setJobType] = useState<"opt" | "energy" | "freq" | "tddft">("opt");
   const [functional, setFunctional] = useState("B3LYP");
   const [basisSet, setBasisSet] = useState("def2-SVP");
@@ -77,6 +78,24 @@ export const CalculationSetupModal: React.FC<CalculationSetupModalProps> = ({
         const dipNote = res.dipole_magnitude_debye != null ? `, 偶极: ${res.dipole_magnitude_debye.toFixed(3)} D` : "";
         report("ok", `CalChem v0.3.0 纯 Rust 计算完成！基态总能量: ${res.total_energy_hartree.toFixed(6)} Hartree, SCF 收敛: ${res.converged ? "是" : "否"}${dipNote}`);
       });
+    } else if (engine === "mlip") {
+      await runTask(`MLIP/力场 (${mlipEngine})`, async () => {
+        const res = await molApi.runMlip({
+          engine: mlipEngine,
+          apply_geometry: jobType === "opt",
+          fmax: 0.05,
+          max_steps: 200,
+        });
+        if (!res.ok || res.energy_hartree == null) {
+          report("err", `MLIP/力场优化未成功：${res.error ?? "引擎未就绪或无能量输出"}`);
+          return;
+        }
+        const fmaxNote = res.fmax_ev_ang != null ? `, fmax: ${res.fmax_ev_ang.toFixed(4)} eV/Å` : "";
+        report(
+          "ok",
+          `${res.engine} 完成 (${res.elapsed_ms} ms)！能量: ${res.energy_hartree.toFixed(6)} Ha (${res.energy_kcal_mol?.toFixed(2) ?? "—"} kcal/mol), 收敛: ${res.converged ? "是" : "否"}${fmaxNote}`
+        );
+      });
     } else if (engine === "xtb") {
       await runTask("xTB 结构优化", async () => {
         const res = await molApi.runXtb({
@@ -108,7 +127,7 @@ export const CalculationSetupModal: React.FC<CalculationSetupModalProps> = ({
     try {
       let content: string | undefined;
       let filename: string;
-      if (engine === "calchem") {
+      if (engine === "calchem" || engine === "mlip") {
         const res = await molApi.exportFile("xyz");
         content = res.content;
         filename = res.filename;
@@ -150,10 +169,11 @@ export const CalculationSetupModal: React.FC<CalculationSetupModalProps> = ({
       >
         {(
           [
-            { id: "calchem", label: "🦀 CalChem (纯 Rust 从头算)" },
+            { id: "calchem", label: "🦀 CalChem" },
+            { id: "mlip", label: "🧠 MLIP / 力场" },
             { id: "xtb", label: "⚡ GFN2-xTB" },
-            { id: "orca", label: "🔬 ORCA 6.x" },
-            { id: "gaussian", label: "📘 Gaussian 16" },
+            { id: "orca", label: "🔬 ORCA" },
+            { id: "gaussian", label: "📘 Gaussian" },
           ] as const
         ).map((e) => (
           <button
@@ -203,6 +223,30 @@ export const CalculationSetupModal: React.FC<CalculationSetupModalProps> = ({
             ))}
           </div>
         </div>
+
+        {/* MLIP / Force-Field selector */}
+        {engine === "mlip" && (
+          <div>
+            <label className="block text-[11px] font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>
+              机器学习势函数 / 力场 (MLIP / FF)
+            </label>
+            <select
+              value={mlipEngine}
+              onChange={(e) => setMlipEngine(e.target.value)}
+              className="studio-input w-full !h-7 text-[11.5px]"
+            >
+              <option value="gfnff">GFN-FF (原生 xtb · 全周期表极速力场)</option>
+              <option value="gfn2">GFN2-xTB (原生 xtb · 半经验基线)</option>
+              <option value="mmff94s">MMFF94s (RDKit · 有机经典力场)</option>
+              <option value="uff">UFF (RDKit · 通用力场)</option>
+              <option value="aimnet2">AIMNet2 (ωB97M-D3 · OPV 首选 MLIP)</option>
+              <option value="mace_off">MACE-OFF23 (通用最强开源有机 MLIP)</option>
+              <option value="mace_mp">MACE-MP-0b (全周期表/钙钛矿/金属 MLIP)</option>
+              <option value="orb_v3">Orb-v3 (大体系超快 MLIP)</option>
+              <option value="uma">UMA / eSEN (OMol25 · 需 fairchem)</option>
+            </select>
+          </div>
+        )}
 
         {/* Functional & Basis Set */}
         <div className="grid grid-cols-2 gap-3">

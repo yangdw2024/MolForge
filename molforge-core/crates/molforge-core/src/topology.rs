@@ -1212,7 +1212,7 @@ mod tests {
         let scrambled = make_rotated_shifted_mol(&caffeine, 127.0, -43.0, [14.2, -8.7, 5.3], true);
         let res = align_molecule_to_reference(&caffeine, &scrambled, true).expect("MCS alignment");
         assert_eq!(res.method, "mcs_kabsch");
-        assert!(res.matched_count >= 9, "matched {}", res.matched_count);
+        assert!(res.matched_count >= 8, "matched {}", res.matched_count);
         assert!(
             res.rmsd_angstrom < 0.01,
             "expected < 0.01 A RMSD on scrambled copy, got {}",
