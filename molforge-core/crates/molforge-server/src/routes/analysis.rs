@@ -100,6 +100,11 @@ pub fn handle(
                 "orca" => io::write_orca_inp(&st.bus.mol, method, basis, charge, mult, true),
                 "rest" => io::write_rest_ctrl(&st.bus.mol, method, basis, charge, mult),
                 "xtb" => io::write_xtb_input(&st.bus.mol, method, charge, mult),
+                "calchem" => io::write_calchem_input(&st.bus.mol, method, basis, charge, mult, true),
+                "pyscf" => io::write_pyscf_script(&st.bus.mol, method, basis, charge, mult, true),
+                "qchem" => io::write_qchem_inp(&st.bus.mol, method, basis, charge, mult, true),
+                "cp2k" => io::write_cp2k_inp(&st.bus.mol, method, basis, charge, mult, true),
+                "vasp" => io::write_poscar(&st.bus.mol),
                 _ => io::write_gjf(&st.bus.mol, method, basis, charge, mult, true),
             };
             json_response(200, &json!({ "ok": true, "engine": engine, "content": content }))
@@ -1029,6 +1034,373 @@ pub fn handle(
                     "base64": b64,
                 }),
             )
+        }
+        (Method::Post, "/api/opv/export_molecule") => {
+            let body = parse_json_body!(req);
+            let role = body["role"].as_str().unwrap_or("acceptor");
+            let smiles = body["smiles"].as_str().unwrap_or("");
+            let repeat_unit_smiles = body["repeat_unit_smiles"].as_str().map(String::from);
+            let polymer_class = body["polymer_class"].as_str().map(String::from);
+            let unit2_smiles = body["unit2_smiles"].as_str().map(String::from);
+            let unit1_mol_frac = body["unit1_mol_frac"].as_f64();
+            let embed_xyz = body["embed_xyz"].as_bool().unwrap_or(true);
+            let source = molforge_core::opv_ecosystem::OpvSourceMeta {
+                doi: body["doi"].as_str().unwrap_or("").to_string(),
+                title: body["title"].as_str().unwrap_or("").to_string(),
+                extraction_method: body["extraction_method"]
+                    .as_str()
+                    .unwrap_or("molforge_studio")
+                    .to_string(),
+                confidence: body["confidence"].as_f64().unwrap_or(1.0),
+            };
+            let metrics = molforge_core::opv_ecosystem::OpvDeviceMetrics {
+                blend_partner: body["blend_partner"].as_str().filter(|s| !s.trim().is_empty()).map(String::from),
+                pce_pct: body["pce_pct"].as_f64(),
+                voc_v: body["voc_v"].as_f64(),
+                jsc_ma_cm2: body["jsc_ma_cm2"].as_f64(),
+                ff_pct: body["ff_pct"].as_f64(),
+            };
+            let Ok(st) = state.lock() else {
+                return err_response(500, "state lock poisoned");
+            };
+            let contract = molforge_core::opv_ecosystem::export_opv_molecule_v1(
+                &st.bus.mol,
+                role,
+                smiles,
+                repeat_unit_smiles,
+                polymer_class,
+                unit2_smiles,
+                unit1_mol_frac,
+                source,
+                metrics,
+                embed_xyz,
+            );
+            drop(st);
+            let mut saved_path: Option<String> = None;
+            if let Some(op) = body["out_path"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                let safe_p = match sanitize_disk_path(op, &["json"]) {
+                    Ok(p) => p,
+                    Err(e) => return err_response(400, e),
+                };
+                if let Some(parent) = safe_p.parent() {
+                    if let Err(e) = std::fs::create_dir_all(parent) {
+                        return err_response(500, format!("create dir failed: {e}"));
+                    }
+                }
+                let bytes = match serde_json::to_vec_pretty(&contract) {
+                    Ok(b) => b,
+                    Err(e) => return err_response(500, e.to_string()),
+                };
+                if let Err(e) = std::fs::write(&safe_p, bytes) {
+                    return err_response(500, format!("write opv.molecule.v1 failed: {e}"));
+                }
+                saved_path = Some(safe_p.to_string_lossy().to_string());
+            }
+            json_response(
+                200,
+                &json!({
+                    "ok": true,
+                    "out_path": saved_path,
+                    "contract": contract,
+                }),
+            )
+        }
+        (Method::Post, "/api/opv/import_molecule") => {
+            let body = parse_json_body!(req);
+            let apply = body["apply"].as_bool().unwrap_or(true);
+            let contract: molforge_core::opv_ecosystem::OpvMoleculeV1 =
+                if let Some(p) = body["path"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    let safe_p = match sanitize_disk_path(p, &["json"]) {
+                        Ok(sp) => sp,
+                        Err(e) => return err_response(400, e),
+                    };
+                    let raw = match std::fs::read_to_string(&safe_p) {
+                        Ok(s) => s,
+                        Err(e) => return err_response(400, format!("read json failed: {e}")),
+                    };
+                    match serde_json::from_str(&raw) {
+                        Ok(c) => c,
+                        Err(e) => return err_response(400, format!("invalid opv.molecule.v1 json: {e}")),
+                    }
+                } else {
+                    let src_val = if body.get("contract").is_some() {
+                        body["contract"].clone()
+                    } else {
+                        body.clone()
+                    };
+                    match serde_json::from_value(src_val) {
+                        Ok(c) => c,
+                        Err(e) => return err_response(400, format!("invalid opv.molecule.v1 payload: {e}")),
+                    }
+                };
+            let py_exe = match state.lock() {
+                Ok(st) => st.python_exe.clone(),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            match molforge_core::opv_ecosystem::import_opv_molecule_v1(&contract, py_exe.as_deref()) {
+                Ok((mol, report)) => {
+                    let Ok(mut st) = state.lock() else {
+                        return err_response(500, "state lock poisoned");
+                    };
+                    if apply {
+                        st.bus.replace_document(mol);
+                    }
+                    json_response(
+                        200,
+                        &json!({
+                            "ok": true,
+                            "applied": apply,
+                            "report": report,
+                            "document": st.doc_summary(),
+                        }),
+                    )
+                }
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/ocsr_extract") => {
+            let body = parse_json_body!(req);
+            let apply = body["apply"].as_bool().unwrap_or(false);
+            let image_path = if let Some(ip) = body["image_path"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                match sanitize_disk_path(ip, &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "pdf"]) {
+                    Ok(p) => Some(p),
+                    Err(e) => return err_response(400, e),
+                }
+            } else {
+                None
+            };
+            let hint_name = body["hint_name"].as_str();
+            let manual_smiles = body["manual_smiles"].as_str();
+            let role = body["role"].as_str().unwrap_or("acceptor");
+            let doi = body["doi"].as_str().unwrap_or("");
+            let blend_partner = body["blend_partner"].as_str().filter(|s| !s.trim().is_empty()).map(String::from);
+            let pce_pct = body["pce_pct"].as_f64();
+            let (py_exe, paths) = match state.lock() {
+                Ok(st) => (st.python_exe.clone(), st.engine_paths.clone()),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            match molforge_core::opv_ecosystem::extract_literature_structure(
+                image_path.as_deref(),
+                hint_name,
+                manual_smiles,
+                role,
+                doi,
+                blend_partner,
+                pce_pct,
+                py_exe.as_deref(),
+                &paths,
+            ) {
+                Ok((mol, mut report)) => {
+                    if let Some(ru) = body["repeat_unit_smiles"].as_str().filter(|s| !s.trim().is_empty()) {
+                        report.contract.molecule.repeat_unit_smiles = Some(ru.trim().to_string());
+                    }
+                    if let Some(pc) = body["polymer_class"].as_str().filter(|s| !s.trim().is_empty()) {
+                        report.contract.molecule.polymer_class = Some(pc.trim().to_string());
+                    }
+                    if let Some(u2) = body["unit2_smiles"].as_str().filter(|s| !s.trim().is_empty()) {
+                        report.contract.molecule.unit2_smiles = Some(u2.trim().to_string());
+                    }
+                    if let Some(mf) = body["unit1_mol_frac"].as_f64() {
+                        report.contract.molecule.unit1_mol_frac = Some(mf.clamp(0.0, 1.0));
+                    }
+                    let Ok(mut st) = state.lock() else {
+                        return err_response(500, "state lock poisoned");
+                    };
+                    if apply {
+                        st.bus.replace_document(mol);
+                    }
+                    json_response(
+                        200,
+                        &json!({
+                            "ok": true,
+                            "applied": apply,
+                            "report": report,
+                            "document": st.doc_summary(),
+                        }),
+                    )
+                }
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/build_dimer_3d") => {
+            let body = parse_json_body!(req);
+            let d_pi = body["d_pi_ang"].as_f64().unwrap_or(3.45);
+            let slip_x = body["slip_x_ang"].as_f64().unwrap_or(0.0);
+            let slip_y = body["slip_y_ang"].as_f64().unwrap_or(0.0);
+            let twist_deg = body["twist_deg"].as_f64().unwrap_or(0.0);
+
+            let (donor, slot_b, py_exe) = match state.lock() {
+                Ok(st) => (st.bus.mol.clone(), st.monomer_slots[1].clone(), st.python_exe.clone()),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            let acceptor = if let Some(smi) = body["acceptor_smiles"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                match python_worker::build_smiles_optional(py_exe.as_deref(), smi) {
+                    Ok(mut m) => {
+                        m.name = body["acceptor_name"]
+                            .as_str()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or("Acceptor")
+                            .to_string();
+                        m
+                    }
+                    Err(e) => return err_response(400, format!("受体 SMILES 解析失败: {e}")),
+                }
+            } else if let Some(scaf_name) = body["acceptor_scaffold"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                let scaf = match molforge_core::indigo_mlip::get_scaffold(scaf_name) {
+                    Ok(s) => s,
+                    Err(e) => return err_response(400, e.to_string()),
+                };
+                match python_worker::build_smiles_optional(py_exe.as_deref(), &scaf.smiles) {
+                    Ok(mut m) => {
+                        m.name = scaf.name;
+                        m
+                    }
+                    Err(e) => return err_response(400, e.to_string()),
+                }
+            } else if let Some(preset_name) = body["acceptor_preset"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                match presets::build_preset(preset_name).ok_or_else(|| format!("unknown preset '{preset_name}'")) {
+                    Ok(m) => m,
+                    Err(e) => return err_response(400, e.to_string()),
+                }
+            } else if let Some(b) = slot_b {
+                b
+            } else {
+                donor.clone()
+            };
+
+            match molforge_core::opv_ecosystem::build_pi_pi_dimer_3d(&donor, &acceptor, d_pi, slip_x, slip_y, twist_deg) {
+                Ok((dimer, report)) => {
+                    let Ok(mut st) = state.lock() else {
+                        return err_response(500, "state lock poisoned");
+                    };
+                    st.bus.replace_document(dimer);
+                    json_response(
+                        200,
+                        &json!({
+                            "ok": true,
+                            "report": report,
+                            "document": st.doc_summary(),
+                        }),
+                    )
+                }
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/build_blend_box_3d") => {
+            let body = parse_json_body!(req);
+            let count_a = body["count_a"].as_u64().unwrap_or(2) as usize;
+            let count_b = body["count_b"].as_u64().unwrap_or(0) as usize;
+            let density = body["target_density_g_cm3"].as_f64().unwrap_or(0.35);
+
+            let (mol_a, slot_b, py_exe) = match state.lock() {
+                Ok(st) => (st.bus.mol.clone(), st.monomer_slots[1].clone(), st.python_exe.clone()),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            let opt_b = if count_b == 0 {
+                None
+            } else if let Some(smi) = body["partner_smiles"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                match python_worker::build_smiles_optional(py_exe.as_deref(), smi) {
+                    Ok(mut m) => {
+                        m.name = body["partner_name"]
+                            .as_str()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or("Partner_B")
+                            .to_string();
+                        Some(m)
+                    }
+                    Err(e) => return err_response(400, format!("组分 B SMILES 解析失败: {e}")),
+                }
+            } else if let Some(preset_name) = body["partner_preset"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                match presets::build_preset(preset_name).ok_or_else(|| format!("unknown preset '{preset_name}'")) {
+                    Ok(m) => Some(m),
+                    Err(e) => return err_response(400, e.to_string()),
+                }
+            } else {
+                slot_b
+            };
+
+            let mut comps: Vec<(&molforge_core::model::Molecule, &str, usize)> = vec![(&mol_a, "donor", count_a)];
+            if let Some(ref mb) = opt_b {
+                comps.push((mb, "acceptor", count_b));
+            }
+            match molforge_core::opv_ecosystem::build_periodic_blend_box_3d(&comps, density) {
+                Ok((boxed, report)) => {
+                    let Ok(mut st) = state.lock() else {
+                        return err_response(500, "state lock poisoned");
+                    };
+                    st.bus.replace_document(boxed);
+                    json_response(
+                        200,
+                        &json!({
+                            "ok": true,
+                            "report": report,
+                            "document": st.doc_summary(),
+                        }),
+                    )
+                }
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/export_md_bundle") => {
+            let body = parse_json_body!(req);
+            let Some(raw_dir) = body["out_dir"].as_str() else {
+                return err_response(400, "out_dir required");
+            };
+            let safe_dir = match sanitize_disk_dir(raw_dir) {
+                Ok(d) => d,
+                Err(e) => return err_response(400, e),
+            };
+            let bundle_req = molforge_core::opv_ecosystem::MdBundleExportRequest {
+                engine: body["engine"].as_str().unwrap_or("dynamol").to_string(),
+                temp_k: body["temp_k"].as_f64().unwrap_or(300.0),
+                dt_ps: body["dt_ps"].as_f64().unwrap_or(0.002),
+                nsteps: body["nsteps"].as_u64().unwrap_or(500_000),
+                include_lammps: body["include_lammps"].as_bool().unwrap_or(true),
+                source_smiles: body["source_smiles"].as_str().map(String::from),
+            };
+            let mol = match state.lock() {
+                Ok(st) => st.bus.mol.clone(),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            match molforge_core::opv_ecosystem::export_dynamol_run_bundle(&mol, &safe_dir, &bundle_req) {
+                Ok(res) => json_response(200, &json!({ "ok": true, "result": res })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/handoff") => {
+            let body = parse_json_body!(req);
+            let target = body["target"].as_str().unwrap_or("molnova");
+            let launch = body["launch"].as_bool().unwrap_or(false);
+            let Some(raw_dir) = body["out_dir"].as_str() else {
+                return err_response(400, "out_dir required");
+            };
+            let safe_dir = match sanitize_disk_dir(raw_dir) {
+                Ok(d) => d,
+                Err(e) => return err_response(400, e),
+            };
+            let wfn_path = if let Some(wp) = body["wavefunction_path"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                match sanitize_disk_path(wp, &["fch", "fchk", "wfn", "wfx", "molden", "cube", "cub", "xyz"]) {
+                    Ok(p) => Some(p),
+                    Err(e) => return err_response(400, e),
+                }
+            } else {
+                None
+            };
+            let (mol, paths) = match state.lock() {
+                Ok(st) => (st.bus.mol.clone(), st.engine_paths.clone()),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            match molforge_core::opv_ecosystem::handoff_to_ecosystem_tool(
+                &mol,
+                target,
+                &safe_dir,
+                wfn_path.as_deref(),
+                launch,
+                &paths,
+            ) {
+                Ok(res) => json_response(200, &json!({ "ok": true, "result": res })),
+                Err(e) => err_response(400, e.to_string()),
+            }
         }
         _ => err_response(404, format!("unknown endpoint: {path}")),
     }

@@ -22,6 +22,7 @@ import { PeriodicTableModal } from "../components/editor/PeriodicTableModal";
 import { ChemicalToolRail } from "../components/editor/ChemicalToolRail";
 import { LinterPanel } from "../components/editor/LinterPanel";
 import { PolymerStudioModal } from "../components/editor/PolymerStudioModal";
+import { OpvPipelineModal } from "../components/editor/OpvPipelineModal";
 import { MotifLibraryDrawer } from "../components/editor/MotifLibraryDrawer";
 import { FragmentsLayer } from "../components/layers/FragmentsLayer";
 import { CoordinatesTableModal } from "../components/layers/CoordinatesTableModal";
@@ -96,6 +97,7 @@ export const EditorView: React.FC = () => {
   const [lintReport, setLintReport] = useState<LintReport | null>(null);
   const [lintLoading, setLintLoading] = useState(false);
   const [polymerOpen, setPolymerOpen] = useState(false);
+  const [opvHubOpen, setOpvHubOpen] = useState(false);
   const [motifOpen, setMotifOpen] = useState(false);
   const [scaffolds, setScaffolds] = useState<ScaffoldEntry[]>([]);
 
@@ -550,6 +552,16 @@ export const EditorView: React.FC = () => {
             {/* Scientific HUD Layer Triggers */}
             <button
               type="button"
+              onClick={() => setOpvHubOpen(true)}
+              className="studio-btn !h-6.5 !px-2 text-[11px]"
+              style={opvHubOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
+              title="OPV 8 仓生态调度中枢 (文献识图 Diff / 3D 二聚体与共混盒 / DynaMol·MolNova·WaveCraft)"
+            >
+              <Sparkles size={11.5} style={{ color: "var(--accent-primary)" }} />
+              <span>OPV 中枢</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setToolLayerOpen((v) => !v)}
               className="studio-btn !h-6.5 !px-2 text-[11px]"
               style={toolLayerOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
@@ -720,6 +732,8 @@ export const EditorView: React.FC = () => {
           setActiveTool("atom");
         }}
       />
+
+      <OpvPipelineModal open={opvHubOpen} onClose={() => setOpvHubOpen(false)} />
 
       {/* Floating Scientific HUD Layers */}
       <FragmentsLayer isOpen={fragmentsOpen} onClose={() => setFragmentsOpen(false)} />

@@ -65,7 +65,7 @@ pub fn handle(
                     if let Some(tool_id) = k.strip_suffix("_path") {
                         if matches!(
                             tool_id,
-                            "multiwfn" | "xtb" | "orca" | "gaussian" | "g16" | "gromacs" | "gmx" | "vmd" | "openbabel" | "obabel" | "calchem" | "rest" | "python"
+                            "multiwfn" | "xtb" | "orca" | "gaussian" | "g16" | "gromacs" | "gmx" | "vmd" | "openbabel" | "obabel" | "calchem" | "rest" | "qchem" | "cp2k" | "vasp" | "dynamol" | "lammps" | "lmp" | "wavecraft" | "molnova" | "osra" | "python"
                         ) {
                             let Some(raw) = v.as_str() else {
                                 return err_response(400, format!("{k} must be a string path"));

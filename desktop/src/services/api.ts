@@ -26,6 +26,13 @@ import type {
   Style2DMetrics,
   StylePreset2D,
   TightBindingResult,
+  BlendBoxReport,
+  DimerBuildReport,
+  EcosystemHandoffResult,
+  MdBundleExportResult,
+  OpvMoleculeV1,
+  QcEngineExportId,
+  VisualVerifyReport,
   XlsxExportStats,
 } from "../types/studio";
 
@@ -382,6 +389,99 @@ export const molApi = {
       method: "POST",
       body: JSON.stringify(params),
     }),
+  opvExportMolecule: (params: {
+    role?: string;
+    smiles?: string;
+    repeat_unit_smiles?: string;
+    polymer_class?: string;
+    unit2_smiles?: string;
+    unit1_mol_frac?: number;
+    doi?: string;
+    title?: string;
+    blend_partner?: string;
+    pce_pct?: number;
+    voc_v?: number;
+    jsc_ma_cm2?: number;
+    ff_pct?: number;
+    embed_xyz?: boolean;
+    out_path?: string;
+  }) =>
+    requestJson<{ ok: boolean; out_path: string | null; contract: OpvMoleculeV1 }>(
+      "/api/opv/export_molecule",
+      { method: "POST", body: JSON.stringify(params) }
+    ),
+  opvImportMolecule: (params: { contract?: OpvMoleculeV1; path?: string; apply?: boolean }) =>
+    requestJson<{ ok: boolean; applied: boolean; report: VisualVerifyReport; document: DocumentSummary }>(
+      "/api/opv/import_molecule",
+      { method: "POST", body: JSON.stringify(params) }
+    ),
+  opvOcsrExtract: (params: {
+    image_path?: string;
+    hint_name?: string;
+    manual_smiles?: string;
+    role?: string;
+    doi?: string;
+    blend_partner?: string;
+    pce_pct?: number;
+    repeat_unit_smiles?: string;
+    polymer_class?: string;
+    unit2_smiles?: string;
+    unit1_mol_frac?: number;
+    apply?: boolean;
+  }) =>
+    requestJson<{ ok: boolean; applied: boolean; report: VisualVerifyReport; document: DocumentSummary }>(
+      "/api/opv/ocsr_extract",
+      { method: "POST", body: JSON.stringify(params) }
+    ),
+  opvBuildDimer3D: (params: {
+    d_pi_ang?: number;
+    slip_x_ang?: number;
+    slip_y_ang?: number;
+    twist_deg?: number;
+    acceptor_smiles?: string;
+    acceptor_name?: string;
+    acceptor_scaffold?: string;
+    acceptor_preset?: string;
+  }) =>
+    requestJson<{ ok: boolean; report: DimerBuildReport; document: DocumentSummary }>(
+      "/api/opv/build_dimer_3d",
+      { method: "POST", body: JSON.stringify(params) }
+    ),
+  opvBuildBlendBox3D: (params: {
+    count_a?: number;
+    count_b?: number;
+    target_density_g_cm3?: number;
+    partner_smiles?: string;
+    partner_name?: string;
+    partner_preset?: string;
+  }) =>
+    requestJson<{ ok: boolean; report: BlendBoxReport; document: DocumentSummary }>(
+      "/api/opv/build_blend_box_3d",
+      { method: "POST", body: JSON.stringify(params) }
+    ),
+  opvExportMdBundle: (params: {
+    out_dir: string;
+    engine?: "dynamol" | "gromacs" | "lammps";
+    temp_k?: number;
+    dt_ps?: number;
+    nsteps?: number;
+    include_lammps?: boolean;
+    source_smiles?: string;
+  }) =>
+    requestJson<{ ok: boolean; result: MdBundleExportResult }>("/api/opv/export_md_bundle", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  opvHandoff: (params: {
+    target: "molnova" | "wavecraft" | "dynamol";
+    out_dir: string;
+    wavefunction_path?: string;
+    launch?: boolean;
+  }) =>
+    requestJson<{ ok: boolean; result: EcosystemHandoffResult }>("/api/opv/handoff", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
   undo: () =>
     requestJson<{ ok: boolean; document: DocumentSummary }>("/api/edit/undo", {
       method: "POST",
@@ -479,10 +579,10 @@ export const molApi = {
       method: "POST",
       body: JSON.stringify({ path }),
     }),
-  exportQcInput: (kind: "gaussian" | "rest" | "orca" | "xtb", route?: string) =>
+  exportQcInput: (kind: QcEngineExportId, route?: string, method?: string, basis?: string) =>
     requestJson<{ ok: boolean; engine: string; content: string }>("/api/qc/export_input", {
       method: "POST",
-      body: JSON.stringify({ kind, engine: kind, route }),
+      body: JSON.stringify({ kind, engine: kind, route, method, basis }),
     }),
   getAnalysisCatalog: () =>
     requestJson<{ items: AnalysisCatalogItem[] }>("/api/analysis/catalog"),

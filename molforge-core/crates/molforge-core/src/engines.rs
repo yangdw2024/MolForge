@@ -102,6 +102,78 @@ pub fn probe_all(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<EngineSt
     type ExternalSpec<'a> = (&'a str, &'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], &'a str);
     let externals: &[ExternalSpec<'_>] = &[
         (
+            "rest",
+            "REST (Rust Electronic Structure)",
+            &["rest"],
+            &["MOLFORGE_REST_PATH", "REST_HOME"],
+            &[],
+            "Rust 高性能从头算与 DFT 引擎",
+        ),
+        (
+            "qchem",
+            "Q-Chem",
+            &["qchem"],
+            &["MOLFORGE_QCHEM_PATH", "QC"],
+            &[],
+            "激发态 / TDDFT / 电荷转移量子化学引擎",
+        ),
+        (
+            "cp2k",
+            "CP2K (Quickstep)",
+            &["cp2k.psmp", "cp2k.popt", "cp2k.ssmp", "cp2k"],
+            &["MOLFORGE_CP2K_PATH"],
+            &[],
+            "周期性混合高斯平面波第一性原理动力学引擎",
+        ),
+        (
+            "vasp",
+            "VASP (vasp_std)",
+            &["vasp_std", "vasp_gam", "vasp_ncl"],
+            &["MOLFORGE_VASP_PATH"],
+            &[],
+            "周期性平面波 DFT 固体与界面引擎",
+        ),
+        (
+            "dynamol",
+            "DynaMol (Rust/GPU OPV MD)",
+            &["dynamol"],
+            &["MOLFORGE_DYNAMOL_PATH", "DYNAMOL_BIN"],
+            &[],
+            "OPV 全生态 Rust/GPU 分子动力学引擎",
+        ),
+        (
+            "lammps",
+            "LAMMPS (lmp)",
+            &["lmp", "lmp_mpi", "lmp_serial"],
+            &["MOLFORGE_LAMMPS_PATH"],
+            &[],
+            "大规模粗粒化与全原子分子动力学引擎",
+        ),
+        (
+            "wavecraft",
+            "WaveCraft",
+            &["wavecraft"],
+            &["MOLFORGE_WAVECRAFT_PATH"],
+            &[],
+            "Multiwfn 波函数分析与轨道/ESP 交互工作台",
+        ),
+        (
+            "molnova",
+            "MolNova (600 DPI Renderer)",
+            &["molnova"],
+            &["MOLFORGE_MOLNOVA_PATH"],
+            &[],
+            "600 DPI 期刊级 Glossy CPK 与轨迹渲染核心",
+        ),
+        (
+            "osra",
+            "OSRA (Optical Structure Recognition)",
+            &["osra"],
+            &["MOLFORGE_OSRA_PATH"],
+            &[],
+            "可选本地化学结构图像识别 CLI",
+        ),
+        (
             "orca",
             "ORCA",
             &["orca"],
@@ -258,6 +330,78 @@ pub fn diagnose_engines(paths: &EnginePaths, python_exe: Option<&Path>) -> Vec<E
     type DiagSpec<'a> = (&'a str, &'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], &'a str);
     let specs: &[DiagSpec<'_>] = &[
         (
+            "rest",
+            "REST (Rust DFT)",
+            &["rest"],
+            &["MOLFORGE_REST_PATH", "REST_HOME"],
+            &["--version"],
+            "编译或安装 REST 并设置 MOLFORGE_REST_PATH",
+        ),
+        (
+            "qchem",
+            "Q-Chem",
+            &["qchem"],
+            &["MOLFORGE_QCHEM_PATH", "QC"],
+            &[],
+            "安装 Q-Chem 并设置 QC 或 MOLFORGE_QCHEM_PATH",
+        ),
+        (
+            "cp2k",
+            "CP2K",
+            &["cp2k.psmp", "cp2k.popt", "cp2k"],
+            &["MOLFORGE_CP2K_PATH"],
+            &["--version"],
+            "安装 CP2K 并设置 MOLFORGE_CP2K_PATH",
+        ),
+        (
+            "vasp",
+            "VASP",
+            &["vasp_std", "vasp_gam"],
+            &["MOLFORGE_VASP_PATH"],
+            &[],
+            "在超算或工作站安装 VASP 并设置 MOLFORGE_VASP_PATH",
+        ),
+        (
+            "dynamol",
+            "DynaMol",
+            &["dynamol"],
+            &["MOLFORGE_DYNAMOL_PATH", "DYNAMOL_BIN"],
+            &["--version"],
+            "安装 DynaMol CLI 并将其加入 PATH 或设置 MOLFORGE_DYNAMOL_PATH",
+        ),
+        (
+            "lammps",
+            "LAMMPS",
+            &["lmp", "lmp_mpi", "lmp_serial"],
+            &["MOLFORGE_LAMMPS_PATH"],
+            &["-help"],
+            "安装 LAMMPS (lmp) 并设置 MOLFORGE_LAMMPS_PATH",
+        ),
+        (
+            "wavecraft",
+            "WaveCraft",
+            &["wavecraft"],
+            &["MOLFORGE_WAVECRAFT_PATH"],
+            &["--version"],
+            "安装 WaveCraft 桌面端或设置 MOLFORGE_WAVECRAFT_PATH",
+        ),
+        (
+            "molnova",
+            "MolNova",
+            &["molnova"],
+            &["MOLFORGE_MOLNOVA_PATH"],
+            &["--version"],
+            "安装 MolNova 渲染器或设置 MOLFORGE_MOLNOVA_PATH",
+        ),
+        (
+            "osra",
+            "OSRA (OCSR CLI)",
+            &["osra"],
+            &["MOLFORGE_OSRA_PATH"],
+            &["--version"],
+            "可选扩展：安装 OSRA 或配置 MOLFORGE_OCSR_PYTHON (DECIMER/MolScribe)",
+        ),
+        (
             "gaussian",
             "Gaussian 16 (g16)",
             &["g16", "g09"],
@@ -354,6 +498,16 @@ pub fn find_engine_path(id: &str, paths: &EnginePaths) -> Option<PathBuf> {
     let lower = id.trim().to_ascii_lowercase();
     type EngineLookupSpec<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str]);
     let externals: &[EngineLookupSpec<'_>] = &[
+        ("calchem", &["calchem", "calchem_cli"], &["MOLFORGE_CALCHEM_PATH"], &[]),
+        ("rest", &["rest"], &["MOLFORGE_REST_PATH", "REST_HOME"], &[]),
+        ("qchem", &["qchem"], &["MOLFORGE_QCHEM_PATH", "QC"], &[]),
+        ("cp2k", &["cp2k.psmp", "cp2k.popt", "cp2k.ssmp", "cp2k"], &["MOLFORGE_CP2K_PATH"], &[]),
+        ("vasp", &["vasp_std", "vasp_gam", "vasp_ncl"], &["MOLFORGE_VASP_PATH"], &[]),
+        ("dynamol", &["dynamol"], &["MOLFORGE_DYNAMOL_PATH", "DYNAMOL_BIN"], &[]),
+        ("lammps", &["lmp", "lmp_mpi", "lmp_serial"], &["MOLFORGE_LAMMPS_PATH"], &[]),
+        ("wavecraft", &["wavecraft"], &["MOLFORGE_WAVECRAFT_PATH"], &[]),
+        ("molnova", &["molnova"], &["MOLFORGE_MOLNOVA_PATH"], &[]),
+        ("osra", &["osra"], &["MOLFORGE_OSRA_PATH"], &[]),
         ("orca", &["orca"], &["MOLFORGE_ORCA_PATH", "ORCA_HOME"], &[]),
         ("gaussian", &["g16", "g09"], &["MOLFORGE_GAUSSIAN_PATH", "GAUSS_EXEDIR"], &[]),
         ("xtb", &["xtb"], &["MOLFORGE_XTB_PATH", "XTBHOME"], &[]),
@@ -392,6 +546,45 @@ fn scratch_workdir(tag: &str, doc_id: &str) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir().join("molforge_scratch"));
     base.join(format!("molforge_{tag}_{doc_id}"))
+}
+
+/// RAII guard for external QC/MD process lifecycles and scratch run directories.
+/// Kills and reaps any active child process on Drop (including timeout/cancellation/panic),
+/// and removes transient scratch directories when `cleanup_dir_on_drop` is armed.
+pub struct ActiveRunGuard {
+    pub run_dir: PathBuf,
+    child: Option<std::process::Child>,
+    cleanup_dir_on_drop: bool,
+}
+
+impl ActiveRunGuard {
+    pub fn new(run_dir: PathBuf, cleanup_dir_on_drop: bool) -> Self {
+        Self {
+            run_dir,
+            child: None,
+            cleanup_dir_on_drop,
+        }
+    }
+
+    pub fn attach_child(&mut self, child: std::process::Child) {
+        self.child = Some(child);
+    }
+
+    pub fn disarm_dir_cleanup(&mut self) {
+        self.cleanup_dir_on_drop = false;
+    }
+}
+
+impl Drop for ActiveRunGuard {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if self.cleanup_dir_on_drop && self.run_dir.is_dir() {
+            let _ = std::fs::remove_dir_all(&self.run_dir);
+        }
+    }
 }
 
 struct ChildGuard {
@@ -1123,6 +1316,11 @@ pub fn run_external_native(
     };
     std::fs::create_dir_all(&workdir)?;
 
+    let clean_on_drop = std::env::var("MOLFORGE_CLEAN_SCRATCH")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+        && workdir_override.is_none();
+    let _active_guard = ActiveRunGuard::new(workdir.clone(), clean_on_drop);
     let (input_name, content, energy_markers): (&str, String, &[&str]) = match engine.as_str() {
         "orca" => {
             let body = if keywords.trim().is_empty() {

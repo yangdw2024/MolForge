@@ -740,6 +740,124 @@ export interface WorkflowRun {
   error: string | null;
 }
 
+export type QcEngineExportId =
+  | "calchem"
+  | "gaussian"
+  | "orca"
+  | "rest"
+  | "pyscf"
+  | "xtb"
+  | "qchem"
+  | "cp2k"
+  | "vasp";
+
+export interface OpvSourceMeta {
+  doi: string;
+  title: string;
+  extraction_method: string;
+  confidence: number;
+}
+
+export interface OpvMoleculeSpec {
+  name: string;
+  role: string;
+  smiles: string;
+  repeat_unit_smiles?: string;
+  polymer_class?: string;
+  unit2_smiles?: string;
+  unit1_mol_frac?: number;
+  charge: number;
+  multiplicity: number;
+  geometry_xyz?: string;
+}
+
+export interface OpvDeviceMetrics {
+  blend_partner?: string;
+  pce_pct?: number;
+  voc_v?: number;
+  jsc_ma_cm2?: number;
+  ff_pct?: number;
+}
+
+export interface OpvMoleculeV1 {
+  schema: string;
+  source: OpvSourceMeta;
+  molecule: OpvMoleculeSpec;
+  device_metrics: OpvDeviceMetrics;
+}
+
+export interface VisualVerifyReport {
+  ok: boolean;
+  backend_used: string;
+  contract: OpvMoleculeV1;
+  formula: string;
+  molecular_weight: number;
+  num_atoms: number;
+  num_bonds: number;
+  ring_atom_count: number;
+  chemistry_validation: {
+    valid: boolean;
+    warnings?: string[];
+  };
+  lint_report: LintReport;
+  guardrails?: Record<string, unknown> | null;
+  preview_2d: Preview2DStructure;
+  diagnostic: string;
+}
+
+export interface DimerBuildReport {
+  donor_name: string;
+  acceptor_name: string;
+  donor_atoms: number;
+  acceptor_atoms: number;
+  plane_separation_ang: number;
+  com_distance_ang: number;
+  min_intermolecular_distance_ang: number;
+  twist_deg: number;
+}
+
+export interface BlendBoxReport {
+  box_length_ang: number;
+  box_length_nm: number;
+  target_density_g_cm3: number;
+  effective_density_g_cm3: number;
+  total_molecules: number;
+  total_atoms: number;
+  components: Array<{
+    name: string;
+    resname: string;
+    count: number;
+    atoms_per_molecule: number;
+  }>;
+}
+
+export interface ProvenanceSha256Chain {
+  smiles_or_2d_sha256: string;
+  conformer_3d_xyz_sha256: string;
+  forcefield_itp_sha256: string;
+  mdp_sha256: string;
+}
+
+export interface MdBundleExportResult {
+  schema: string;
+  engine: string;
+  bundle_dir: string;
+  files: string[];
+  molnova_scene_path: string;
+  provenance_path: string;
+  sha256_chain: ProvenanceSha256Chain;
+}
+
+export interface EcosystemHandoffResult {
+  ok: boolean;
+  target: string;
+  executable_detected: boolean;
+  executable_path: string | null;
+  launched: boolean;
+  artifact_path: string;
+  cli_command: string;
+}
+
 export interface WorkflowProposal {
   query: string;
   intent_capabilities: string[];
