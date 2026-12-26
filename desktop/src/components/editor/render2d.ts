@@ -1,0 +1,194 @@
+import type { Atom2DItem, Bond2DItem, Style2DMetrics } from "../../types/studio";
+
+export interface ScreenPt {
+  sx: number;
+  sy: number;
+}
+
+const DEFAULT_VALENCE: Record<string, number> = {
+  B: 3,
+  C: 4,
+  N: 3,
+  O: 2,
+  F: 1,
+  Si: 4,
+  P: 3,
+  S: 2,
+  Cl: 1,
+  Se: 2,
+  Br: 1,
+  I: 1,
+};
+
+/** Compute implicit hydrogen count for heteroatom label rendering (ChemDraw convention). */
+export function estimateImplicitH(
+  atom: Atom2DItem,
+  bonds: Bond2DItem[]
+): number {
+  const baseV = DEFAULT_VALENCE[atom.symbol];
+  if (baseV === undefined) return 0;
+  let boSum = 0;
+  for (const b of bonds) {
+    if (b.i === atom.index || b.j === atom.index) {
+      boSum += b.aromatic || b.order === 4 ? 1.5 : Math.max(1, b.order);
+    }
+  }
+  let targetV = baseV;
+  if (atom.symbol === "N" && atom.formal_charge > 0) targetV = 4;
+  else if (atom.symbol === "N" && atom.formal_charge < 0) targetV = 2;
+  else if (atom.symbol === "O" && atom.formal_charge < 0) targetV = 1;
+  else if (atom.symbol === "O" && atom.formal_charge > 0) targetV = 3;
+  else if (atom.symbol === "C") targetV = Math.max(0, 4 - Math.abs(atom.formal_charge));
+  else if (atom.symbol === "S" && boSum > 2) targetV = boSum <= 4 ? 4 : 6;
+  else if (atom.symbol === "P" && boSum > 3) targetV = 5;
+
+  const h = Math.round(targetV - boSum);
+  return h > 0 ? h : 0;
+}
+
+/** Format heteroatom display label (`OH` vs `HO`, `NH2` vs `H2N`). */
+export function formatAtomLabel(
+  atom: Atom2DItem,
+  bonds: Bond2DItem[],
+  atoms: Atom2DItem[],
+  isSelected: boolean
+): { text: string; show: boolean } {
+  if (atom.label_override) {
+    return { text: atom.label_override, show: true };
+  }
+  const hasCharge = atom.formal_charge !== 0;
+  if (atom.symbol === "C" && !isSelected && !hasCharge && !atom.attachment_point) {
+    return { text: "C", show: false };
+  }
+  if (atom.symbol === "C") {
+    return { text: "C", show: true };
+  }
+  const impH = estimateImplicitH(atom, bonds);
+  if (impH <= 0 || atom.symbol === "H") {
+    return { text: atom.symbol, show: true };
+  }
+  // Flip H to left if neighbor(s) lie strictly to the right
+  let dxSum = 0;
+  let nbCnt = 0;
+  for (const b of bonds) {
+    const otherIdx = b.i === atom.index ? b.j : b.j === atom.index ? b.i : -1;
+    if (otherIdx >= 0 && atoms[otherIdx]) {
+      dxSum += atoms[otherIdx].x2 - atom.x2;
+      nbCnt += 1;
+    }
+  }
+  const hPart = impH === 1 ? "H" : `H${impH}`;
+  const flipLeft = nbCnt === 1 && dxSum > 0.15;
+  return {
+    text: flipLeft ? `${hPart}${atom.symbol}` : `${atom.symbol}${hPart}`,
+    show: true,
+  };
+}
+
+/** Build a filled wedge polygon SVG points string from p1 (narrow) -> p2 (wide). */
+export function wedgePolygonPoints(p1: ScreenPt, p2: ScreenPt, halfWidth: number): string {
+  const dx = p2.sx - p1.sx;
+  const dy = p2.sy - p1.sy;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = (-dy / len) * halfWidth;
+  const ny = (dx / len) * halfWidth;
+  return `${p1.sx.toFixed(1)},${p1.sy.toFixed(1)} ${(p2.sx + nx).toFixed(1)},${(p2.sy + ny).toFixed(1)} ${(p2.sx - nx).toFixed(1)},${(p2.sy - ny).toFixed(1)}`;
+}
+
+/** Build hashed wedge bars from p1 (narrow) -> p2 (wide). */
+export function dashBars(
+  p1: ScreenPt,
+  p2: ScreenPt,
+  halfWidth: number,
+  steps = 6
+): Array<{ x1: number; y1: number; x2: number; y2: number }> {
+  const dx = p2.sx - p1.sx;
+  const dy = p2.sy - p1.sy;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = -dy / len;
+  const uy = dx / len;
+  const bars: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+  for (let k = 1; k <= steps; k++) {
+    const t = k / steps;
+    const cx = p1.sx + dx * t;
+    const cy = p1.sy + dy * t;
+    const hw = halfWidth * t;
+    bars.push({
+      x1: cx + ux * hw,
+      y1: cy + uy * hw,
+      x2: cx - ux * hw,
+      y2: cy - uy * hw,
+    });
+  }
+  return bars;
+}
+
+/** Build a sine-wave SVG path string for wavy/either stereobonds. */
+export function wavyPath(p1: ScreenPt, p2: ScreenPt, amp = 2.6): string {
+  const dx = p2.sx - p1.sx;
+  const dy = p2.sy - p1.sy;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = -dy / len;
+  const uy = dx / len;
+  const segs = Math.max(8, Math.round(len / 3));
+  let d = `M ${p1.sx.toFixed(1)} ${p1.sy.toFixed(1)}`;
+  for (let i = 1; i <= segs; i++) {
+    const t = i / segs;
+    const wave = Math.sin(t * Math.PI * 5) * amp;
+    const x = p1.sx + dx * t + ux * wave;
+    const y = p1.sy + dy * t + uy * wave;
+    d += ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
+  }
+  return d;
+}
+
+/** Point-in-polygon test for freehand lasso selection. */
+export function pointInPolygon(x: number, y: number, poly: Array<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0];
+    const yi = poly[i][1];
+    const xj = poly[j][0];
+    const yj = poly[j][1];
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/** Resolve publication bond stroke width from style metrics (scaled nicely for SVG viewBox). */
+export function styleStrokeWidth(metrics?: Style2DMetrics): number {
+  if (!metrics) return 2.1; // OSC Bold default feel
+  return Math.max(1.1, Math.min(3.2, metrics.line_width_pt * 1.55));
+}
+
+/** Compute centroid of all neighbors for a simple inner-ring double bond offset side hint. */
+export function doubleBondSideSign(
+  idxA: number,
+  idxB: number,
+  atoms: Atom2DItem[],
+  bonds: Bond2DItem[]
+): number {
+  const pa = atoms[idxA];
+  const pb = atoms[idxB];
+  if (!pa || !pb) return 1;
+  const vx = pb.x2 - pa.x2;
+  const vy = pb.y2 - pa.y2;
+  let crossSum = 0;
+  for (const b of bonds) {
+    if (b.i === idxA && b.j !== idxB && atoms[b.j]) {
+      const nb = atoms[b.j];
+      crossSum += vx * (nb.y2 - pa.y2) - vy * (nb.x2 - pa.x2);
+    } else if (b.j === idxA && b.i !== idxB && atoms[b.i]) {
+      const nb = atoms[b.i];
+      crossSum += vx * (nb.y2 - pa.y2) - vy * (nb.x2 - pa.x2);
+    } else if (b.i === idxB && b.j !== idxA && atoms[b.j]) {
+      const nb = atoms[b.j];
+      crossSum += vx * (nb.y2 - pa.y2) - vy * (nb.x2 - pa.x2);
+    } else if (b.j === idxB && b.i !== idxA && atoms[b.i]) {
+      const nb = atoms[b.i];
+      crossSum += vx * (nb.y2 - pa.y2) - vy * (nb.x2 - pa.x2);
+    }
+  }
+  return crossSum >= 0 ? 1 : -1;
+}

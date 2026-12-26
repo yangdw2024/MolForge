@@ -1,13 +1,22 @@
 import React, { useState } from "react";
 import {
+  Blocks,
+  BoxSelect,
   ChevronRight,
   Compass,
+  Download,
   Eraser,
   Hexagon,
+  Lasso,
+  Layers,
   Link2,
   MousePointer2,
+  MoveRight,
   Puzzle,
+  ShieldAlert,
   Sparkles,
+  Type,
+  Wand2,
 } from "lucide-react";
 import type { EditTool, ElementInfo, FragmentInfo, RingTemplateSpec } from "../../types/studio";
 
@@ -25,6 +34,12 @@ interface ChemicalToolRailProps {
   ringTemplates: RingTemplateSpec[];
   onOpenPeriodicTable: () => void;
   onClean3D: () => void;
+  onDeClash2D?: () => void;
+  onToggleLinter?: () => void;
+  onOpenPolymerStudio?: () => void;
+  onToggleMotifLibrary?: () => void;
+  onExportCdxml?: () => void;
+  clashCount?: number;
   isCleaning?: boolean;
 }
 
@@ -56,6 +71,12 @@ export const ChemicalToolRail: React.FC<ChemicalToolRailProps> = ({
   ringTemplates,
   onOpenPeriodicTable,
   onClean3D,
+  onDeClash2D,
+  onToggleLinter,
+  onOpenPolymerStudio,
+  onToggleMotifLibrary,
+  onExportCdxml,
+  clashCount = 0,
   isCleaning = false,
 }) => {
   const [openDrawer, setOpenDrawer] = useState<"atom" | "ring" | "fragment" | null>(null);
@@ -201,7 +222,7 @@ export const ChemicalToolRail: React.FC<ChemicalToolRailProps> = ({
           <Compass size={16} />
         </button>
 
-        {/* 3. Bond (B) */}
+        {/* 3. Bond (B) + Stereobonds */}
         <button
           type="button"
           onClick={() => handleToolClick("bond")}
@@ -214,6 +235,110 @@ export const ChemicalToolRail: React.FC<ChemicalToolRailProps> = ({
         >
           <Link2 size={16} />
         </button>
+
+        {/* 3b. Marquee / Lasso selection */}
+        <button
+          type="button"
+          onClick={() => handleToolClick("marquee")}
+          className="w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
+          style={{
+            backgroundColor: activeTool === "marquee" ? "var(--accent-soft)" : "transparent",
+            color: activeTool === "marquee" ? "var(--accent-primary)" : "var(--text-secondary)",
+          }}
+          title="框选工具 (Marquee) — 拖框多选原子并整体平移"
+        >
+          <BoxSelect size={15} />
+        </button>
+        <button
+          type="button"
+          onClick={() => handleToolClick("lasso")}
+          className="w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
+          style={{
+            backgroundColor: activeTool === "lasso" ? "var(--accent-soft)" : "transparent",
+            color: activeTool === "lasso" ? "var(--accent-primary)" : "var(--text-secondary)",
+          }}
+          title="套索工具 (Lasso) — 自由圈选不规则片段"
+        >
+          <Lasso size={15} />
+        </button>
+
+        {/* 3c. Stereobond quick row: Wedge / Dash / Wavy / Dative / Chain */}
+        <div className="grid grid-cols-2 gap-0.5 px-0.5">
+          {(
+            [
+              { t: "wedge", sym: "▲", title: "楔形实键 (Wedge)" },
+              { t: "dash", sym: "▤", title: "楔形虚键 (Dash)" },
+              { t: "wavy", sym: "∿", title: "波浪键 (Wavy/Either)" },
+              { t: "dative", sym: "→", title: "配位键 (Dative)" },
+            ] as Array<{ t: EditTool; sym: string; title: string }>
+          ).map((sb) => (
+            <button
+              key={sb.t}
+              type="button"
+              onClick={() => handleToolClick(sb.t)}
+              className="w-4 h-5 rounded text-[10px] font-bold flex items-center justify-center cursor-pointer"
+              style={{
+                backgroundColor: activeTool === sb.t ? "var(--accent-soft)" : "transparent",
+                color: activeTool === sb.t ? "var(--accent-primary)" : "var(--text-secondary)",
+              }}
+              title={sb.title}
+            >
+              {sb.sym}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => handleToolClick("chain")}
+          className="w-9 h-8 rounded-xl flex items-center justify-center cursor-pointer text-[11px] font-bold"
+          style={{
+            backgroundColor: activeTool === "chain" ? "var(--accent-soft)" : "transparent",
+            color: activeTool === "chain" ? "var(--accent-primary)" : "var(--text-secondary)",
+          }}
+          title="无环锯齿碳链 (Acyclic Chain) — 拖拽生成指定长度脂肪链"
+        >
+          \/\/
+        </button>
+
+        {/* 3d. Annotations: Bracket / Arrow / Text */}
+        <div className="flex flex-col gap-0.5 items-center w-full">
+          <button
+            type="button"
+            onClick={() => handleToolClick("bracket")}
+            className="w-9 h-7 rounded-lg flex items-center justify-center cursor-pointer text-[11px] font-bold"
+            style={{
+              backgroundColor: activeTool === "bracket" ? "var(--accent-soft)" : "transparent",
+              color: activeTool === "bracket" ? "var(--accent-primary)" : "var(--text-secondary)",
+            }}
+            title="聚合物方括号 [ ]n — 拖拽框选重复单元"
+          >
+            [ ]<sub>n</sub>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToolClick("arrow")}
+            className="w-9 h-7 rounded-lg flex items-center justify-center cursor-pointer"
+            style={{
+              backgroundColor: activeTool === "arrow" ? "var(--accent-soft)" : "transparent",
+              color: activeTool === "arrow" ? "var(--accent-primary)" : "var(--text-secondary)",
+            }}
+            title="反应箭头 (Reaction Arrow)"
+          >
+            <MoveRight size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleToolClick("text")}
+            className="w-9 h-7 rounded-lg flex items-center justify-center cursor-pointer"
+            style={{
+              backgroundColor: activeTool === "text" ? "var(--accent-soft)" : "transparent",
+              color: activeTool === "text" ? "var(--accent-primary)" : "var(--text-secondary)",
+            }}
+            title="文本注释 (Text)"
+          >
+            <Type size={13} />
+          </button>
+        </div>
 
         {/* 4. Ring Templates (R) */}
         <div className="relative">
@@ -330,7 +455,67 @@ export const ChemicalToolRail: React.FC<ChemicalToolRailProps> = ({
 
         <div className="w-5 my-1 border-t border-[var(--border-subtle)]" />
 
-        {/* 6. Clean 3D (C) */}
+        {/* 6. Clean 3D (C) + OSC Blueprint Quick Actions */}
+        {onToggleMotifLibrary && (
+          <button
+            type="button"
+            onClick={onToggleMotifLibrary}
+            className="w-9 h-8 rounded-xl flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)]"
+            style={{ color: "var(--text-secondary)" }}
+            title="50 个零错 OSC 光电母核库"
+          >
+            <Blocks size={15} />
+          </button>
+        )}
+        {onOpenPolymerStudio && (
+          <button
+            type="button"
+            onClick={onOpenPolymerStudio}
+            className="w-9 h-8 rounded-xl flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)]"
+            style={{ color: "var(--text-secondary)" }}
+            title="Polymer / Copolymer 单体拼接工作台 (n=4 / 19:1 / 17:3)"
+          >
+            <Layers size={15} />
+          </button>
+        )}
+        {onDeClash2D && (
+          <button
+            type="button"
+            onClick={onDeClash2D}
+            className="w-9 h-8 rounded-xl flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)]"
+            style={{ color: "var(--accent-primary)" }}
+            title="脂肪链无损消红点 (Aliphatic-Only De-Clash，锁死芳环与构象锁)"
+          >
+            <Wand2 size={15} />
+          </button>
+        )}
+        {onToggleLinter && (
+          <button
+            type="button"
+            onClick={onToggleLinter}
+            className="relative w-9 h-8 rounded-xl flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)]"
+            style={{ color: clashCount > 0 ? "#EF4444" : "var(--text-secondary)" }}
+            title="16 类 OSC Bug 实时体检 Linter"
+          >
+            <ShieldAlert size={15} />
+            {clashCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#EF4444] text-white text-[8.5px] font-bold flex items-center justify-center mono-num">
+                {clashCount > 9 ? "9+" : clashCount}
+              </span>
+            )}
+          </button>
+        )}
+        {onExportCdxml && (
+          <button
+            type="button"
+            onClick={onExportCdxml}
+            className="w-9 h-8 rounded-xl flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)]"
+            style={{ color: "var(--text-secondary)" }}
+            title="导出出版级多页加粗 .cdxml"
+          >
+            <Download size={14} />
+          </button>
+        )}
         <button
           type="button"
           onClick={onClean3D}

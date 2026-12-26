@@ -36,6 +36,12 @@ export const DEFAULT_RING_TEMPLATES: RingTemplateSpec[] = [
   { id: "cyclohexane", label: "环己烷 (C₆ 饱和)", size: 6, aromatic: false },
   { id: "cp", label: "五元共轭环 (C₅)", size: 5, aromatic: true },
   { id: "thiophene", label: "噻吩环 (SC₄)", size: 5, aromatic: true, hetero: { 0: 16 } },
+  { id: "pyrrole", label: "吡咯环 (NC₄)", size: 5, aromatic: true, hetero: { 0: 7 } },
+  { id: "furan", label: "呋喃环 (OC₄)", size: 5, aromatic: true, hetero: { 0: 8 } },
+  { id: "pyridine", label: "吡啶环 (NC₅)", size: 6, aromatic: true, hetero: { 0: 7 } },
+  { id: "thiazole", label: "噻唑环 (SNC₃)", size: 5, aromatic: true, hetero: { 0: 16, 2: 7 } },
+  { id: "cyclopentane", label: "环戊烷 (C₅ 饱和)", size: 5, aromatic: false },
+  { id: "cyclobutane", label: "环丁烷 (C₄)", size: 4, aromatic: false },
 ];
 
 function readAppearancePrefs(): { fontSize: number; fontPreset: string; theme?: StudioTheme } {

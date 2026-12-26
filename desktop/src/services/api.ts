@@ -4,18 +4,29 @@ import type {
   AnalysisRunResult,
   Atoms2DPayload,
   BinaryMoleculeData,
+  BondStereo,
   CalChemRunResult,
+  CanvasAnnotation,
+  CopolymerPlan,
+  ConservationReport,
   DocumentSummary,
   ElementInfo,
   ExternalEngineStatus,
   FragmentInfo,
   GromacsPipelineResult,
   LibraryMoleculeEntry,
+  LintReport,
   LlmPreferences,
+  MonomerSlotSummary,
   MultiwfnRunResult,
   QcParsedOrbitalResult,
+  ScaffoldEntry,
+  SsotExportResultItem,
   StudioJob,
+  Style2DMetrics,
+  StylePreset2D,
   TightBindingResult,
+  XlsxExportStats,
 } from "../types/studio";
 
 export function resolveApiBase(): string {
@@ -218,10 +229,158 @@ export const molApi = {
       "/api/project/import_mforge_bytes",
       { method: "POST", body: JSON.stringify({ base64, source_path }) }
     ),
-  exportFile: (format: "pdb" | "xyz" | "mol" | "gjf" | "rest") =>
+  exportFile: (
+    format: "pdb" | "xyz" | "mol" | "gjf" | "rest" | "cdxml",
+    extra?: { style?: StylePreset2D; multipage?: boolean }
+  ) =>
     requestJson<{ ok: boolean; filename: string; content: string }>("/api/export", {
       method: "POST",
-      body: JSON.stringify({ format }),
+      body: JSON.stringify({ format, ...(extra ?? {}) }),
+    }),
+  setBondStereo: (bond_id: number, stereo: BondStereo) =>
+    requestJson<{ ok: boolean; document: DocumentSummary }>("/api/edit/set_bond_stereo", {
+      method: "POST",
+      body: JSON.stringify({ bond_id, stereo }),
+    }),
+  setAtomProps2D: (params: {
+    atom_id: number;
+    label_override?: string | null;
+    attachment_point?: number | null;
+    lock_2d?: boolean;
+  }) =>
+    requestJson<{ ok: boolean; document: DocumentSummary }>("/api/edit/set_atom_props_2d", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  moveAtoms2D: (moves: Array<{ atom_id: number; x2: number; y2: number }>) =>
+    requestJson<{ ok: boolean; document: DocumentSummary }>("/api/edit/move_atoms_2d", {
+      method: "POST",
+      body: JSON.stringify({ moves }),
+    }),
+  addChain: (params: {
+    start_atom?: number;
+    origin?: [number, number];
+    angle_rad?: number;
+    length: number;
+    bond_len?: number;
+  }) =>
+    requestJson<{ ok: boolean; document: DocumentSummary }>("/api/edit/add_chain", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  duplicateSelection: (atom_ids: number[], offset_2d?: [number, number]) =>
+    requestJson<{ ok: boolean; document: DocumentSummary }>("/api/edit/duplicate_selection", {
+      method: "POST",
+      body: JSON.stringify({ atom_ids, offset_2d }),
+    }),
+  editAnnotation: (params: {
+    action: "add" | "update" | "delete";
+    annotation?: CanvasAnnotation;
+    id?: number;
+  }) =>
+    requestJson<{ ok: boolean; document: DocumentSummary }>("/api/edit/annotation", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  setStyle2D: (style: StylePreset2D) =>
+    requestJson<{ ok: boolean; style_2d: StylePreset2D; metrics: Style2DMetrics; document: DocumentSummary }>(
+      "/api/edit/set_style_2d",
+      { method: "POST", body: JSON.stringify({ style }) }
+    ),
+  lint2D: (allowlist: string[] = []) =>
+    requestJson<LintReport>("/api/chemistry/lint_2d", {
+      method: "POST",
+      body: JSON.stringify({ allowlist }),
+    }),
+  declash2D: (max_passes = 6, apply = true) =>
+    requestJson<{
+      ok: boolean;
+      clashes_before: number;
+      clashes_after: number;
+      moved_atoms: number;
+      locked_atoms: number;
+      rotations_applied: number;
+      median_bond_len: number;
+      document: DocumentSummary;
+    }>("/api/edit/declash_2d", {
+      method: "POST",
+      body: JSON.stringify({ max_passes, apply }),
+    }),
+  alignConformationLocks: () =>
+    requestJson<{
+      ok: boolean;
+      flips_applied: number;
+      pairs_aligned: string[];
+      document: DocumentSummary;
+    }>("/api/edit/align_conformation_locks", {
+      method: "POST",
+      body: "{}",
+    }),
+  lintFix: (action: "declash_aliphatic" | "align_conformation_locks" | "swap_3halo_to_4halo") =>
+    requestJson<{ ok: boolean; fixed: number; document: DocumentSummary }>("/api/edit/lint_fix", {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
+  getScaffolds: () =>
+    requestJson<{ ok: boolean; count: number; items: ScaffoldEntry[] }>("/api/scaffolds"),
+  getMonomerSlots: () =>
+    requestJson<{ ok: boolean; slot_a: MonomerSlotSummary | null; slot_b: MonomerSlotSummary | null }>(
+      "/api/polymer/monomer_slots"
+    ),
+  stashMonomer: (params: { slot: "A" | "B"; clear?: boolean; smiles?: string; name?: string }) =>
+    requestJson<{ ok: boolean; slot_a: MonomerSlotSummary | null; slot_b: MonomerSlotSummary | null }>(
+      "/api/polymer/stash_monomer",
+      { method: "POST", body: JSON.stringify(params) }
+    ),
+  assemblePolymer2D: (
+    ratio_a: number,
+    ratio_b: number,
+    add_bracket = true,
+    extra?: { use_stashed_a?: boolean; monomer_b_smiles?: string; monomer_b_name?: string }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      plan: CopolymerPlan;
+      conservation: ConservationReport;
+      document: DocumentSummary;
+    }>("/api/polymer/assemble_2d", {
+      method: "POST",
+      body: JSON.stringify({ ratio_a, ratio_b, add_bracket, ...(extra ?? {}) }),
+    }),
+  swapRegioisomer: (atom_a: number, atom_b: number) =>
+    requestJson<{ ok: boolean; document: DocumentSummary }>("/api/polymer/swap_regioisomer", {
+      method: "POST",
+      body: JSON.stringify({ atom_a, atom_b }),
+    }),
+  exportSsotBundle: (out_dir: string, role = "molecule", source_note = "MolForge Studio", svg?: string) =>
+    requestJson<{ ok: boolean; result: SsotExportResultItem }>("/api/export/ssot_bundle", {
+      method: "POST",
+      body: JSON.stringify({ out_dir, role, source_note, svg }),
+    }),
+  reverseSyncCdxml: (path: string, recursive = true) =>
+    requestJson<{
+      ok: boolean;
+      mode: "file" | "directory";
+      count: number;
+      result: SsotExportResultItem | null;
+      results: SsotExportResultItem[];
+    }>("/api/sync/cdxml_reverse", {
+      method: "POST",
+      body: JSON.stringify({ path, recursive }),
+    }),
+  exportOoxmlXlsx: (params: {
+    source_dir?: string;
+    out_path?: string;
+    include_base64?: boolean;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      out_path: string | null;
+      stats: XlsxExportStats;
+      base64?: string | null;
+    }>("/api/export/ooxml_xlsx", {
+      method: "POST",
+      body: JSON.stringify(params),
     }),
   undo: () =>
     requestJson<{ ok: boolean; document: DocumentSummary }>("/api/edit/undo", {

@@ -7,6 +7,211 @@ use std::collections::HashMap;
 pub type AtomId = u32;
 pub type BondId = u32;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BondStereo {
+    #[default]
+    None,
+    Wedge,
+    Dash,
+    Wavy,
+    Dative,
+    Bold,
+    Either,
+}
+
+impl BondStereo {
+    pub fn from_str_loose(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "wedge" | "wedge_begin" | "wedgebegin" | "up" => Self::Wedge,
+            "dash" | "wedged_hash_begin" | "wedgedhashbegin" | "hash" | "down" => Self::Dash,
+            "wavy" | "either" => Self::Wavy,
+            "dative" | "coord" => Self::Dative,
+            "bold" | "wedged_bold" => Self::Bold,
+            _ => Self::None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Wedge => "wedge",
+            Self::Dash => "dash",
+            Self::Wavy => "wavy",
+            Self::Dative => "dative",
+            Self::Bold => "bold",
+            Self::Either => "either",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StylePreset2D {
+    #[default]
+    OscBold,
+    Acs1996,
+    Rsc,
+    Wiley,
+    Angew,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Style2DMetrics {
+    pub bond_length_pt: f64,
+    pub line_width_pt: f64,
+    pub bold_width_pt: f64,
+    pub hash_spacing_pt: f64,
+    pub margin_width_pt: f64,
+    pub bond_spacing_pct: f64,
+    pub font_family: &'static str,
+    pub font_size_pt: f64,
+    pub aromatic_circle: bool,
+}
+
+impl StylePreset2D {
+    pub fn from_str_loose(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "acs1996" | "acs" | "acs_1996" => Self::Acs1996,
+            "rsc" => Self::Rsc,
+            "wiley" => Self::Wiley,
+            "angew" | "angewandte" => Self::Angew,
+            _ => Self::OscBold,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::OscBold => "osc_bold",
+            Self::Acs1996 => "acs1996",
+            Self::Rsc => "rsc",
+            Self::Wiley => "wiley",
+            Self::Angew => "angew",
+        }
+    }
+
+    pub fn metrics(&self) -> Style2DMetrics {
+        match self {
+            Self::OscBold => Style2DMetrics {
+                bond_length_pt: 14.40,
+                line_width_pt: 1.35,
+                bold_width_pt: 2.50,
+                hash_spacing_pt: 2.50,
+                margin_width_pt: 1.60,
+                bond_spacing_pct: 18.0,
+                font_family: "Arial",
+                font_size_pt: 10.0,
+                aromatic_circle: false,
+            },
+            Self::Acs1996 => Style2DMetrics {
+                bond_length_pt: 14.40,
+                line_width_pt: 0.60,
+                bold_width_pt: 2.00,
+                hash_spacing_pt: 2.50,
+                margin_width_pt: 1.60,
+                bond_spacing_pct: 18.0,
+                font_family: "Arial",
+                font_size_pt: 10.0,
+                aromatic_circle: false,
+            },
+            Self::Rsc => Style2DMetrics {
+                bond_length_pt: 12.24,
+                line_width_pt: 0.43,
+                bold_width_pt: 1.44,
+                hash_spacing_pt: 2.00,
+                margin_width_pt: 1.40,
+                bond_spacing_pct: 18.0,
+                font_family: "Helvetica",
+                font_size_pt: 8.5,
+                aromatic_circle: false,
+            },
+            Self::Wiley => Style2DMetrics {
+                bond_length_pt: 17.00,
+                line_width_pt: 0.72,
+                bold_width_pt: 2.20,
+                hash_spacing_pt: 2.80,
+                margin_width_pt: 1.80,
+                bond_spacing_pct: 18.0,
+                font_family: "Arial",
+                font_size_pt: 10.0,
+                aromatic_circle: false,
+            },
+            Self::Angew => Style2DMetrics {
+                bond_length_pt: 16.00,
+                line_width_pt: 0.70,
+                bold_width_pt: 2.10,
+                hash_spacing_pt: 2.60,
+                margin_width_pt: 1.70,
+                bond_spacing_pct: 18.0,
+                font_family: "Helvetica",
+                font_size_pt: 9.5,
+                aromatic_circle: false,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CanvasAnnotation {
+    Arrow {
+        id: u32,
+        start: [f64; 2],
+        end: [f64; 2],
+        /// `"single"`, `"reversible"`, `"resonance"`, `"retro"`.
+        #[serde(default = "default_arrow_style")]
+        style: String,
+        #[serde(default)]
+        label_top: Option<String>,
+        #[serde(default)]
+        label_bottom: Option<String>,
+    },
+    Bracket {
+        id: u32,
+        min: [f64; 2],
+        max: [f64; 2],
+        /// Repeat subscript such as `"n"`, `"m"`, `"19"`, `"3"`.
+        #[serde(default = "default_bracket_subscript")]
+        subscript: String,
+        /// `"square"`, `"round"`, `"curly"`.
+        #[serde(default = "default_bracket_shape")]
+        shape: String,
+    },
+    Text {
+        id: u32,
+        pos: [f64; 2],
+        text: String,
+        #[serde(default = "default_font_size")]
+        font_size: f64,
+        #[serde(default)]
+        bold: bool,
+    },
+}
+
+fn default_arrow_style() -> String {
+    "single".to_string()
+}
+
+fn default_bracket_subscript() -> String {
+    "n".to_string()
+}
+
+fn default_bracket_shape() -> String {
+    "square".to_string()
+}
+
+fn default_font_size() -> f64 {
+    12.0
+}
+
+impl CanvasAnnotation {
+    pub fn id(&self) -> u32 {
+        match self {
+            Self::Arrow { id, .. } | Self::Bracket { id, .. } | Self::Text { id, .. } => *id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Atom {
     pub id: AtomId,
@@ -20,6 +225,15 @@ pub struct Atom {
     pub color: Option<[u8; 3]>,
     pub scale: f32,
     pub opacity: f32,
+    /// Polymer monomer attachment point: `Some(1)` = Head, `Some(2)` = Tail.
+    #[serde(default)]
+    pub attachment_point: Option<u8>,
+    /// Optional condensed group abbreviation label (e.g. `"Me"`, `"Boc"`, `"CO2Me"`).
+    #[serde(default)]
+    pub label_override: Option<String>,
+    /// If true, 2D de-clash / layout tools must never move this atom.
+    #[serde(default)]
+    pub lock_2d: bool,
 }
 
 impl Atom {
@@ -34,6 +248,9 @@ impl Atom {
             color: None,
             scale: 1.0,
             opacity: 1.0,
+            attachment_point: None,
+            label_override: None,
+            lock_2d: false,
         }
     }
 
@@ -49,6 +266,8 @@ pub struct Bond {
     pub b: AtomId,
     pub order: u8,
     pub aromatic: bool,
+    #[serde(default)]
+    pub stereo: BondStereo,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -110,6 +329,12 @@ pub struct Molecule {
     pub cell: Option<Cell>,
     pub box_origin: [f64; 3],
     pub source_path: Option<String>,
+    #[serde(default)]
+    pub annotations: Vec<CanvasAnnotation>,
+    #[serde(default)]
+    pub next_annotation: u32,
+    #[serde(default)]
+    pub style_2d: StylePreset2D,
     #[serde(skip)]
     index: HashMap<AtomId, usize>,
 }
@@ -142,6 +367,9 @@ impl Molecule {
             cell: None,
             box_origin: [0.0; 3],
             source_path: None,
+            annotations: Vec::new(),
+            next_annotation: 1,
+            style_2d: StylePreset2D::default(),
             index: HashMap::new(),
         }
     }
@@ -210,6 +438,7 @@ impl Molecule {
             b,
             order,
             aromatic,
+            stereo: BondStereo::None,
         }
     }
 

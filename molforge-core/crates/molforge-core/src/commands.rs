@@ -1,7 +1,9 @@
 //! Undoable command bus for `Molecule` edits, preserving stable `AtomId` and `BondId`.
 
 use crate::elements;
-use crate::model::{Atom, AtomId, Bond, BondId, Molecule};
+use crate::model::{
+    Atom, AtomId, Bond, BondId, BondStereo, CanvasAnnotation, Molecule, StylePreset2D,
+};
 use crate::{CoreError, Result};
 
 #[derive(Debug, Clone)]
@@ -73,6 +75,53 @@ pub enum EditCommand {
     ApplyGeometry {
         positions: Vec<(AtomId, [f64; 3])>,
     },
+    /// Set stereochemical bond display (wedge/dash/wavy/dative/bold/none).
+    SetBondStereo {
+        a: AtomId,
+        b: AtomId,
+        stereo: BondStereo,
+    },
+    /// Set 2D-specific atom properties (condensed label, monomer attachment point, lock flag).
+    SetAtomProps2D {
+        id: AtomId,
+        label_override: Option<String>,
+        attachment_point: Option<u8>,
+        lock_2d: bool,
+    },
+    /// Batch move 2D coordinates (multi-select translate, rotate, flip, align).
+    MoveAtoms2D {
+        moves: Vec<(AtomId, [f64; 2])>,
+    },
+    /// Apply batch 2D positions from layout / de-clash / conformation-lock alignment.
+    ApplyPositions2D {
+        positions: Vec<(AtomId, [f64; 2])>,
+        label: &'static str,
+    },
+    /// Draw an acyclic zigzag aliphatic carbon chain of `length` carbons.
+    AddChain {
+        start_atom: Option<AtomId>,
+        origin: [f64; 2],
+        angle_rad: f64,
+        length: usize,
+        bond_len: f64,
+    },
+    /// Duplicate selected atoms & internal bonds offset in 2D.
+    DuplicateSelection {
+        ids: Vec<AtomId>,
+        offset_2d: [f64; 2],
+    },
+    AddAnnotation {
+        annotation: CanvasAnnotation,
+    },
+    UpdateAnnotation {
+        annotation: CanvasAnnotation,
+    },
+    DeleteAnnotation {
+        id: u32,
+    },
+    SetStyle2D {
+        style: StylePreset2D,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -126,6 +175,38 @@ enum UndoAction {
     GeometryApplied {
         old_positions: Vec<(AtomId, [f64; 3])>,
         new_positions: Vec<(AtomId, [f64; 3])>,
+    },
+    BondStereoChanged {
+        bond_id: BondId,
+        old_stereo: BondStereo,
+        new_stereo: BondStereo,
+    },
+    AtomProps2DChanged {
+        id: AtomId,
+        old_label: Option<String>,
+        old_attach: Option<u8>,
+        old_lock: bool,
+        new_label: Option<String>,
+        new_attach: Option<u8>,
+        new_lock: bool,
+    },
+    Positions2DApplied {
+        old_pos2: Vec<(AtomId, [f64; 2])>,
+        new_pos2: Vec<(AtomId, [f64; 2])>,
+    },
+    AnnotationAdded {
+        annotation: CanvasAnnotation,
+    },
+    AnnotationUpdated {
+        old_annotation: CanvasAnnotation,
+        new_annotation: CanvasAnnotation,
+    },
+    AnnotationRemoved {
+        annotation: CanvasAnnotation,
+    },
+    Style2DChanged {
+        old_style: StylePreset2D,
+        new_style: StylePreset2D,
     },
 }
 
@@ -590,6 +671,263 @@ impl CommandBus {
                 });
                 Ok(())
             }
+            EditCommand::SetBondStereo { a, b, stereo } => {
+                let bond = self
+                    .mol
+                    .bonds
+                    .iter_mut()
+                    .find(|x| (x.a == a && x.b == b) || (x.a == b && x.b == a))
+                    .ok_or(CoreError::BondPairNotFound(a, b))?;
+                let bond_id = bond.id;
+                let old_stereo = bond.stereo;
+                bond.stereo = stereo;
+                // Wedge/dash/wavy/dative imply single bond display when coming from aromatic/none
+                if matches!(stereo, BondStereo::Wedge | BondStereo::Dash | BondStereo::Wavy | BondStereo::Dative) {
+                    bond.order = 1;
+                    bond.aromatic = false;
+                }
+                self.push_record(UndoRecord {
+                    label: "SetBondStereo",
+                    action: UndoAction::BondStereoChanged {
+                        bond_id,
+                        old_stereo,
+                        new_stereo: stereo,
+                    },
+                });
+                Ok(())
+            }
+            EditCommand::SetAtomProps2D {
+                id,
+                label_override,
+                attachment_point,
+                lock_2d,
+            } => {
+                let atom = self.mol.atom_mut(id).ok_or(CoreError::AtomNotFound(id))?;
+                let old_label = atom.label_override.clone();
+                let old_attach = atom.attachment_point;
+                let old_lock = atom.lock_2d;
+                atom.label_override = label_override.clone();
+                atom.attachment_point = attachment_point;
+                atom.lock_2d = lock_2d;
+                self.push_record(UndoRecord {
+                    label: "SetAtomProps2D",
+                    action: UndoAction::AtomProps2DChanged {
+                        id,
+                        old_label,
+                        old_attach,
+                        old_lock,
+                        new_label: label_override,
+                        new_attach: attachment_point,
+                        new_lock: lock_2d,
+                    },
+                });
+                Ok(())
+            }
+            EditCommand::MoveAtoms2D { moves } => {
+                let mut old_pos2 = Vec::with_capacity(moves.len());
+                let mut new_pos2 = Vec::with_capacity(moves.len());
+                for (id, p2) in moves {
+                    if let Some(a) = self.mol.atom_mut(id) {
+                        old_pos2.push((id, a.pos2));
+                        a.pos2 = p2;
+                        new_pos2.push((id, p2));
+                    }
+                }
+                self.mol.has_2d = true;
+                self.push_record(UndoRecord {
+                    label: "MoveAtoms2D",
+                    action: UndoAction::Positions2DApplied { old_pos2, new_pos2 },
+                });
+                Ok(())
+            }
+            EditCommand::ApplyPositions2D { positions, label } => {
+                let mut old_pos2 = Vec::with_capacity(positions.len());
+                let mut new_pos2 = Vec::with_capacity(positions.len());
+                for (id, p2) in positions {
+                    if let Some(a) = self.mol.atom_mut(id) {
+                        old_pos2.push((id, a.pos2));
+                        a.pos2 = p2;
+                        new_pos2.push((id, p2));
+                    }
+                }
+                self.mol.has_2d = true;
+                self.push_record(UndoRecord {
+                    label,
+                    action: UndoAction::Positions2DApplied { old_pos2, new_pos2 },
+                });
+                Ok(())
+            }
+            EditCommand::AddChain {
+                start_atom,
+                origin,
+                angle_rad,
+                length,
+                bond_len,
+            } => {
+                let count = length.clamp(1, 64);
+                let step_len = if bond_len.is_finite() && bond_len > 0.2 {
+                    bond_len
+                } else {
+                    1.50
+                };
+                let (mut cur_pos, mut prev_id) = if let Some(sid) = start_atom {
+                    let a = self.mol.atom(sid).ok_or(CoreError::AtomNotFound(sid))?;
+                    (a.pos2, Some(sid))
+                } else {
+                    (origin, None)
+                };
+                let mut added_atoms = Vec::with_capacity(count);
+                let mut added_bonds = Vec::with_capacity(count);
+                // Zigzag ±30° relative to base direction
+                let zig = std::f64::consts::PI / 6.0;
+                for i in 0..count {
+                    let p2 = if i == 0 && prev_id.is_none() {
+                        cur_pos
+                    } else {
+                        let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+                        let a = angle_rad + sign * zig;
+                        [cur_pos[0] + step_len * a.cos(), cur_pos[1] + step_len * a.sin()]
+                    };
+                    let atom = self.mol.alloc_atom(6, [p2[0], p2[1], 0.0], p2);
+                    let id = atom.id;
+                    self.mol.atoms.push(atom.clone());
+                    added_atoms.push(atom);
+                    if let Some(pid) = prev_id {
+                        let bond = self.mol.alloc_bond(pid, id, 1, false);
+                        self.mol.bonds.push(bond.clone());
+                        added_bonds.push(bond);
+                    }
+                    cur_pos = p2;
+                    prev_id = Some(id);
+                }
+                self.mol.has_2d = true;
+                self.mol.reindex();
+                self.push_record(UndoRecord {
+                    label: "AddChain",
+                    action: UndoAction::AddedEntities {
+                        atoms: added_atoms,
+                        bonds: added_bonds,
+                    },
+                });
+                Ok(())
+            }
+            EditCommand::DuplicateSelection { ids, offset_2d } => {
+                let id_set: std::collections::HashSet<AtomId> = ids.into_iter().collect();
+                let mut id_map: std::collections::HashMap<AtomId, AtomId> =
+                    std::collections::HashMap::new();
+                let mut added_atoms = Vec::new();
+                let src_atoms: Vec<Atom> = self
+                    .mol
+                    .atoms
+                    .iter()
+                    .filter(|a| id_set.contains(&a.id))
+                    .cloned()
+                    .collect();
+                if src_atoms.is_empty() {
+                    return Ok(());
+                }
+                for sa in &src_atoms {
+                    let p2 = [sa.pos2[0] + offset_2d[0], sa.pos2[1] + offset_2d[1]];
+                    let p3 = [sa.pos[0] + offset_2d[0], sa.pos[1] + offset_2d[1], sa.pos[2]];
+                    let mut na = self.mol.alloc_atom(sa.z, p3, p2);
+                    na.charge = sa.charge;
+                    na.aromatic = sa.aromatic;
+                    na.label_override = sa.label_override.clone();
+                    na.attachment_point = sa.attachment_point;
+                    id_map.insert(sa.id, na.id);
+                    added_atoms.push(na);
+                }
+                let src_bonds: Vec<Bond> = self
+                    .mol
+                    .bonds
+                    .iter()
+                    .filter(|b| id_set.contains(&b.a) && id_set.contains(&b.b))
+                    .cloned()
+                    .collect();
+                let mut added_bonds = Vec::new();
+                for sb in &src_bonds {
+                    if let (Some(&na), Some(&nb)) = (id_map.get(&sb.a), id_map.get(&sb.b)) {
+                        let mut bond = self.mol.alloc_bond(na, nb, sb.order, sb.aromatic);
+                        bond.stereo = sb.stereo;
+                        added_bonds.push(bond);
+                    }
+                }
+                for a in &added_atoms {
+                    self.mol.atoms.push(a.clone());
+                }
+                for b in &added_bonds {
+                    self.mol.bonds.push(b.clone());
+                }
+                self.mol.reindex();
+                self.push_record(UndoRecord {
+                    label: "DuplicateSelection",
+                    action: UndoAction::AddedEntities {
+                        atoms: added_atoms,
+                        bonds: added_bonds,
+                    },
+                });
+                Ok(())
+            }
+            EditCommand::AddAnnotation { mut annotation } => {
+                let id = self.mol.next_annotation.max(1);
+                self.mol.next_annotation = id + 1;
+                match &mut annotation {
+                    CanvasAnnotation::Arrow { id: aid, .. }
+                    | CanvasAnnotation::Bracket { id: aid, .. }
+                    | CanvasAnnotation::Text { id: aid, .. } => *aid = id,
+                }
+                self.mol.annotations.push(annotation.clone());
+                self.push_record(UndoRecord {
+                    label: "AddAnnotation",
+                    action: UndoAction::AnnotationAdded { annotation },
+                });
+                Ok(())
+            }
+            EditCommand::UpdateAnnotation { annotation } => {
+                let target_id = annotation.id();
+                let slot = self
+                    .mol
+                    .annotations
+                    .iter_mut()
+                    .find(|a| a.id() == target_id)
+                    .ok_or_else(|| CoreError::InvalidOp(format!("annotation {target_id} not found")))?;
+                let old_annotation = slot.clone();
+                *slot = annotation.clone();
+                self.push_record(UndoRecord {
+                    label: "UpdateAnnotation",
+                    action: UndoAction::AnnotationUpdated {
+                        old_annotation,
+                        new_annotation: annotation,
+                    },
+                });
+                Ok(())
+            }
+            EditCommand::DeleteAnnotation { id } => {
+                let pos = self
+                    .mol
+                    .annotations
+                    .iter()
+                    .position(|a| a.id() == id)
+                    .ok_or_else(|| CoreError::InvalidOp(format!("annotation {id} not found")))?;
+                let annotation = self.mol.annotations.remove(pos);
+                self.push_record(UndoRecord {
+                    label: "DeleteAnnotation",
+                    action: UndoAction::AnnotationRemoved { annotation },
+                });
+                Ok(())
+            }
+            EditCommand::SetStyle2D { style } => {
+                let old_style = self.mol.style_2d;
+                self.mol.style_2d = style;
+                self.push_record(UndoRecord {
+                    label: "SetStyle2D",
+                    action: UndoAction::Style2DChanged {
+                        old_style,
+                        new_style: style,
+                    },
+                });
+                Ok(())
+            }
         }
     }
 
@@ -664,6 +1002,52 @@ impl CommandBus {
                         a.pos2 = [pos[0], pos[1]];
                     }
                 }
+            }
+            UndoAction::BondStereoChanged {
+                bond_id,
+                old_stereo,
+                ..
+            } => {
+                if let Some(b) = self.mol.bonds.iter_mut().find(|b| b.id == *bond_id) {
+                    b.stereo = *old_stereo;
+                }
+            }
+            UndoAction::AtomProps2DChanged {
+                id,
+                old_label,
+                old_attach,
+                old_lock,
+                ..
+            } => {
+                if let Some(a) = self.mol.atom_mut(*id) {
+                    a.label_override = old_label.clone();
+                    a.attachment_point = *old_attach;
+                    a.lock_2d = *old_lock;
+                }
+            }
+            UndoAction::Positions2DApplied { old_pos2, .. } => {
+                for (id, p2) in old_pos2 {
+                    if let Some(a) = self.mol.atom_mut(*id) {
+                        a.pos2 = *p2;
+                    }
+                }
+            }
+            UndoAction::AnnotationAdded { annotation } => {
+                let target = annotation.id();
+                self.mol.annotations.retain(|a| a.id() != target);
+            }
+            UndoAction::AnnotationUpdated { old_annotation, .. } => {
+                let target = old_annotation.id();
+                if let Some(slot) = self.mol.annotations.iter_mut().find(|a| a.id() == target) {
+                    *slot = old_annotation.clone();
+                }
+            }
+            UndoAction::AnnotationRemoved { annotation } => {
+                self.mol.annotations.push(annotation.clone());
+                self.mol.annotations.sort_by_key(|a| a.id());
+            }
+            UndoAction::Style2DChanged { old_style, .. } => {
+                self.mol.style_2d = *old_style;
             }
         }
         self.mol.revision += 1;
@@ -740,6 +1124,51 @@ impl CommandBus {
                         a.pos2 = [pos[0], pos[1]];
                     }
                 }
+            }
+            UndoAction::BondStereoChanged {
+                bond_id,
+                new_stereo,
+                ..
+            } => {
+                if let Some(b) = self.mol.bonds.iter_mut().find(|b| b.id == *bond_id) {
+                    b.stereo = *new_stereo;
+                }
+            }
+            UndoAction::AtomProps2DChanged {
+                id,
+                new_label,
+                new_attach,
+                new_lock,
+                ..
+            } => {
+                if let Some(a) = self.mol.atom_mut(*id) {
+                    a.label_override = new_label.clone();
+                    a.attachment_point = *new_attach;
+                    a.lock_2d = *new_lock;
+                }
+            }
+            UndoAction::Positions2DApplied { new_pos2, .. } => {
+                for (id, p2) in new_pos2 {
+                    if let Some(a) = self.mol.atom_mut(*id) {
+                        a.pos2 = *p2;
+                    }
+                }
+            }
+            UndoAction::AnnotationAdded { annotation } => {
+                self.mol.annotations.push(annotation.clone());
+            }
+            UndoAction::AnnotationUpdated { new_annotation, .. } => {
+                let target = new_annotation.id();
+                if let Some(slot) = self.mol.annotations.iter_mut().find(|a| a.id() == target) {
+                    *slot = new_annotation.clone();
+                }
+            }
+            UndoAction::AnnotationRemoved { annotation } => {
+                let target = annotation.id();
+                self.mol.annotations.retain(|a| a.id() != target);
+            }
+            UndoAction::Style2DChanged { new_style, .. } => {
+                self.mol.style_2d = *new_style;
             }
         }
         self.mol.revision += 1;

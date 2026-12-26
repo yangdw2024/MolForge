@@ -19,6 +19,7 @@ pub type HttpResponse = Response<std::io::Cursor<Vec<u8>>>;
 
 pub struct AppState {
     pub bus: CommandBus,
+    pub monomer_slots: [Option<molforge_core::model::Molecule>; 2],
     pub engine_paths: EnginePaths,
     pub python_exe: Option<PathBuf>,
     pub jobs: JobQueue,
@@ -34,13 +35,14 @@ impl AppState {
         let initial = presets::build_preset("caffeine").expect("caffeine preset");
         let python_exe = python_worker::discover_python();
         Self {
-    bus: CommandBus::new(initial),
-    engine_paths: EnginePaths::default(),
+            bus: CommandBus::new(initial),
+            monomer_slots: [None, None],
+            engine_paths: EnginePaths::default(),
             python_exe,
-    jobs: JobQueue::new(),
-    hub: HubRegistry::new(),
-    workflow_runs: Vec::new(),
-    preferences: json!({
+            jobs: JobQueue::new(),
+            hub: HubRegistry::new(),
+            workflow_runs: Vec::new(),
+            preferences: json!({
                 "theme": "obsidian",
                 "render_mode": "ball_and_stick",
                 "show_hydrogens": true,
@@ -51,6 +53,26 @@ impl AppState {
             auth_token,
             bound_port,
         }
+    }
+
+    pub fn monomer_slots_json(&self) -> Value {
+        let fmt_slot = |opt: &Option<molforge_core::model::Molecule>| -> Value {
+            match opt {
+                Some(m) => json!({
+                    "name": m.name,
+                    "formula": summary::formula(m),
+                    "molecular_weight": summary::molecular_weight(m),
+                    "num_atoms": m.atoms.len(),
+                    "num_bonds": m.bonds.len(),
+                }),
+                None => Value::Null,
+            }
+        };
+        json!({
+            "ok": true,
+            "slot_a": fmt_slot(&self.monomer_slots[0]),
+            "slot_b": fmt_slot(&self.monomer_slots[1]),
+        })
     }
 
     pub fn doc_summary(&self) -> summary::DocumentSummary {

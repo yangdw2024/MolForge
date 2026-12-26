@@ -124,6 +124,34 @@ pub fn sanitize_disk_path(raw: &str, allowed_exts: &[&str]) -> Result<PathBuf, S
     Ok(path)
 }
 
+pub fn sanitize_disk_dir(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("invalid or empty directory path".to_string());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err("only absolute directory paths are allowed".to_string());
+    }
+    for comp in path.components() {
+        if matches!(comp, std::path::Component::ParentDir) {
+            return Err("path traversal ('..') is forbidden".to_string());
+        }
+    }
+    let lower = trimmed.replace('/', "\\").to_ascii_lowercase();
+    if lower.starts_with("c:\\windows")
+        || lower.starts_with("c:\\program files")
+        || lower.starts_with("\\etc")
+        || lower.starts_with("\\usr")
+        || lower.starts_with("\\bin")
+        || lower.starts_with("\\sbin")
+        || lower.starts_with("\\system")
+    {
+        return Err("accessing protected system directories is forbidden".to_string());
+    }
+    Ok(path)
+}
+
 pub fn validate_ai_base_url(raw: &str) -> Result<(), String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

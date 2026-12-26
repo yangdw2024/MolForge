@@ -62,7 +62,150 @@ export type NavRoute =
 
 export type RepresentationMode = "ball_stick" | "cpk" | "stick" | "licorice" | "wireframe";
 export type ViewLayoutMode = "split" | "3d" | "2d";
-export type EditTool = "select" | "atom" | "bond" | "ring" | "erase" | "fragment";
+export type EditTool =
+  | "select"
+  | "marquee"
+  | "lasso"
+  | "atom"
+  | "bond"
+  | "wedge"
+  | "dash"
+  | "wavy"
+  | "dative"
+  | "chain"
+  | "ring"
+  | "bracket"
+  | "arrow"
+  | "text"
+  | "erase"
+  | "fragment";
+
+export type BondStereo = "none" | "wedge" | "dash" | "wavy" | "dative" | "bold" | "either";
+
+export type StylePreset2D = "osc_bold" | "acs1996" | "rsc" | "wiley" | "angew";
+
+export interface Style2DMetrics {
+  bond_length_pt: number;
+  line_width_pt: number;
+  bold_width_pt: number;
+  hash_spacing_pt: number;
+  margin_width_pt: number;
+  bond_spacing_pct: number;
+  font_family: string;
+  font_size_pt: number;
+  aromatic_circle: boolean;
+}
+
+export type CanvasAnnotation =
+  | {
+      kind: "arrow";
+      id: number;
+      start: [number, number];
+      end: [number, number];
+      style: "single" | "reversible" | "resonance" | "retro";
+      label_top?: string | null;
+      label_bottom?: string | null;
+    }
+  | {
+      kind: "bracket";
+      id: number;
+      min: [number, number];
+      max: [number, number];
+      subscript: string;
+      shape: "square" | "round" | "curly";
+    }
+  | {
+      kind: "text";
+      id: number;
+      pos: [number, number];
+      text: string;
+      font_size: number;
+      bold: boolean;
+    };
+
+export interface LintIssue {
+  code: string;
+  severity: "error" | "warning" | "info" | string;
+  category: string;
+  message: string;
+  atoms: number[];
+  bonds?: number[];
+  point_2d?: [number, number] | null;
+  fix_action?: string | null;
+}
+
+export interface LintReport {
+  ok: boolean;
+  error_count: number;
+  warning_count: number;
+  clash_count: number;
+  median_bond_len: number;
+  ring_atom_count: number;
+  issues: LintIssue[];
+}
+
+export interface ScaffoldEntry {
+  name: string;
+  role: string;
+  family: string;
+  smiles: string;
+  formula: string;
+  mol_weight: number;
+  num_rings: number;
+  inchikey: string;
+  model_type: string;
+  source: string;
+}
+
+export interface CopolymerPlan {
+  ratio_a: number;
+  ratio_b: number;
+  total_units: number;
+  ratio_label: string;
+  sequence: string[];
+}
+
+export interface ConservationReport {
+  ok: boolean;
+  expected_mw: number;
+  actual_mw: number;
+  mw_diff: number;
+  expected_counts: Record<string, number>;
+  actual_counts: Record<string, number>;
+  mismatches: string[];
+}
+
+export interface MonomerSlotSummary {
+  name: string;
+  formula: string;
+  molecular_weight: number;
+  num_atoms: number;
+  num_bonds: number;
+}
+
+export interface XlsxExportStats {
+  rows: number;
+  total_image_refs: number;
+  unique_media_files: number;
+  zip_bytes: number;
+}
+
+export interface SsotExportResultItem {
+  folder: string;
+  files: string[];
+  info: {
+    name: string;
+    role: string;
+    formula: string;
+    molecular_weight: number;
+    num_atoms: number;
+    num_bonds: number;
+    lint_ok: boolean;
+    clash_count: number;
+    error_count: number;
+    source_note: string;
+  };
+}
 
 export interface ElementInfo {
   atomic_number: number;
@@ -205,6 +348,9 @@ export interface Atom2DItem {
   z: number;
   formal_charge: number;
   color: [number, number, number];
+  attachment_point?: number | null;
+  label_override?: string | null;
+  lock_2d?: boolean;
 }
 
 export interface Bond2DItem {
@@ -213,6 +359,7 @@ export interface Bond2DItem {
   j: number;
   order: number;
   aromatic: boolean;
+  stereo?: BondStereo;
 }
 
 export interface Atoms2DPayload {
@@ -220,6 +367,9 @@ export interface Atoms2DPayload {
   num_atoms: number;
   atoms: Atom2DItem[];
   bonds: Bond2DItem[];
+  annotations?: CanvasAnnotation[];
+  style_2d?: StylePreset2D;
+  style_metrics?: Style2DMetrics;
 }
 
 export interface TightBindingResult {

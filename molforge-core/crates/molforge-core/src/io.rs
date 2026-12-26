@@ -1109,7 +1109,9 @@ pub fn open_by_extension(path: &str, content: &[u8]) -> Result<Molecule> {
         import_mforge_bytes(content)?
     } else {
         let text = decode_text_bytes(content);
-        if lower.ends_with(".pdb") || lower.ends_with(".ent") {
+        if lower.ends_with(".cdxml") {
+            crate::cdxml::parse_cdxml(&text, stem)?
+        } else if lower.ends_with(".pdb") || lower.ends_with(".ent") {
             parse_pdb(&text, stem)?
         } else if lower.ends_with(".mol") || lower.ends_with(".sdf") {
             parse_mol_v2000(&text, stem)?

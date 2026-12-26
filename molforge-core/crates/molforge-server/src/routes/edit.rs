@@ -425,6 +425,172 @@ pub fn handle(
             }
         }
 
+        (Method::Post, "/api/edit/set_bond_stereo") => {
+            let body = parse_json_body!(req);
+            let stereo = body["stereo"]
+                .as_str()
+                .map(molforge_core::model::BondStereo::from_str_loose)
+                .unwrap_or(molforge_core::model::BondStereo::None);
+            let pair = if let Some(bid) = body["bond_id"].as_u64() {
+                let st = state.lock().unwrap();
+                st.bus.mol.bond(bid as u32).map(|b| (b.a, b.b))
+            } else {
+                body["a"].as_u64().or_else(|| body["atom_a"].as_u64())
+                    .zip(body["b"].as_u64().or_else(|| body["atom_b"].as_u64()))
+                    .map(|(a, b)| (a as u32, b as u32))
+            };
+            let Some((a, b)) = pair else {
+                return err_response(400, "bond_id or (a, b) required");
+            };
+            let mut st = state.lock().unwrap();
+            match st.bus.execute(EditCommand::SetBondStereo { a, b, stereo }) {
+                Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+
+        (Method::Post, "/api/edit/set_atom_props_2d") => {
+            let body = parse_json_body!(req);
+            let Some(id) = body["atom_id"].as_u64().or_else(|| body["id"].as_u64()) else {
+                return err_response(400, "atom_id required");
+            };
+            let label_override = body["label_override"]
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let attachment_point = body["attachment_point"].as_u64().map(|v| v as u8);
+            let lock_2d = body["lock_2d"].as_bool().unwrap_or(false);
+            let mut st = state.lock().unwrap();
+            match st.bus.execute(EditCommand::SetAtomProps2D {
+                id: id as u32,
+                label_override,
+                attachment_point,
+                lock_2d,
+            }) {
+                Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+
+        (Method::Post, "/api/edit/move_atoms_2d") => {
+            let body = parse_json_body!(req);
+            let moves: Vec<(u32, [f64; 2])> = body["moves"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| {
+                            let id = item["atom_id"].as_u64().or_else(|| item["id"].as_u64())? as u32;
+                            let x = item["x2"].as_f64().or_else(|| item["pos2"][0].as_f64())?;
+                            let y = item["y2"].as_f64().or_else(|| item["pos2"][1].as_f64())?;
+                            Some((id, [x, y]))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if moves.is_empty() {
+                return err_response(400, "moves array required");
+            }
+            let mut st = state.lock().unwrap();
+            match st.bus.execute(EditCommand::MoveAtoms2D { moves }) {
+                Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+
+        (Method::Post, "/api/edit/add_chain") => {
+            let body = parse_json_body!(req);
+            let start_atom = body["start_atom"].as_u64().map(|v| v as u32);
+            let origin = body["origin"]
+                .as_array()
+                .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?]))
+                .unwrap_or([0.0, 0.0]);
+            let angle_rad = body["angle_rad"].as_f64().unwrap_or(0.0);
+            let length = body["length"].as_u64().unwrap_or(6).clamp(1, 64) as usize;
+            let bond_len = body["bond_len"].as_f64().unwrap_or(1.50);
+            let mut st = state.lock().unwrap();
+            match st.bus.execute(EditCommand::AddChain {
+                start_atom,
+                origin,
+                angle_rad,
+                length,
+                bond_len,
+            }) {
+                Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+
+        (Method::Post, "/api/edit/duplicate_selection") => {
+            let body = parse_json_body!(req);
+            let ids: Vec<u32> = body["atom_ids"]
+                .as_array()
+                .or_else(|| body["ids"].as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_u64().map(|x| x as u32)).collect())
+                .unwrap_or_default();
+            let offset_2d = body["offset_2d"]
+                .as_array()
+                .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?]))
+                .unwrap_or([2.0, -1.5]);
+            if ids.is_empty() {
+                return err_response(400, "atom_ids required");
+            }
+            let mut st = state.lock().unwrap();
+            match st.bus.execute(EditCommand::DuplicateSelection { ids, offset_2d }) {
+                Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+
+        (Method::Post, "/api/edit/annotation") => {
+            let body = parse_json_body!(req);
+            let action = body["action"].as_str().unwrap_or("add");
+            let mut st = state.lock().unwrap();
+            match action {
+                "delete" => {
+                    let Some(id) = body["id"].as_u64().map(|v| v as u32) else {
+                        return err_response(400, "annotation id required");
+                    };
+                    match st.bus.execute(EditCommand::DeleteAnnotation { id }) {
+                        Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
+                        Err(e) => err_response(400, e.to_string()),
+                    }
+                }
+                "update" => {
+                    let ann: molforge_core::model::CanvasAnnotation = match serde_json::from_value(body["annotation"].clone()) {
+                        Ok(a) => a,
+                        Err(e) => return err_response(400, format!("invalid annotation: {e}")),
+                    };
+                    match st.bus.execute(EditCommand::UpdateAnnotation { annotation: ann }) {
+                        Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
+                        Err(e) => err_response(400, e.to_string()),
+                    }
+                }
+                _ => {
+                    let ann: molforge_core::model::CanvasAnnotation = match serde_json::from_value(body["annotation"].clone()) {
+                        Ok(a) => a,
+                        Err(e) => return err_response(400, format!("invalid annotation: {e}")),
+                    };
+                    match st.bus.execute(EditCommand::AddAnnotation { annotation: ann }) {
+                        Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
+                        Err(e) => err_response(400, e.to_string()),
+                    }
+                }
+            }
+        }
+
+        (Method::Post, "/api/edit/set_style_2d") => {
+            let body = parse_json_body!(req);
+            let style = body["style"]
+                .as_str()
+                .map(molforge_core::model::StylePreset2D::from_str_loose)
+                .unwrap_or_default();
+            let mut st = state.lock().unwrap();
+            match st.bus.execute(EditCommand::SetStyle2D { style }) {
+                Ok(_) => json_response(200, &json!({ "ok": true, "style_2d": style.as_str(), "metrics": style.metrics(), "document": st.doc_summary() })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+
         _ => err_response(404, format!("unknown endpoint: {path}")),
     }
 }

@@ -81,6 +81,9 @@ pub fn handle(
                         "z": a.pos[2],
                         "formal_charge": a.charge,
                         "color": rgb,
+                        "attachment_point": a.attachment_point,
+                        "label_override": a.label_override,
+                        "lock_2d": a.lock_2d,
                     })
                 })
                 .collect();
@@ -97,6 +100,7 @@ pub fn handle(
                             "j": j,
                             "order": b.order,
                             "aromatic": b.aromatic,
+                            "stereo": b.stereo.as_str(),
                         }))
                     } else {
                         None
@@ -110,6 +114,9 @@ pub fn handle(
                     "num_atoms": mol.atoms.len(),
                     "atoms": atoms,
                     "bonds": bonds,
+                    "annotations": mol.annotations,
+                    "style_2d": mol.style_2d.as_str(),
+                    "style_metrics": mol.style_2d.metrics(),
                 }),
             )
         }
@@ -268,6 +275,7 @@ pub fn handle(
                         "xyz", "pdb", "ent", "mol", "sdf", "cif", "mol2", "gjf", "com",
                         "in", "inp", "mforge", "json", "smi", "log", "fchk", "fch",
                         "wfn", "wfx", "molden", "cub", "cube", "poscar", "contcar", "vasp",
+                        "cdxml",
                     ],
                 ) {
                     Ok(sp) => sp,
@@ -308,6 +316,19 @@ pub fn handle(
                 "xyz" => io::write_xyz(&st.bus.mol),
                 "pdb" => io::write_pdb(&st.bus.mol),
                 "mol" | "sdf" => io::write_mol_v2000(&st.bus.mol),
+                "cdxml" => {
+                    let style = body["style"]
+                        .as_str()
+                        .map(molforge_core::model::StylePreset2D::from_str_loose)
+                        .unwrap_or(st.bus.mol.style_2d);
+                    let multipage = body["multipage"].as_bool().unwrap_or(true);
+                    let opts = molforge_core::cdxml::CdxmlExportOptions {
+                        style,
+                        multipage,
+                        include_annotations: true,
+                    };
+                    molforge_core::cdxml::write_cdxml(&st.bus.mol, &opts)
+                }
                 "gjf" => io::write_gjf(&st.bus.mol, "B3LYP", "6-31G(d)", charge, mult, true),
                 "inp" | "orca" => io::write_orca_inp(&st.bus.mol, "B3LYP", "def2-SVP", charge, mult, true),
                 "rest" | "ctrl" => io::write_rest_ctrl(&st.bus.mol, "b3lyp", "def2-SVP", charge, mult),
@@ -316,7 +337,7 @@ pub fn handle(
             if let Some(p) = out_path {
                 let safe_path = match sanitize_disk_path(
                     p,
-                    &["xyz", "pdb", "mol", "sdf", "gjf", "inp", "orca", "rest", "ctrl"],
+                    &["xyz", "pdb", "mol", "sdf", "cdxml", "gjf", "inp", "orca", "rest", "ctrl"],
                 ) {
                     Ok(sp) => sp,
                     Err(e) => return err_response(400, e),

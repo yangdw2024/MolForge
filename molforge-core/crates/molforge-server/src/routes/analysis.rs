@@ -3,7 +3,8 @@
 #![allow(unused_imports, unused_variables)]
 
 use crate::security::{
-    mask_preferences, sanitize_disk_path, sanitize_engine_override, validate_ai_base_url,
+    mask_preferences, sanitize_disk_dir, sanitize_disk_path, sanitize_engine_override,
+    validate_ai_base_url,
 };
 use crate::state::{
     bin_response, contrast_text, dispatch_analysis, err_response, format_calchem_json,
@@ -644,6 +645,390 @@ pub fn handle(
                 Ok(v) => json_response(200, &v),
                 Err(e) => err_response(400, e.to_string()),
             }
+        }
+        (Method::Post, "/api/chemistry/lint_2d") => {
+            let body = parse_json_body!(req);
+            let allowlist: Vec<String> = body["allowlist"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            let st = state.lock().unwrap();
+            let report = molforge_core::linter::lint_molecule(&st.bus.mol, &allowlist);
+            json_response(200, &json!(report))
+        }
+        (Method::Post, "/api/edit/declash_2d") => {
+            let body = parse_json_body!(req);
+            let max_passes = body["max_passes"].as_u64().unwrap_or(5).clamp(1, 10) as usize;
+            let apply = body["apply"].as_bool().unwrap_or(true);
+            let mut st = state.lock().unwrap();
+            let res = molforge_core::layout2d::declash_aliphatic_only_2d(&st.bus.mol, max_passes);
+            if apply && res.moved_atoms > 0 {
+                let _ = st.bus.execute(EditCommand::ApplyPositions2D {
+                    positions: res.positions.clone(),
+                    label: "DeClashAliphatic2D",
+                });
+            }
+            json_response(
+                200,
+                &json!({
+                    "ok": true,
+                    "clashes_before": res.clashes_before,
+                    "clashes_after": res.clashes_after,
+                    "moved_atoms": res.moved_atoms,
+                    "locked_atoms": res.locked_atoms,
+                    "rotations_applied": res.rotations_applied,
+                    "median_bond_len": res.median_bond_len,
+                    "document": st.doc_summary(),
+                }),
+            )
+        }
+        (Method::Post, "/api/edit/align_conformation_locks") => {
+            let mut st = state.lock().unwrap();
+            let res = molforge_core::layout2d::align_conformation_locks_2d(&st.bus.mol);
+            if res.flips_applied > 0 {
+                let _ = st.bus.execute(EditCommand::ApplyPositions2D {
+                    positions: res.positions.clone(),
+                    label: "AlignConformationLocks2D",
+                });
+            }
+            json_response(
+                200,
+                &json!({
+                    "ok": true,
+                    "flips_applied": res.flips_applied,
+                    "pairs_aligned": res.pairs_aligned,
+                    "document": st.doc_summary(),
+                }),
+            )
+        }
+        (Method::Post, "/api/edit/lint_fix") => {
+            let body = parse_json_body!(req);
+            let action = body["action"].as_str().unwrap_or("");
+            let mut st = state.lock().unwrap();
+            match action {
+                "declash_aliphatic" => {
+                    let res = molforge_core::layout2d::declash_aliphatic_only_2d(&st.bus.mol, 6);
+                    if res.moved_atoms > 0 {
+                        let _ = st.bus.execute(EditCommand::ApplyPositions2D {
+                            positions: res.positions.clone(),
+                            label: "DeClashAliphatic2D",
+                        });
+                    }
+                    json_response(200, &json!({ "ok": true, "fixed": res.clashes_before.saturating_sub(res.clashes_after), "document": st.doc_summary() }))
+                }
+                "align_conformation_locks" => {
+                    let res = molforge_core::layout2d::align_conformation_locks_2d(&st.bus.mol);
+                    if res.flips_applied > 0 {
+                        let _ = st.bus.execute(EditCommand::ApplyPositions2D {
+                            positions: res.positions.clone(),
+                            label: "AlignConformationLocks2D",
+                        });
+                    }
+                    json_response(200, &json!({ "ok": true, "fixed": res.flips_applied, "document": st.doc_summary() }))
+                }
+                "swap_3halo_to_4halo" => {
+                    let mut cloned = st.bus.mol.clone();
+                    let fixed = molforge_core::linter::fix_pendant_3halo_positions(&mut cloned);
+                    if fixed > 0 {
+                        st.bus.replace_document(cloned);
+                    }
+                    json_response(200, &json!({ "ok": true, "fixed": fixed, "document": st.doc_summary() }))
+                }
+                _ => err_response(400, format!("unknown lint fix action '{action}'")),
+            }
+        }
+        (Method::Get, "/api/polymer/monomer_slots") => {
+            let st = state.lock().unwrap();
+            json_response(200, &st.monomer_slots_json())
+        }
+        (Method::Post, "/api/polymer/stash_monomer") => {
+            let body = parse_json_body!(req);
+            let slot = body["slot"].as_str().unwrap_or("A").trim().to_ascii_uppercase();
+            let slot_idx = match slot.as_str() {
+                "A" => 0usize,
+                "B" => 1usize,
+                _ => return err_response(400, "slot must be 'A' or 'B'"),
+            };
+            if body["clear"].as_bool().unwrap_or(false) {
+                let mut st = state.lock().unwrap();
+                st.monomer_slots[slot_idx] = None;
+                return json_response(200, &st.monomer_slots_json());
+            }
+            let smiles_opt = body["smiles"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let custom_name = body["name"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let mol = if let Some(smi) = smiles_opt {
+                let py = state.lock().unwrap().python_exe.clone();
+                let mut built = match python_worker::build_smiles_optional(py.as_deref(), smi) {
+                    Ok(m) => m,
+                    Err(e) => return err_response(400, e.to_string()),
+                };
+                if let Some(nm) = custom_name {
+                    built.name = nm.to_string();
+                } else {
+                    built.name = format!("Monomer_{slot}");
+                }
+                built
+            } else {
+                let st = state.lock().unwrap();
+                let mut snap = st.bus.mol.clone();
+                if snap.atoms.is_empty() {
+                    return err_response(400, "当前画布为空，无法捕获单体");
+                }
+                if let Some(nm) = custom_name {
+                    snap.name = nm.to_string();
+                }
+                snap
+            };
+            let mut st = state.lock().unwrap();
+            st.monomer_slots[slot_idx] = Some(mol);
+            json_response(200, &st.monomer_slots_json())
+        }
+        (Method::Post, "/api/polymer/assemble_2d") => {
+            let body = parse_json_body!(req);
+            let ratio_a = body["ratio_a"].as_u64().unwrap_or(4) as usize;
+            let ratio_b = body["ratio_b"].as_u64().unwrap_or(0) as usize;
+            let add_bracket = body["add_bracket"].as_bool().unwrap_or(true);
+            let use_stashed_a = body["use_stashed_a"].as_bool().unwrap_or(false);
+            let plan = match molforge_core::polymer::plan_copolymer_ratio(ratio_a, ratio_b) {
+                Ok(p) => p,
+                Err(e) => return err_response(400, e.to_string()),
+            };
+            let inline_b_smiles = body["monomer_b_smiles"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let built_inline_b = if ratio_b > 0 {
+                if let Some(smi) = inline_b_smiles {
+                    let py = state.lock().unwrap().python_exe.clone();
+                    match python_worker::build_smiles_optional(py.as_deref(), smi) {
+                        Ok(mut m) => {
+                            m.name = body["monomer_b_name"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Monomer_B")
+                                .to_string();
+                            Some(m)
+                        }
+                        Err(e) => return err_response(400, format!("Monomer B SMILES 解析失败: {e}")),
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let mut st = state.lock().unwrap();
+            if let Some(ref b_mol) = built_inline_b {
+                st.monomer_slots[1] = Some(b_mol.clone());
+            }
+            let mono_a = if use_stashed_a {
+                st.monomer_slots[0].clone().unwrap_or_else(|| st.bus.mol.clone())
+            } else {
+                st.bus.mol.clone()
+            };
+            let mono_b = if ratio_b > 0 {
+                built_inline_b.or_else(|| st.monomer_slots[1].clone())
+            } else {
+                None
+            };
+            if ratio_b > 0 && mono_b.is_none() {
+                return err_response(
+                    400,
+                    "共聚模式 (单元 B 比例 > 0) 需要先捕获画布或输入 SMILES 设置单体 B (Monomer B)",
+                );
+            }
+            match molforge_core::polymer::assemble_polymer_2d(&mono_a, mono_b.as_ref(), &plan, add_bracket) {
+                Ok((poly, cons)) => {
+                    st.bus.replace_document(poly);
+                    json_response(
+                        200,
+                        &json!({
+                            "ok": true,
+                            "plan": plan,
+                            "conservation": cons,
+                            "document": st.doc_summary(),
+                        }),
+                    )
+                }
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/polymer/swap_regioisomer") => {
+            let body = parse_json_body!(req);
+            let (Some(a), Some(b)) = (body["atom_a"].as_u64(), body["atom_b"].as_u64()) else {
+                return err_response(400, "atom_a and atom_b required");
+            };
+            let mut st = state.lock().unwrap();
+            match molforge_core::polymer::swap_regioisomer_atoms(&st.bus.mol, a as u32, b as u32) {
+                Ok(alt) => {
+                    st.bus.replace_document(alt);
+                    json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
+                }
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/export/ssot_bundle") => {
+            let body = parse_json_body!(req);
+            let Some(dir) = body["out_dir"].as_str() else {
+                return err_response(400, "out_dir required");
+            };
+            let role = body["role"].as_str().unwrap_or("molecule");
+            let source_note = body["source_note"].as_str().unwrap_or("MolForge Studio");
+            let svg = body["svg"].as_str();
+            let out_path = match sanitize_disk_dir(dir) {
+                Ok(p) => p,
+                Err(e) => return err_response(400, e),
+            };
+            let st = state.lock().unwrap();
+            match molforge_core::ssot_export::export_ssot_folder(&st.bus.mol, &out_path, role, source_note, svg) {
+                Ok(res) => json_response(200, &json!({ "ok": true, "result": res })),
+                Err(e) => err_response(500, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/sync/cdxml_reverse") => {
+            let body = parse_json_body!(req);
+            let Some(p) = body["path"].as_str() else {
+                return err_response(400, "path required");
+            };
+            let recursive = body["recursive"].as_bool().unwrap_or(true);
+            let candidate_dir = sanitize_disk_dir(p).ok();
+            if let Some(ref dir_path) = candidate_dir {
+                if dir_path.is_dir() {
+                    return match molforge_core::ssot_export::reverse_sync_cdxml_directory(dir_path, recursive) {
+                        Ok(list) => json_response(
+                            200,
+                            &json!({
+                                "ok": true,
+                                "mode": "directory",
+                                "count": list.len(),
+                                "result": list.first(),
+                                "results": list,
+                            }),
+                        ),
+                        Err(e) => err_response(400, e.to_string()),
+                    };
+                }
+            }
+            let safe_path = match sanitize_disk_path(p, &["cdxml"]) {
+                Ok(sp) => sp,
+                Err(e) => return err_response(400, e),
+            };
+            match molforge_core::ssot_export::reverse_sync_from_cdxml(&safe_path) {
+                Ok(res) => json_response(
+                    200,
+                    &json!({
+                        "ok": true,
+                        "mode": "file",
+                        "count": 1,
+                        "result": res,
+                        "results": [res],
+                    }),
+                ),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/export/ooxml_xlsx") => {
+            let body = parse_json_body!(req);
+            let source_dir_opt = body["source_dir"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let out_path_opt = body["out_path"].as_str().map(str::trim).filter(|s| !s.is_empty());
+
+            let built = if let Some(sdir) = source_dir_opt {
+                let safe_dir = match sanitize_disk_dir(sdir) {
+                    Ok(d) => d,
+                    Err(e) => return err_response(400, e),
+                };
+                molforge_core::ssot_export::export_ssot_directory_to_dedup_xlsx(&safe_dir)
+            } else if let Some(arr) = body["rows"].as_array() {
+                let headers: Vec<String> = body["headers"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .unwrap_or_else(|| vec!["Name".into(), "Formula".into(), "MW (Da)".into(), "Structure".into()]);
+                let img_col = body["image_col_idx"]
+                    .as_u64()
+                    .map(|v| v as usize)
+                    .unwrap_or_else(|| headers.len().saturating_sub(1));
+                let mut rows = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let cells: Vec<String> = item["cells"]
+                        .as_array()
+                        .map(|c| c.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect())
+                        .unwrap_or_default();
+                    let image_png = if let Some(b64) = item["image_png_base64"].as_str().filter(|s| !s.is_empty()) {
+                        base64::engine::general_purpose::STANDARD.decode(b64).ok()
+                    } else if let Some(ip) = item["image_path"].as_str().filter(|s| !s.is_empty()) {
+                        sanitize_disk_path(ip, &["png"]).ok().and_then(|sp| std::fs::read(sp).ok())
+                    } else {
+                        None
+                    };
+                    rows.push(molforge_core::ssot_export::XlsxImageRow { cells, image_png });
+                }
+                molforge_core::ssot_export::build_dedup_xlsx(&headers, &rows, img_col)
+            } else {
+                let mol = state.lock().unwrap().bus.mol.clone();
+                let lint = molforge_core::linter::lint_molecule(&mol, &[]);
+                let headers = vec![
+                    "Name".into(),
+                    "Formula".into(),
+                    "MW (Da)".into(),
+                    "Atoms".into(),
+                    "Bonds".into(),
+                    "Lint".into(),
+                    "Clashes".into(),
+                ];
+                let rows = vec![molforge_core::ssot_export::XlsxImageRow {
+                    cells: vec![
+                        mol.name.clone(),
+                        summary::formula(&mol),
+                        format!("{:.3}", summary::molecular_weight(&mol)),
+                        mol.atoms.len().to_string(),
+                        mol.bonds.len().to_string(),
+                        if lint.ok { "PASS".into() } else { "WARN".into() },
+                        lint.clash_count.to_string(),
+                    ],
+                    image_png: None,
+                }];
+                molforge_core::ssot_export::build_dedup_xlsx(&headers, &rows, 6)
+            };
+
+            let (bytes, stats) = match built {
+                Ok(pair) => pair,
+                Err(e) => return err_response(400, e.to_string()),
+            };
+
+            let mut saved_path: Option<String> = None;
+            if let Some(op) = out_path_opt {
+                let safe_out = match sanitize_disk_path(op, &["xlsx"]) {
+                    Ok(p) => p,
+                    Err(e) => return err_response(400, e),
+                };
+                if let Some(parent) = safe_out.parent() {
+                    if let Err(e) = std::fs::create_dir_all(parent) {
+                        return err_response(500, format!("create output dir failed: {e}"));
+                    }
+                }
+                if let Err(e) = std::fs::write(&safe_out, &bytes) {
+                    return err_response(500, format!("write xlsx failed: {e}"));
+                }
+                saved_path = Some(safe_out.to_string_lossy().to_string());
+            }
+
+            let include_b64 = body["include_base64"].as_bool().unwrap_or(bytes.len() <= 16 * 1024 * 1024);
+            let b64 = if include_b64 {
+                Some(base64::engine::general_purpose::STANDARD.encode(&bytes))
+            } else {
+                None
+            };
+            json_response(
+                200,
+                &json!({
+                    "ok": true,
+                    "out_path": saved_path,
+                    "stats": stats,
+                    "base64": b64,
+                }),
+            )
         }
         _ => err_response(404, format!("unknown endpoint: {path}")),
     }

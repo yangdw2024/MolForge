@@ -7,6 +7,7 @@
 //! Python worker for RDKit/cclib/MDAnalysis extensions.
 
 pub mod binary;
+pub mod cdxml;
 pub mod chemistry;
 pub mod commands;
 pub mod delivery;
@@ -16,12 +17,16 @@ pub mod hub;
 pub mod indigo_mlip;
 pub mod io;
 pub mod jobs;
+pub mod layout2d;
+pub mod linter;
 pub mod model;
+pub mod polymer;
 pub mod presets;
 pub mod provenance;
 pub mod python_worker;
 pub mod qc;
 pub mod skills;
+pub mod ssot_export;
 pub mod summary;
 pub mod topology;
 pub mod workflow;

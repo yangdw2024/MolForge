@@ -14,12 +14,15 @@ import {
   Table,
 } from "lucide-react";
 import { molApi } from "../services/api";
-import { isLightTheme } from "../types/studio";
+import { isLightTheme, type LintIssue, type LintReport, type ScaffoldEntry } from "../types/studio";
 import { DEFAULT_RING_TEMPLATES, useStudioStore } from "../store/useStudioStore";
 import { Molecule2DCanvas } from "../components/editor/Molecule2DCanvas";
 import { Viewport3D } from "../components/editor/Viewport3D";
 import { PeriodicTableModal } from "../components/editor/PeriodicTableModal";
 import { ChemicalToolRail } from "../components/editor/ChemicalToolRail";
+import { LinterPanel } from "../components/editor/LinterPanel";
+import { PolymerStudioModal } from "../components/editor/PolymerStudioModal";
+import { MotifLibraryDrawer } from "../components/editor/MotifLibraryDrawer";
 import { FragmentsLayer } from "../components/layers/FragmentsLayer";
 import { CoordinatesTableModal } from "../components/layers/CoordinatesTableModal";
 import { CalculationSetupModal } from "../components/layers/CalculationSetupModal";
@@ -87,6 +90,76 @@ export const EditorView: React.FC = () => {
   const [orbitalsOpen, setOrbitalsOpen] = useState(false);
   const [aiCopilotOpen, setAiCopilotOpen] = useState(false);
   const [topBarCollapsed, setTopBarCollapsed] = useState(false);
+
+  // ChemDraw 2D + OSC Blueprint Panels
+  const [linterOpen, setLinterOpen] = useState(false);
+  const [lintReport, setLintReport] = useState<LintReport | null>(null);
+  const [lintLoading, setLintLoading] = useState(false);
+  const [polymerOpen, setPolymerOpen] = useState(false);
+  const [motifOpen, setMotifOpen] = useState(false);
+  const [scaffolds, setScaffolds] = useState<ScaffoldEntry[]>([]);
+
+  const refreshLint = async () => {
+    setLintLoading(true);
+    try {
+      const rep = await molApi.lint2D();
+      setLintReport(rep);
+    } catch {
+      // ignore transient offline state
+    } finally {
+      setLintLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (atoms2d && linterOpen) {
+      void refreshLint();
+    }
+  }, [atoms2d, linterOpen]);
+
+  useEffect(() => {
+    if (motifOpen && scaffolds.length === 0) {
+      void molApi.getScaffolds().then((r) => setScaffolds(r.items)).catch(() => {});
+    }
+  }, [motifOpen, scaffolds.length]);
+
+  const handleDeClash2D = async () => {
+    await runTask("脂肪链无损消红点", () => molApi.declash2D(6, true));
+    await refreshLint();
+  };
+
+  const handleAlignLocks = async () => {
+    await runTask("构象锁 2D 对齐", () => molApi.alignConformationLocks());
+    await refreshLint();
+  };
+
+  const handleFixIssue = async (issue: LintIssue) => {
+    if (!issue.fix_action) return;
+    if (
+      issue.fix_action === "declash_aliphatic" ||
+      issue.fix_action === "align_conformation_locks" ||
+      issue.fix_action === "swap_3halo_to_4halo"
+    ) {
+      const act = issue.fix_action;
+      await runTask(`修复 ${issue.code}`, () => molApi.lintFix(act));
+      await refreshLint();
+    }
+  };
+
+  const handleExportCdxml = async () => {
+    try {
+      const res = await molApi.exportFile("cdxml", { style: "osc_bold", multipage: true });
+      const blob = new Blob([res.content], { type: "application/xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.filename || "molecule.cdxml";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      // handled silently if bridge disconnected
+    }
+  };
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -208,6 +281,9 @@ export const EditorView: React.FC = () => {
             <Molecule2DCanvas
               atoms={atoms2d?.atoms ?? []}
               bonds={atoms2d?.bonds ?? []}
+              annotations={atoms2d?.annotations ?? []}
+              styleMetrics={atoms2d?.style_metrics}
+              lintIssues={lintReport?.issues ?? []}
               truncated={Boolean(atoms2d?.truncated)}
               totalAtoms={summary?.num_atoms ?? 0}
               selectedIndices={selectedIndices}
@@ -222,7 +298,13 @@ export const EditorView: React.FC = () => {
               onAddBond={(a, b) => void runTask("新建化学键", () => molApi.addBond(a, b, 1))}
               onCycleBond={(bid) => void runTask("切换键级", () => molApi.cycleBondOrder(bid))}
               onSetBondOrder={(bid, order) => void runTask("设置键级", () => molApi.setBondOrder(bid, order))}
+              onSetBondStereo={(bid, stereo) => void runTask("设置立体键", () => molApi.setBondStereo(bid, stereo))}
               onSetAtomCharge={(aid, q) => void runTask("设置原子电荷", () => molApi.setAtomCharge(aid, q))}
+              onSetAtomProps2D={(p) => void runTask("更新原子 2D 属性", () => molApi.setAtomProps2D(p))}
+              onAddChain={(p) => void runTask("绘制无环碳链", () => molApi.addChain(p))}
+              onDuplicateSelection={(ids) => void runTask("复制选中片段", () => molApi.duplicateSelection(ids))}
+              onMoveAtoms2D={(moves) => void runTask("变换选中原子", () => molApi.moveAtoms2D(moves))}
+              onAddAnnotation={(ann) => void runTask("添加注释", () => molApi.editAnnotation({ action: "add", annotation: ann }))}
               onDeleteAtom={(aid) => void runTask("删除原子", () => molApi.deleteAtoms([aid]))}
               onDeleteBond={(bid) => void runTask("删除化学键", () => molApi.deleteBond(bid))}
               onAddRing={(params) =>
@@ -246,6 +328,8 @@ export const EditorView: React.FC = () => {
               }
               onMoveAtom={(aid, p2) => void runTask("移动原子", () => molApi.moveAtom(aid, p2))}
               onClean3D={() => void handleClean3D()}
+              onDeClash2D={() => void handleDeClash2D()}
+              onExportCdxml={() => void handleExportCdxml()}
               onFitCamera={triggerFitCamera}
               onOpenPeriodicTable={() => setPeriodicModalOpen(true)}
             />
@@ -572,9 +656,51 @@ export const EditorView: React.FC = () => {
           ringTemplates={DEFAULT_RING_TEMPLATES}
           onOpenPeriodicTable={() => setPeriodicModalOpen(true)}
           onClean3D={() => void handleClean3D()}
+          onDeClash2D={() => void handleDeClash2D()}
+          onToggleLinter={() => setLinterOpen((v) => !v)}
+          onOpenPolymerStudio={() => setPolymerOpen(true)}
+          onToggleMotifLibrary={() => setMotifOpen((v) => !v)}
+          onExportCdxml={() => void handleExportCdxml()}
+          clashCount={lintReport ? lintReport.error_count + lintReport.clash_count : 0}
           isCleaning={isCleaning}
         />
       )}
+
+      <LinterPanel
+        open={linterOpen}
+        onClose={() => setLinterOpen(false)}
+        report={lintReport}
+        loading={lintLoading}
+        onRefresh={() => void refreshLint()}
+        onDeClash={() => void handleDeClash2D()}
+        onAlignLocks={() => void handleAlignLocks()}
+        onFixIssue={(issue) => void handleFixIssue(issue)}
+        onJumpToAtoms={(atomIds) => {
+          if (!atoms2d) return;
+          const idxs = atoms2d.atoms
+            .filter((a) => atomIds.includes(a.atom_id))
+            .map((a) => a.index);
+          setSelectedIndices(idxs);
+        }}
+      />
+
+      <PolymerStudioModal
+        open={polymerOpen}
+        onClose={() => setPolymerOpen(false)}
+        moleculeName={summary?.name ?? "Monomer"}
+        onAssemble={(ra, rb, brk, opts) =>
+          void runTask("拼接聚合物", () => molApi.assemblePolymer2D(ra, rb, brk, opts))
+        }
+      />
+
+      <MotifLibraryDrawer
+        open={motifOpen}
+        onClose={() => setMotifOpen(false)}
+        scaffolds={scaffolds}
+        onLoadSmiles={(smiles, name) =>
+          void runTask(`载入母核 ${name}`, () => molApi.buildSmiles(smiles, name))
+        }
+      />
 
       <PeriodicTableModal
         open={periodicModalOpen}

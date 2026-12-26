@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
-import { Download, FileText, FolderDown, PackageCheck, Save } from "lucide-react";
+import { Database, Download, FileSpreadsheet, FileText, FolderDown, PackageCheck, RefreshCw, Save } from "lucide-react";
 import { molApi } from "../services/api";
 import { useStudioStore } from "../store/useStudioStore";
+import type { SsotExportResultItem, XlsxExportStats } from "../types/studio";
 
 export const ReportsView: React.FC = () => {
   const summary = useStudioStore((s) => s.summary);
@@ -24,6 +25,23 @@ export const ReportsView: React.FC = () => {
     total_files: number;
     manifest_sha256: string;
   } | null>(null);
+
+  // OSC SSOT Archive, Hand-Edited CDXML Reverse-Sync & OOXML Dedup Excel
+  const [ssotOutDir, setSsotOutDir] = useState("");
+  const [ssotRole, setSsotRole] = useState("acceptor");
+  const [ssotSourceNote, setSsotSourceNote] = useState("MolForge Studio OscBold");
+  const [ssotBusy, setSsotBusy] = useState(false);
+  const [ssotResult, setSsotResult] = useState<SsotExportResultItem | null>(null);
+
+  const [syncTargetPath, setSyncTargetPath] = useState("");
+  const [syncRecursive, setSyncRecursive] = useState(true);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncCount, setSyncCount] = useState<number | null>(null);
+
+  const [xlsxSourceDir, setXlsxSourceDir] = useState("");
+  const [xlsxOutPath, setXlsxOutPath] = useState("");
+  const [xlsxBusy, setXlsxBusy] = useState(false);
+  const [xlsxStats, setXlsxStats] = useState<XlsxExportStats | null>(null);
 
   const reportMarkdown = useMemo(() => {
     const lines = [
@@ -63,9 +81,12 @@ export const ReportsView: React.FC = () => {
     return lines.join("\n");
   }, [summary, tbResult, lastAnalysisResult]);
 
-  const handleExportStructure = async (fmt: "pdb" | "xyz" | "mol" | "gjf" | "rest") => {
+  const handleExportStructure = async (fmt: "pdb" | "xyz" | "mol" | "gjf" | "rest" | "cdxml") => {
     try {
-      const res = await molApi.exportFile(fmt);
+      const res = await molApi.exportFile(
+        fmt,
+        fmt === "cdxml" ? { style: "osc_bold", multipage: true } : undefined
+      );
       if (window.molforgeDesktop) {
         const ext = res.filename.split(".").pop() || fmt;
         const dlg = await window.molforgeDesktop.dialogs.saveFile(res.filename, [
@@ -106,6 +127,88 @@ export const ReportsView: React.FC = () => {
     }
   };
 
+  const handleExportSsot = async () => {
+    if (!ssotOutDir.trim()) {
+      pushNotification("warning", "请填入 SSOT 建库根目录绝对路径", "将在该目录下自动创建单分子独立文件夹");
+      return;
+    }
+    setSsotBusy(true);
+    try {
+      const res = await molApi.exportSsotBundle(ssotOutDir.trim(), ssotRole, ssotSourceNote.trim() || "MolForge Studio");
+      setSsotResult(res.result);
+      pushNotification("success", "SSOT 单分子档案包已导出", res.result.folder);
+    } catch (err) {
+      pushNotification("error", "SSOT 档案导出失败", String(err));
+    } finally {
+      setSsotBusy(false);
+    }
+  };
+
+  const handleReverseSync = async () => {
+    if (!syncTargetPath.trim()) {
+      pushNotification("warning", "请填入手绘 .cdxml 文件或建库总目录绝对路径", "严格只读 .cdxml，仅反向更新 info.json 与 .mol");
+      return;
+    }
+    setSyncBusy(true);
+    try {
+      const res = await molApi.reverseSyncCdxml(syncTargetPath.trim(), syncRecursive);
+      setSyncCount(res.count);
+      pushNotification(
+        "success",
+        `只读反向同步完成（共 ${res.count} 个分子）`,
+        res.mode === "directory" ? `目录递归扫描模式 · 未覆写任何手绘 .cdxml` : res.result?.folder ?? ""
+      );
+    } catch (err) {
+      pushNotification("error", "CDXML 反向同步失败", String(err));
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleExportOoxmlXlsx = async () => {
+    setXlsxBusy(true);
+    try {
+      const res = await molApi.exportOoxmlXlsx({
+        source_dir: xlsxSourceDir.trim() || undefined,
+        out_path: xlsxOutPath.trim() || undefined,
+        include_base64: !xlsxOutPath.trim(),
+      });
+      setXlsxStats(res.stats);
+      if (res.out_path) {
+        pushNotification(
+          "success",
+          `OOXML 去重插图 Excel 已导出 (${res.stats.rows} 行)`,
+          `${res.out_path} · 媒体去重 ${res.stats.total_image_refs} -> ${res.stats.unique_media_files} 张 PNG`
+        );
+      } else if (res.base64) {
+        const defaultName = `${(summary?.name || "MolForge_OSC_Dataset").replace(/\s+/g, "_")}_dedup.xlsx`;
+        if (window.molforgeDesktop) {
+          const dlg = await window.molforgeDesktop.dialogs.saveFile(defaultName, [
+            { name: "Excel 工作簿 (*.xlsx)", extensions: ["xlsx"] },
+          ]);
+          if (!dlg.cancelled && dlg.filePath) {
+            await window.molforgeDesktop.files.writeBase64Atomic(dlg.filePath, res.base64);
+            pushNotification("success", "OOXML 去重 Excel 已保存", dlg.filePath);
+          }
+        } else {
+          const raw = Uint8Array.from(atob(res.base64), (c) => c.charCodeAt(0));
+          const blob = new Blob([raw], {
+            type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = defaultName;
+          a.click();
+          URL.revokeObjectURL(a.href);
+        }
+      }
+    } catch (err) {
+      pushNotification("error", "导出 OOXML 去重 Excel 失败", String(err));
+    } finally {
+      setXlsxBusy(false);
+    }
+  };
+
   return (
     <div data-testid="view-reports" className="h-full studio-scroll p-5 space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -132,14 +235,15 @@ export const ReportsView: React.FC = () => {
         <section className="studio-surface p-4 space-y-3">
           <h2 className="text-[13.5px] font-semibold flex items-center gap-2">
             <Download size={15} style={{ color: "var(--accent-primary)" }} />
-            <span>结构与量化软件输入导出</span>
+            <span>结构、ChemDraw (.cdxml) 与量化软件输入导出</span>
           </h2>
           <p className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
-            由 MolForge 真实坐标写出器生成标准结构与高精度计算输入文件。
+            由 MolForge 真实坐标写出器生成标准结构、OscBold 出版级多页 `.cdxml` 与高精度计算输入文件。
           </p>
           <div className="flex flex-wrap gap-2">
             {(
               [
+                { id: "cdxml", label: "导出 CDXML (OscBold)" },
                 { id: "pdb", label: "导出 PDB" },
                 { id: "xyz", label: "导出 XYZ" },
                 { id: "mol", label: "导出 MOL V2000" },
@@ -154,6 +258,142 @@ export const ReportsView: React.FC = () => {
           </div>
         </section>
       </div>
+
+      {/* OSC Blueprint Phase 4: SSOT Bundle, Read-Only CDXML Reverse-Sync & OOXML Deduplicated Excel */}
+      <section className="studio-surface p-4 space-y-3.5">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h2 className="text-[13.5px] font-semibold flex items-center gap-2">
+            <Database size={15} style={{ color: "var(--accent-primary)" }} />
+            <span>OSC 建库交付套件：SSOT 单分子档案 · 手绘 CDXML 反向同步 · OOXML 共享媒体去重 Excel</span>
+          </h2>
+          <span className="text-[11px] mono-num" style={{ color: "var(--text-muted)" }}>
+            默认样式：OscBold (14.40 pt / 1.35 / 2.50) · 反向同步绝不覆写手绘 .cdxml
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-[12px]">
+          {/* 1. SSOT Export */}
+          <div
+            className="p-3 rounded-xl border space-y-2"
+            style={{ backgroundColor: "var(--bg-primary)", borderColor: "var(--border-subtle)" }}
+          >
+            <div className="font-semibold text-[12px]">① 导出当前分子 SSOT 标准档案夹</div>
+            <input
+              type="text"
+              value={ssotOutDir}
+              onChange={(e) => setSsotOutDir(e.target.value)}
+              placeholder="SSOT 建库根目录绝对路径..."
+              className="studio-input w-full mono-num"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={ssotRole}
+                onChange={(e) => setSsotRole(e.target.value)}
+                className="studio-input w-full"
+              >
+                <option value="donor">donor (给体)</option>
+                <option value="acceptor">acceptor (受体)</option>
+                <option value="guest">guest (第三组分)</option>
+                <option value="monomer">monomer (单体)</option>
+              </select>
+              <input
+                type="text"
+                value={ssotSourceNote}
+                onChange={(e) => setSsotSourceNote(e.target.value)}
+                placeholder="来源备注 / DOI"
+                className="studio-input w-full mono-num"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={ssotBusy}
+              onClick={() => void handleExportSsot()}
+              className="studio-btn studio-btn-primary w-full justify-center"
+            >
+              <FolderDown size={13} />
+              <span>{ssotBusy ? "正在导出..." : "写出 info.json + .cdxml + .mol"}</span>
+            </button>
+            {ssotResult && (
+              <div className="text-[11px] mono-num" style={{ color: "#10B981" }}>
+                已落盘：{ssotResult.folder} ({ssotResult.files.length} 文件 · Lint: {ssotResult.info.lint_ok ? "PASS" : "WARN"})
+              </div>
+            )}
+          </div>
+
+          {/* 2. Read-Only CDXML Reverse-Sync */}
+          <div
+            className="p-3 rounded-xl border space-y-2"
+            style={{ backgroundColor: "var(--bg-primary)", borderColor: "var(--border-subtle)" }}
+          >
+            <div className="font-semibold text-[12px]">② 手绘 .cdxml 只读反向同步（单文件 / 总目录）</div>
+            <input
+              type="text"
+              value={syncTargetPath}
+              onChange={(e) => setSyncTargetPath(e.target.value)}
+              placeholder="手改 .cdxml 路径或建库总目录绝对路径..."
+              className="studio-input w-full mono-num"
+            />
+            <label className="flex items-center gap-1.5 h-8 text-[11.5px] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={syncRecursive}
+                onChange={(e) => setSyncRecursive(e.target.checked)}
+              />
+              <span>传入目录时递归扫描全部子文件夹</span>
+            </label>
+            <button
+              type="button"
+              disabled={syncBusy}
+              onClick={() => void handleReverseSync()}
+              className="studio-btn w-full justify-center"
+            >
+              <RefreshCw size={13} />
+              <span>{syncBusy ? "扫描同步中..." : "只读扫描并更新派生 info.json / .mol"}</span>
+            </button>
+            {syncCount !== null && (
+              <div className="text-[11px] mono-num" style={{ color: "#10B981" }}>
+                已同步 {syncCount} 个分子档案（原始 .cdxml 字节 0 改动）
+              </div>
+            )}
+          </div>
+
+          {/* 3. OOXML Deduplicated Media Excel */}
+          <div
+            className="p-3 rounded-xl border space-y-2"
+            style={{ backgroundColor: "var(--bg-primary)", borderColor: "var(--border-subtle)" }}
+          >
+            <div className="font-semibold text-[12px]">③ OOXML 共享媒体去重插图 Excel (.xlsx)</div>
+            <input
+              type="text"
+              value={xlsxSourceDir}
+              onChange={(e) => setXlsxSourceDir(e.target.value)}
+              placeholder="SSOT 源目录（留空则导出当前画布分子）..."
+              className="studio-input w-full mono-num"
+            />
+            <input
+              type="text"
+              value={xlsxOutPath}
+              onChange={(e) => setXlsxOutPath(e.target.value)}
+              placeholder="输出 .xlsx 绝对路径（留空则弹出另存为）..."
+              className="studio-input w-full mono-num"
+            />
+            <button
+              type="button"
+              disabled={xlsxBusy}
+              onClick={() => void handleExportOoxmlXlsx()}
+              className="studio-btn studio-btn-primary w-full justify-center"
+            >
+              <FileSpreadsheet size={13} />
+              <span>{xlsxBusy ? "编译 OOXML 中..." : "导出 SHA-256 媒体去重 .xlsx"}</span>
+            </button>
+            {xlsxStats && (
+              <div className="text-[11px] mono-num" style={{ color: "#10B981" }}>
+                共 {xlsxStats.rows} 行 · 图片引用 {xlsxStats.total_image_refs} 处 → 去重后仅 {xlsxStats.unique_media_files} 张 PNG ({(xlsxStats.zip_bytes / 1024).toFixed(1)} KB)
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       <section className="studio-surface p-4 space-y-3">
         <div className="flex items-center justify-between">
@@ -259,6 +499,7 @@ export const ReportsView: React.FC = () => {
               type="text"
               value={outputDir}
               onChange={(e) => setOutputDir(e.target.value)}
+              placeholder="输出压缩包所在目录"
               className="studio-input w-full mono-num"
             />
           </label>
