@@ -11,7 +11,7 @@ describe("Electron IPC & File Security Guards", () => {
   it("accepts clean absolute workspace paths with whitelisted extensions", () => {
     const res = sanitizeFilePath("E:\\YDW\\Projects\\molecule.mforge", ALLOWED_WRITE_EXTENSIONS);
     expect(res.ok).toBe(true);
-    const readRes = sanitizeFilePath("E:\\YDW\\test_wsl\\ydw-PM6-ClFFCl.pdb", ALLOWED_READ_EXTENSIONS);
+    const readRes = sanitizeFilePath("E:\\YDW\\test_wsl\\demo-PM6-Y6.pdb", ALLOWED_READ_EXTENSIONS);
     expect(readRes.ok).toBe(true);
   });
 

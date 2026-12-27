@@ -502,7 +502,7 @@ fn build_54_molecule_suite() -> Vec<TestCase> {
         expect_error_code: None,
         expect_aromatic: true,
     });
-    // Large all-H 120+ atom OPV conjugated chain (simulating ydw-TTClF scale)
+    // Large all-H 120+ atom OPV conjugated chain (simulating demo-NFA scale)
     suite.push(TestCase {
         name: "opv_large_120plus_oligomer",
         family: "opv",
