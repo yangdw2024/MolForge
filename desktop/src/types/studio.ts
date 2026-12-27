@@ -879,6 +879,7 @@ export interface ExternalItpSummary {
   bonds_count: number;
   angles_count: number;
   dihedrals_count: number;
+  impropers_count?: number;
   pairs_count: number;
   source_hint: string;
   warnings: string[];
@@ -894,6 +895,7 @@ export interface MdBundleExportResult {
   sha256_chain: ProvenanceSha256Chain;
   parameter_provenance?: string;
   dihedrals_count?: number;
+  impropers_count?: number;
   pairs_count?: number;
 }
 

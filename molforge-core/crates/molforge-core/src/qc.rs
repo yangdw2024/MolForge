@@ -3,8 +3,6 @@
 //! - Gaussian `.log` / `.fchk` and ORCA `.out` frontier orbital parser
 //! - Direct pure-Rust CalChem SCF & Geometry Optimization (`--features calchem`)
 
-#[cfg(feature = "calchem")]
-use crate::elements;
 use crate::model::{AtomId, Molecule};
 use crate::{CoreError, Result};
 use serde::{Deserialize, Serialize};
@@ -367,182 +365,7 @@ pub fn parse_qc_log(text: &str) -> Result<ParsedQcLog> {
     })
 }
 
-/// Run pure-Rust CalChem SCF or Geometry Optimization when compiled with `--features calchem`.
-#[cfg(feature = "calchem")]
-pub fn run_calchem(
-    mol: &Molecule,
-    method: &str,
-    basis: &str,
-    charge: i32,
-    multiplicity: usize,
-    optimize: bool,
-) -> Result<CalchemScfResult> {
-    use calchem_basis::BasisSet;
-    use calchem_dft::{GridLevel, XcFunctional};
-    use calchem_model::{Atom as CcAtom, Molecule as CcMol, ScfOptions, BOHR_TO_ANGSTROM};
-    use calchem_opt::{optimize_geometry_with_options, OptOptions, Reference};
-    use calchem_scf::{rhf, rks, uhf, uks};
-
-    if mol.atoms.is_empty() {
-        return Err(CoreError::InvalidOp("cannot run SCF on empty molecule".into()));
-    }
-
-    let mut cc_atoms = Vec::with_capacity(mol.atoms.len());
-    for a in &mol.atoms {
-        let sym = elements::symbol_of(a.z);
-        let pos_bohr = [
-            a.pos[0] / BOHR_TO_ANGSTROM,
-            a.pos[1] / BOHR_TO_ANGSTROM,
-            a.pos[2] / BOHR_TO_ANGSTROM,
-        ];
-        cc_atoms.push(
-            CcAtom::from_bohr(sym, pos_bohr)
-                .map_err(|e| CoreError::External(format!("calchem atom error: {e}")))?,
-        );
-    }
-    let cc_mol = CcMol::new(cc_atoms, charge, multiplicity);
-    let bs = BasisSet::from_name(basis, &cc_mol)
-        .map_err(|e| CoreError::External(format!("calchem basis error: {e}")))?;
-
-    let m_lower = method.trim().to_ascii_lowercase();
-    let xc_opt: Option<XcFunctional> = match m_lower.as_str() {
-        "hf" | "rhf" | "uhf" => None,
-        "rks" | "uks" | "dft" => Some(XcFunctional::B3lyp),
-        other => Some(
-            XcFunctional::from_name(other).map_err(|_| {
-                CoreError::InvalidOp(format!(
-                    "unsupported CalChem method '{other}' (supported: HF, RHF, UHF, RKS, UKS, B3LYP, B3LYP5, PBE, PBE0, BLYP, LDA/SVWN5, CAM-B3LYP, wB97X, wB97X-D)"
-                ))
-            })?,
-        ),
-    };
-
-    if optimize {
-        let mut opts = OptOptions::default();
-        opts.max_steps = 50;
-        opts.grid_level = GridLevel::Medium;
-        opts.reference = match (xc_opt, multiplicity) {
-            (None, 1) => Reference::Rhf,
-            (None, _) => Reference::Uhf,
-            (Some(func), 1) => Reference::Rks(func),
-            (Some(func), _) => Reference::Uks(func),
-        };
-        let res = optimize_geometry_with_options(&cc_mol, basis, &opts)
-            .map_err(|e| CoreError::External(format!("calchem opt error: {e}")))?;
-        let new_pos: Vec<(AtomId, [f64; 3])> = mol
-            .atoms
-            .iter()
-            .zip(res.molecule.atoms.iter())
-            .map(|(orig, opt_a)| {
-                (
-                    orig.id,
-                    [
-                        opt_a.position_bohr[0] * BOHR_TO_ANGSTROM,
-                        opt_a.position_bohr[1] * BOHR_TO_ANGSTROM,
-                        opt_a.position_bohr[2] * BOHR_TO_ANGSTROM,
-                    ],
-                )
-            })
-            .collect();
-        return Ok(CalchemScfResult {
-            available: true,
-            method: method.to_string(),
-            basis: basis.to_string(),
-            converged: res.converged,
-            iterations: res.steps,
-            total_energy_hartree: res.energy_hartree,
-            homo_hartree: None,
-            lumo_hartree: None,
-            gap_ev: None,
-            dipole_magnitude_debye: None,
-            n_ao: Some(bs.n_ao),
-            optimized_positions: Some(new_pos),
-            message: format!(
-                "CalChem v0.3.0 pure-Rust geometry optimization completed in {} steps",
-                res.steps
-            ),
-        });
-    }
-
-    let scf_opts = ScfOptions::default();
-    const HARTREE_TO_EV: f64 = 27.211_386_245_988;
-
-    if multiplicity == 1 && !matches!(m_lower.as_str(), "uhf" | "uks") {
-        let wf = match xc_opt {
-            None => rhf(&cc_mol, &bs, &scf_opts),
-            Some(func) => rks(&cc_mol, &bs, func, GridLevel::Medium, &scf_opts),
-        }
-        .map_err(|e| CoreError::External(format!("calchem scf error: {e}")))?;
-
-        let n_occ = wf.mo_occupations.iter().filter(|&&o| o > 0.5).count();
-        let homo = n_occ.checked_sub(1).and_then(|i| wf.mo_energies.get(i)).copied();
-        let lumo = wf.mo_energies.get(n_occ).copied();
-        let gap_ev = match (homo, lumo) {
-            (Some(h), Some(l)) => Some((l - h) * HARTREE_TO_EV),
-            _ => None,
-        };
-        let (_, dipole_mag) = calchem_prop::compute_dipole(&cc_mol, &bs, &wf.density_alpha);
-
-        Ok(CalchemScfResult {
-            available: true,
-            method: method.to_string(),
-            basis: basis.to_string(),
-            converged: wf.converged,
-            iterations: wf.iterations,
-            total_energy_hartree: wf.total_energy_hartree,
-            homo_hartree: homo,
-            lumo_hartree: lumo,
-            gap_ev,
-            dipole_magnitude_debye: Some(dipole_mag),
-            n_ao: Some(wf.n_ao),
-            optimized_positions: None,
-            message: format!(
-                "CalChem v0.3.0 SCF converged={} in {} iterations (dipole={:.4} D, n_ao={})",
-                wf.converged, wf.iterations, dipole_mag, wf.n_ao
-            ),
-        })
-    } else {
-        let wf = match xc_opt {
-            None => uhf(&cc_mol, &bs, &scf_opts),
-            Some(func) => uks(&cc_mol, &bs, func, GridLevel::Medium, &scf_opts),
-        }
-        .map_err(|e| CoreError::External(format!("calchem scf error: {e}")))?;
-
-        let homo = wf
-            .n_alpha
-            .checked_sub(1)
-            .and_then(|i| wf.mo_energies_alpha.get(i))
-            .copied();
-        let lumo = wf.mo_energies_alpha.get(wf.n_alpha).copied();
-        let gap_ev = match (homo, lumo) {
-            (Some(h), Some(l)) => Some((l - h) * HARTREE_TO_EV),
-            _ => None,
-        };
-        let tot_density = wf.total_density();
-        let (_, dipole_mag) = calchem_prop::compute_dipole(&cc_mol, &bs, &tot_density);
-
-        Ok(CalchemScfResult {
-            available: true,
-            method: method.to_string(),
-            basis: basis.to_string(),
-            converged: wf.converged,
-            iterations: wf.iterations,
-            total_energy_hartree: wf.total_energy_hartree,
-            homo_hartree: homo,
-            lumo_hartree: lumo,
-            gap_ev,
-            dipole_magnitude_debye: Some(dipole_mag),
-            n_ao: Some(wf.n_ao),
-            optimized_positions: None,
-            message: format!(
-                "CalChem v0.3.0 USCF converged={} in {} iterations (dipole={:.4} D, n_ao={})",
-                wf.converged, wf.iterations, dipole_mag, wf.n_ao
-            ),
-        })
-    }
-}
-
-#[cfg(not(feature = "calchem"))]
+/// Run live external CalChem v0.8.0+ / v0.9.0 SCF via `CALCHEM_BIN` or `PATH`.
 pub fn run_calchem(
     mol: &Molecule,
     method: &str,
@@ -602,7 +425,7 @@ pub fn run_calchem(
         dipole_magnitude_debye: None,
         n_ao: None,
         optimized_positions: None,
-        message: "CalChem unavailable: set CALCHEM_BIN (or add calchem_cli to PATH) or compile with `--features calchem`".into(),
+        message: "CalChem unavailable: set CALCHEM_BIN (or add calchem_cli to PATH) (CalChem v0.8.0+)".into(),
     })
 }
 

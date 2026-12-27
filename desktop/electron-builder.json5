@@ -10,7 +10,7 @@
     "dist/**/*",
     "dist-electron/**/*",
     "package.json",
-    "../MolForge/LICENSE",
+    "../LICENSE",
   ],
   extraResources: [
     {

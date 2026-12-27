@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.13.0)"
+        description: "Release tag (e.g. v0.14.0)"
         required: false
         default: ""
       skip_build:
@@ -54,12 +54,13 @@ jobs:
         working-directory: molforge-core
         run: cargo build --release --locked -p molforge-server
 
-      - name: Clean-room smoke test
+      - name: Clean-room smoke test (--version and --mcp)
         shell: bash
         run: |
           BIN="molforge-core/target/release/${{ matrix.bin_name }}"
           test -f "$BIN"
-          "$BIN" --version || true
+          "$BIN" --version
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "$BIN" --mcp | grep -q "molforge-studio"
 
       - name: Package release archive
         shell: bash
@@ -81,8 +82,54 @@ jobs:
           name: asset-${{ matrix.target_name }}
           path: release_assets/*
 
+  build-desktop:
+    needs: [build-server]
+    if: ${{ !inputs.skip_build }}
+    name: Build MolForge Studio Desktop (windows-x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: asset-windows-x64
+          path: server_zip
+
+      - name: Stage molforge-server.exe into desktop/resources/core
+        shell: bash
+        run: |
+          mkdir -p desktop/resources/core
+          7z x server_zip/*.zip -odesktop/resources/core molforge-server.exe -y
+          test -f desktop/resources/core/molforge-server.exe
+
+      - name: Install desktop dependencies & package Windows installers
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npm run pack:win
+
+      - name: Collect desktop installers
+        shell: bash
+        run: |
+          mkdir -p desktop_assets
+          cp desktop/release/MolForge-Studio-*-win-x64-*.exe desktop_assets/
+          ls -lh desktop_assets/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-desktop-windows-x64
+          path: desktop_assets/*
+
   publish-github-release:
-    needs: build-server
+    needs: [build-server, build-desktop]
     if: ${{ !inputs.skip_build }}
     runs-on: ubuntu-latest
     steps:

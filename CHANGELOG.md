@@ -2,6 +2,18 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.14.0] - 2026-12-27
+
+### Added
+- **Native Stdio MCP Server (`molforge-server --mcp`)**: Pure-Rust zero-extra-dependency JSON-RPC 2.0 MCP server (`mcp.rs`) exposing 8 OPV/molecular tools (`molforge_health`, `molforge_build_preset`, `molforge_import_xyz`, `molforge_build_blend_box_3d`, `molforge_fit_dihedral_rb`, `molforge_export_opv_molecule`, `molforge_export_md_bundle`, `molforge_validate_itp`) for Claude Desktop, Cursor, Gemini CLI, Codex, and Antigravity.
+- **GAFF2 Bond/Angle Lookup Tables & $sp^2$ Planar Improper Dihedrals (`opv_forcefield.rs`)**: Added `gaff2_bond_params`, `gaff2_angle_params`, and `write_improper_dihedrals_section` (`funct 4` periodic impropers on 3-coordinate $sp^2$ centers), wiring `impropers_count` into `bundle.json` and desktop TypeScript types.
+- **Zero-Friction Auto-Downloading npm & PyPI CLI Wrappers**: Upgraded `@yangdw2024/molforge` (`npm/index.js`, `npm/bin/molforge.js`) and `molforge-studio` (`pypi/molforge_studio_cli/cli.py`) to auto-download `molforge-server` from GitHub Releases, verify `SHA256SUMS.txt` (fail-closed), cache locally, and launch `--server` or `--mcp` out of the box.
+- **Genuine PM6:Y6 Binary Blend 3D Thin-Film Demo**: Added `partner_xyz` pure-Rust support to `POST /api/opv/build_blend_box_3d` and upgraded `examples/opv_pm6_y6_demo/run_demo.py` to a genuine PM6 (`C/H/S/F/O`) + Y6 (`C/H/S/N/F/O`) binary donor:acceptor closed-loop benchmark.
+- **Desktop Electron CI Release & Academic Governance**: Added `build-desktop` (`windows-x64` NSIS + portable `.exe`) job to `.github/workflows/release.yml`, fixed `desktop/electron-builder.json5` `../LICENSE` path, and added JOSS manuscript (`paper/paper.md`, `paper/paper.bib`), `FAILURE_LEDGER.md`, and `ACCEPTANCE_CRITERIA.md`.
+
+### Removed
+- Removed all 6 stale `CalChem.git?tag=v0.3.0` optional Cargo dependencies in `molforge-core/crates/molforge-core/Cargo.toml` and `qc.rs`, eliminating 18 duplicate-package Cargo warnings.
+
 ## [v0.13.0] - 2026-12-27
 
 ### Added

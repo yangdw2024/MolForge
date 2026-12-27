@@ -5,6 +5,7 @@
 
 #[macro_use]
 mod state;
+mod mcp;
 mod routes;
 mod security;
 
@@ -23,9 +24,13 @@ fn main() {
                 println!("molforge-server {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
+            "--mcp" => {
+                mcp::run_stdio_mcp();
+                return;
+            }
             "--help" | "-h" => {
                 println!(
-                    "molforge-server {} — MolForge Studio Native Rust HTTP Core Server\n\nEnv:\n  MOLFORGE_HOST        Bind address (default: 127.0.0.1)\n  MOLFORGE_PORT        TCP port (default: 18765)\n  MOLFORGE_AUTH_TOKEN  Bearer token (auto-generated if unset)\n  CALCHEM_BIN          Optional external calchem_cli executable path",
+                    "molforge-server {} — MolForge Studio Native Rust HTTP & MCP Core Server\n\nFlags:\n  --mcp                Run as a stdio JSON-RPC 2.0 MCP Server (8 OPV/molecular tools)\n  -V, --version        Print version and exit\n  -h, --help           Show this help\n\nEnv:\n  MOLFORGE_HOST        Bind address (default: 127.0.0.1)\n  MOLFORGE_PORT        TCP port (default: 18765)\n  MOLFORGE_AUTH_TOKEN  Bearer token (auto-generated if unset)\n  CALCHEM_BIN          Optional external calchem_cli executable path",
                     env!("CARGO_PKG_VERSION")
                 );
                 return;

@@ -420,6 +420,8 @@ pub fn gaff2_env_type(
     let has_double_or_arom =
         atom.aromatic || nbr_elems_and_orders.iter().any(|&(_, order, arom)| order >= 2 || arom);
 
+    let deg = nbr_elems_and_orders.len();
+
     match atom.z {
         1 => {
             if has_arom_nbr {
@@ -429,27 +431,29 @@ pub fn gaff2_env_type(
             }
         }
         6 => {
-            if has_triple_n {
+            if has_triple_n || (deg == 2 && nbr_elems_and_orders.iter().any(|&(z, _, _)| z == 7)) {
                 ("c1", 0.33997, 0.87864)
-            } else if has_double_o {
+            } else if has_double_o
+                || (deg == 3 && nbr_elems_and_orders.iter().any(|&(z, _, _)| z == 8))
+            {
                 ("c", 0.33997, 0.35982)
-            } else if atom.aromatic || has_double_or_arom {
+            } else if atom.aromatic || has_double_or_arom || deg == 3 {
                 ("ca", 0.33997, 0.35982)
             } else {
                 ("c3", 0.33997, 0.45773)
             }
         }
         7 => {
-            if nbr_elems_and_orders.iter().any(|&(_, order, _)| order >= 3) {
+            if nbr_elems_and_orders.iter().any(|&(_, order, _)| order >= 3) || deg == 1 {
                 ("n1", 0.32500, 0.71128)
-            } else if atom.aromatic || has_double_or_arom {
+            } else if atom.aromatic || has_double_or_arom || deg == 2 {
                 ("nb", 0.32500, 0.71128)
             } else {
                 ("n3", 0.32500, 0.71128)
             }
         }
         8 => {
-            if nbr_elems_and_orders.iter().any(|&(_, order, _)| order >= 2) {
+            if nbr_elems_and_orders.iter().any(|&(_, order, _)| order >= 2) || deg == 1 {
                 ("o", 0.29599, 0.87864)
             } else {
                 ("os", 0.30000, 0.71128)
@@ -463,6 +467,130 @@ pub fn gaff2_env_type(
         35 => ("br", 0.35455, 1.33888),
         _ => ("cx", 0.34000, 0.45000),
     }
+}
+
+/// Lookup GAFF2-typed harmonic bond parameters `(b0_nm, kb_kj_mol_nm2)` for OPV conjugated,
+/// heterocyclic, carbonyl, cyano, halogen, and aliphatic bonds, falling back to geometry-derived `b0`.
+pub fn gaff2_bond_params(
+    t1: &str,
+    t2: &str,
+    order: u8,
+    aromatic: bool,
+    fallback_b0_nm: f64,
+) -> (f64, f64) {
+    let (a, b) = if t1 <= t2 { (t1, t2) } else { (t2, t1) };
+    match (a, b) {
+        ("ca", "ca") => (0.1398, 392_459.2),
+        ("ca", "cc") | ("ca", "cd") | ("cc", "cd") => (0.1408, 376_560.0),
+        ("ca", "ha") | ("cc", "ha") | ("cd", "ha") => (0.1086, 289_365.4),
+        ("ca", "ss") | ("cc", "ss") | ("cd", "ss") => (0.1738, 224_262.4),
+        ("ca", "nb") | ("ca", "nc") | ("ca", "na") | ("cc", "nb") => (0.1342, 404_174.4),
+        ("c", "o") => (0.1218, 542_246.4),
+        ("c", "ca") | ("c", "cc") | ("c", "cd") => (0.1487, 292_545.3),
+        ("c", "c3") | ("ca", "c3") | ("cc", "c3") => (0.1513, 268_612.8),
+        ("c1", "n1") => (0.1157, 795_800.0),
+        ("c1", "ca") | ("c1", "cc") | ("c1", "cd") => (0.1436, 338_904.0),
+        ("ca", "f") | ("cc", "f") => (0.1344, 304_595.2),
+        ("ca", "cl") | ("cc", "cl") => (0.1739, 217_568.0),
+        ("ca", "br") | ("cc", "br") => (0.1895, 190_790.4),
+        ("ca", "os") | ("c", "os") => (0.1370, 311_289.6),
+        ("c3", "os") => (0.1432, 252_295.2),
+        ("c3", "c3") => (0.1535, 253_634.1),
+        ("c3", "hc") => (0.1097, 281_081.1),
+        ("c3", "ss") => (0.1820, 194_974.4),
+        ("nb", "ss") | ("nc", "ss") => (0.1635, 255_224.0),
+        _ => {
+            let kb = if order >= 3 {
+                720_000.0
+            } else if order == 2 || aromatic {
+                385_000.0
+            } else {
+                260_000.0
+            };
+            (fallback_b0_nm.clamp(0.095, 0.240), kb)
+        }
+    }
+}
+
+/// Lookup GAFF2-typed harmonic angle parameters `(theta0_deg, ktheta_kj_mol_rad2)` for OPV
+/// aromatic rings, 5-membered heterocycles (thiophene/benzothiadiazole), carbonyls, and alkyl chains.
+pub fn gaff2_angle_params(t1: &str, tc: &str, t3: &str, fallback_theta_deg: f64) -> (f64, f64) {
+    let (a, c) = if t1 <= t3 { (t1, t3) } else { (t3, t1) };
+    match (a, tc, c) {
+        ("ca", "ca", "ca") => (120.00, 562.33),
+        ("ca", "ca", "ha") | ("cc", "cc", "ha") => (120.00, 405.85),
+        ("ca", "ca", "ss") | ("cc", "cc", "ss") | ("cd", "cc", "ss") => (111.50, 540.00),
+        ("ca", "ss", "ca") | ("cc", "ss", "cc") | ("ca", "ss", "cc") => (92.10, 620.00),
+        ("nb", "ss", "nb") | ("nc", "ss", "nc") => (101.20, 610.00),
+        ("ca", "nb", "ca") | ("ca", "nb", "ss") => (106.50, 575.00),
+        ("ca", "ca", "f") | ("ca", "ca", "cl") => (118.80, 550.00),
+        ("ca", "ca", "c") | ("ca", "ca", "c3") => (120.00, 535.55),
+        ("ca", "c", "o") | ("cc", "c", "o") => (122.00, 580.74),
+        ("ca", "c", "ca") | ("ca", "c", "c3") => (118.00, 530.00),
+        ("ca", "c1", "n1") | ("cc", "c1", "n1") => (180.00, 480.00),
+        ("c3", "os", "ca") | ("c3", "os", "c3") => (114.50, 520.00),
+        ("c3", "c3", "c3") => (110.63, 528.86),
+        ("c3", "c3", "hc") => (110.05, 388.28),
+        ("hc", "c3", "hc") => (108.35, 329.70),
+        _ => (fallback_theta_deg, 460.00),
+    }
+}
+
+/// Emit GROMACS `[ dihedrals ]` improper out-of-plane planarity constraints (funct 4, GAFF2)
+/// for 3-coordinate sp2 centers (`ca`, `cc`, `cd`, `c`, `na`, `nc`) so conjugated OPV rings
+/// (BDT, BDD, Y6 fused core, carbonyl/cyano substituents) remain planar during NPT annealing.
+pub fn write_improper_dihedrals_section(
+    itp: &mut String,
+    slice: &[Atom],
+    atom_types: &[&str],
+    bonds_local: &[(usize, usize, u8, bool)],
+) -> usize {
+    let n = slice.len();
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for &(u, v, _, _) in bonds_local {
+        if u < n && v < n {
+            adj[u].push(v);
+            adj[v].push(u);
+        }
+    }
+    for nbrs in &mut adj {
+        nbrs.sort_unstable();
+        nbrs.dedup();
+    }
+
+    let mut impropers: Vec<(usize, usize, usize, usize, f64, &'static str)> = Vec::new();
+    for (center, nbrs) in adj.iter().enumerate() {
+        if nbrs.len() != 3 {
+            continue;
+        }
+        let ct = atom_types.get(center).copied().unwrap_or("");
+        let (k_imp, tag) = match ct {
+            "c" => (43.9320, "gaff2_imp_carbonyl_sp2"),
+            "ca" | "cc" | "cd" => (4.6024, "gaff2_imp_arom_sp2"),
+            "na" | "nc" | "ne" => (2.0920, "gaff2_imp_hetero_sp2"),
+            _ => continue,
+        };
+        let n0 = nbrs[0] + 1;
+        let n1 = nbrs[1] + 1;
+        let c1 = center + 1;
+        let n2 = nbrs[2] + 1;
+        // GROMACS/GAFF2 periodic improper convention: central atom in slot 3 (i-j-center-l)
+        impropers.push((n0, n1, c1, n2, k_imp, tag));
+    }
+
+    if !impropers.is_empty() {
+        itp.push_str(
+            "\n[ dihedrals ] ; impropers (GAFF2 sp2 planarity)\n;  ai    aj    ak    al funct   phase(deg)      kd(kJ/mol)   pn\n",
+        );
+        for &(ai, aj, ak, al, kd, tag) in &impropers {
+            let _ = writeln!(
+                itp,
+                "{:5} {:5} {:5} {:5}     4      180.00      {:9.4}    2 ; {tag}",
+                ai, aj, ak, al, kd
+            );
+        }
+    }
+    impropers.len()
 }
 
 /// Emit `[ pairs ]` (1-4 nonbonded pairs) and `[ dihedrals ]` (funct 3 Ryckaert-Bellemans),
@@ -888,5 +1016,44 @@ mod tests {
         let q = normalize_atomic_charges(&[-0.123, 0.456, -0.331], 0);
         let sum: f64 = q.iter().sum();
         assert!(sum.abs() < 1e-12);
+    }
+
+    #[test]
+    fn gaff2_bond_and_angle_tables_cover_opv_heterocycles() {
+        let (b_cc, k_cc) = gaff2_bond_params("ca", "ca", 2, true, 0.14);
+        assert!((b_cc - 0.1398).abs() < 1e-4 && k_cc > 350_000.0);
+
+        let (b_cs, _) = gaff2_bond_params("ss", "ca", 1, true, 0.17);
+        assert!((b_cs - 0.1738).abs() < 1e-4);
+
+        let (b_cn, k_cn) = gaff2_bond_params("n1", "c1", 3, false, 0.116);
+        assert!((b_cn - 0.1157).abs() < 1e-4 && k_cn > 750_000.0);
+
+        let (th_thio, _) = gaff2_angle_params("ca", "ss", "ca", 100.0);
+        assert!((th_thio - 92.10).abs() < 1e-2);
+
+        let (th_btd, _) = gaff2_angle_params("nb", "ss", "nb", 105.0);
+        assert!((th_btd - 101.20).abs() < 1e-2);
+
+        let (th_cn, _) = gaff2_angle_params("ca", "c1", "n1", 178.0);
+        assert!((th_cn - 180.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn improper_dihedrals_enforce_sp2_planarity() {
+        let atoms = vec![
+            Atom::new(1, 6, [0.0, 0.0, 0.0], [0.0, 0.0]),
+            Atom::new(2, 6, [1.4, 0.0, 0.0], [1.4, 0.0]),
+            Atom::new(3, 6, [-0.7, 1.2, 0.0], [-0.7, 1.2]),
+            Atom::new(4, 8, [-0.7, -1.2, 0.0], [-0.7, -1.2]),
+        ];
+        let types = vec!["c", "ca", "ca", "o"];
+        let bonds = vec![(0, 1, 1, false), (0, 2, 1, false), (0, 3, 2, false)];
+        let mut itp = String::new();
+        let count = write_improper_dihedrals_section(&mut itp, &atoms, &types, &bonds);
+        assert_eq!(count, 1);
+        assert!(itp.contains("[ dihedrals ] ; impropers"));
+        assert!(itp.contains("gaff2_imp_carbonyl_sp2"));
+        assert!(itp.contains("43.9320"));
     }
 }

@@ -14,9 +14,9 @@ use crate::io;
 use crate::linter::{self, LintReport};
 use crate::model::{AtomId, Cell, Molecule};
 use crate::opv_forcefield::{
-    self, gaff2_env_type, generate_hpc_submission_files, normalize_atomic_charges,
-    parse_external_itp, write_pairs_and_dihedrals_section, OpvQcCouplingsV1,
-    OPV_QC_COUPLINGS_SCHEMA,
+    self, gaff2_angle_params, gaff2_bond_params, gaff2_env_type, generate_hpc_submission_files,
+    normalize_atomic_charges, parse_external_itp, write_improper_dihedrals_section,
+    write_pairs_and_dihedrals_section, OpvQcCouplingsV1, OPV_QC_COUPLINGS_SCHEMA,
 };
 use crate::provenance::{self, ProvenanceExportRequest};
 use crate::python_worker;
@@ -995,6 +995,8 @@ pub struct MdBundleExportResult {
     #[serde(default)]
     pub dihedrals_count: usize,
     #[serde(default)]
+    pub impropers_count: usize,
+    #[serde(default)]
     pub pairs_count: usize,
 }
 
@@ -1005,6 +1007,7 @@ struct DecomposedGromacsSystem {
     primary_resname: String,
     parameter_provenance: String,
     dihedrals_count: usize,
+    impropers_count: usize,
     pairs_count: usize,
 }
 
@@ -1193,6 +1196,7 @@ fn build_gromacs_gro_and_itp(
     // 2. Write itp/<slug>.itp: external Sobtop/OpenFF .itp OR chemical-environment GAFF2 + QC couplings
     let mut total_pairs = 0usize;
     let mut total_dihedrals = 0usize;
+    let mut total_impropers = 0usize;
     let parameter_provenance: String;
     let itp = if let Some(ext_raw) = external_itp_text.map(str::trim).filter(|s| !s.is_empty()) {
         let summary = parse_external_itp(ext_raw)?;
@@ -1294,6 +1298,7 @@ fn build_gromacs_gro_and_itp(
             };
 
             let mut elem_counters: BTreeMap<&'static str, usize> = BTreeMap::new();
+            let mut slice_types: Vec<&'static str> = Vec::with_capacity(slice.len());
             for (local_i, a) in slice.iter().enumerate() {
                 let nr = local_i + 1;
                 let sym = elements::symbol_of(a.z);
@@ -1301,6 +1306,7 @@ fn build_gromacs_gro_and_itp(
                 *c += 1;
                 let aname = format!("{sym}{c}");
                 let (tname, _, _) = gaff2_env_type(a, &atom_nbrs[start + local_i]);
+                slice_types.push(tname);
                 let _ = writeln!(
                     itp_buf,
                     "{:6} {:>6} {:6} {:>6} {:>6} {:6} {:10.5} {:10.4}",
@@ -1324,14 +1330,14 @@ fn build_gromacs_gro_and_itp(
                 adj.entry(aj).or_default().push(ai);
                 let pa = slice[u].pos;
                 let pb = slice[v].pos;
-                let dist_nm = (((pa[0] - pb[0]).powi(2)
+                let geom_nm = ((pa[0] - pb[0]).powi(2)
                     + (pa[1] - pb[1]).powi(2)
                     + (pa[2] - pb[2]).powi(2))
                 .sqrt()
-                    * 0.1)
-                    .clamp(0.095, 0.240);
-                let kb = if order >= 2 || arom { 380_000.0 } else { 260_000.0 };
-                let _ = writeln!(itp_buf, "{:5} {:5}     1   {:.5}   {:.1}", ai, aj, dist_nm, kb);
+                    * 0.1;
+                let (b0_nm, kb) =
+                    gaff2_bond_params(slice_types[u], slice_types[v], order, arom, geom_nm);
+                let _ = writeln!(itp_buf, "{:5} {:5}     1   {:.5}   {:.1}", ai, aj, b0_nm, kb);
             }
 
             itp_buf.push_str(
@@ -1348,11 +1354,18 @@ fn build_gromacs_gro_and_itp(
                     for j in (i + 1)..nbrs.len() {
                         let ai = nbrs[i];
                         let ak = nbrs[j];
-                        let theta = if slice[center - 1].aromatic { 120.0 } else { 109.5 };
+                        let fallback_theta =
+                            if slice[center - 1].aromatic { 120.0 } else { 109.5 };
+                        let (theta, ktheta) = gaff2_angle_params(
+                            slice_types[ai - 1],
+                            slice_types[center - 1],
+                            slice_types[ak - 1],
+                            fallback_theta,
+                        );
                         let _ = writeln!(
                             itp_buf,
-                            "{:5} {:5} {:5}     1    {:7.2}      460.0",
-                            ai, center, ak, theta
+                            "{:5} {:5} {:5}     1    {:7.2}   {:8.2}",
+                            ai, center, ak, theta, ktheta
                         );
                     }
                 }
@@ -1363,8 +1376,11 @@ fn build_gromacs_gro_and_itp(
                 .unwrap_or(&[]);
             let (npairs, ndihs) =
                 write_pairs_and_dihedrals_section(&mut itp_buf, slice, &unique_sigs[ti].1, fits);
+            let nimps =
+                write_improper_dihedrals_section(&mut itp_buf, slice, &slice_types, &unique_sigs[ti].1);
             total_pairs += npairs;
             total_dihedrals += ndihs;
+            total_impropers += nimps;
         }
         itp_buf
     };
@@ -1395,6 +1411,7 @@ fn build_gromacs_gro_and_itp(
         primary_resname,
         parameter_provenance,
         dihedrals_count: total_dihedrals,
+        impropers_count: total_impropers,
         pairs_count: total_pairs,
     })
 }
@@ -1545,6 +1562,7 @@ pub fn export_dynamol_run_bundle(
     let rname = decomposed.primary_resname;
     let parameter_provenance = decomposed.parameter_provenance;
     let dihedrals_count = decomposed.dihedrals_count;
+    let impropers_count = decomposed.impropers_count;
     let pairs_count = decomposed.pairs_count;
 
     // 1. frame.gro
@@ -1737,6 +1755,7 @@ pub fn export_dynamol_run_bundle(
         "qc_couplings_schema": req.qc_couplings.as_ref().map(|_| OPV_QC_COUPLINGS_SCHEMA),
         "thin_film_3dc": req.thin_film_3dc,
         "dihedrals_count": dihedrals_count,
+        "impropers_count": impropers_count,
         "pairs_count": pairs_count,
         "sha256_chain": sha_chain
     });
@@ -1757,6 +1776,7 @@ pub fn export_dynamol_run_bundle(
         sha256_chain: sha_chain,
         parameter_provenance,
         dihedrals_count,
+        impropers_count,
         pairs_count,
     })
 }

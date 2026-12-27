@@ -1298,6 +1298,15 @@ pub fn handle(
             };
             let opt_b = if count_b == 0 {
                 None
+            } else if let Some(xyz_b) = body["partner_xyz"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                let pname = body["partner_name"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("Partner_B");
+                match molforge_core::io::parse_xyz(xyz_b, pname) {
+                    Ok(m) => Some(m),
+                    Err(e) => return err_response(400, format!("组分 B XYZ 解析失败: {e}")),
+                }
             } else if let Some(smi) = body["partner_smiles"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
                 match python_worker::build_smiles_optional(py_exe.as_deref(), smi) {
                     Ok(mut m) => {
