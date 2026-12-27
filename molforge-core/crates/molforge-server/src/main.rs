@@ -17,6 +17,23 @@ use std::sync::{Arc, Mutex};
 use tiny_http::{Method, Request, Response, StatusCode};
 
 fn main() {
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--version" | "-V" => {
+                println!("molforge-server {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "--help" | "-h" => {
+                println!(
+                    "molforge-server {} — MolForge Studio Native Rust HTTP Core Server\n\nEnv:\n  MOLFORGE_HOST        Bind address (default: 127.0.0.1)\n  MOLFORGE_PORT        TCP port (default: 18765)\n  MOLFORGE_AUTH_TOKEN  Bearer token (auto-generated if unset)\n  CALCHEM_BIN          Optional external calchem_cli executable path",
+                    env!("CARGO_PKG_VERSION")
+                );
+                return;
+            }
+            _ => {}
+        }
+    }
+
     let host = std::env::var("MOLFORGE_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let port: u16 = std::env::var("MOLFORGE_PORT")
         .ok()
