@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yangdw2024.github.io/MolForge/schemas/opv.qc_couplings.v1.schema.json",
+  "title": "opv.qc_couplings.v1",
+  "description": "Cross-repository quantum-chemical parameterization contract between CalChem / Gaussian / ORCA / Multiwfn and MolForge / DynaMol / WaveCraft.",
+  "type": "object",
+  "required": ["schema", "molecule_name", "engine", "method", "charge_model", "atomic_charges"],
+  "properties": {
+    "schema": { "const": "opv.qc_couplings.v1" },
+    "molecule_name": { "type": "string" },
+    "engine": { "type": "string", "examples": ["CalChem", "Gaussian", "ORCA", "Multiwfn"] },
+    "engine_version": { "type": "string" },
+    "method": { "type": "string", "examples": ["B3LYP/def2-SVP", "r2SCAN-3c"] },
+    "charge_model": {
+      "type": "string",
+      "enum": ["resp", "cm5", "esp", "hirshfeld", "adch", "mulliken", "gaff2_template"]
+    },
+    "atomic_charges": {
+      "type": "array",
+      "items": { "type": "number" },
+      "description": "Per-atom partial charges in elementary charge units (normalized to exact integer net charge)."
+    },
+    "dihedral_fits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ai", "aj", "ak", "al", "rb_coeffs_kj_mol"],
+        "properties": {
+          "ai": { "type": "integer", "minimum": 1 },
+          "aj": { "type": "integer", "minimum": 1 },
+          "ak": { "type": "integer", "minimum": 1 },
+          "al": { "type": "integer", "minimum": 1 },
+          "rb_coeffs_kj_mol": {
+            "type": "array",
+            "minItems": 6,
+            "maxItems": 6,
+            "items": { "type": "number" }
+          },
+          "rmse_kj_mol": { "type": ["number", "null"] },
+          "source": { "type": "string" }
+        }
+      }
+    },
+    "total_energy_hartree": { "type": ["number", "null"] },
+    "homo_ev": { "type": ["number", "null"] },
+    "lumo_ev": { "type": ["number", "null"] },
+    "gap_ev": { "type": ["number", "null"] },
+    "dipole_debye": { "type": ["number", "null"] },
+    "lambda_hole_ev": { "type": ["number", "null"] },
+    "lambda_electron_ev": { "type": ["number", "null"] },
+    "v_hole_mev": { "type": ["number", "null"] },
+    "v_electron_mev": { "type": ["number", "null"] },
+    "fchk_path": { "type": ["string", "null"] },
+    "notes": { "type": ["string", "null"] }
+  }
+}

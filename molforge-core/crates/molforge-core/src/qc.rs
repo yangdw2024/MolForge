@@ -544,13 +544,51 @@ pub fn run_calchem(
 
 #[cfg(not(feature = "calchem"))]
 pub fn run_calchem(
-    _mol: &Molecule,
+    mol: &Molecule,
     method: &str,
     basis: &str,
-    _charge: i32,
-    _multiplicity: usize,
+    charge: i32,
+    multiplicity: usize,
     _optimize: bool,
 ) -> Result<CalchemScfResult> {
+    if crate::opv_forcefield::find_calchem_cli_binary().is_some() {
+        let req = crate::opv_forcefield::CalchemCliRequest {
+            xc: method.to_lowercase(),
+            basis: basis.to_string(),
+            charge,
+            multiplicity,
+            gpu: false,
+            write_fchk: false,
+            frag_split: None,
+        };
+        let work_dir = std::env::temp_dir().join(format!(
+            "molforge_calchem_cli_{}",
+            std::process::id()
+        ));
+        if let Ok(couplings) = crate::opv_forcefield::run_calchem_cli_couplings(mol, &work_dir, &req)
+        {
+            let _ = std::fs::remove_dir_all(&work_dir);
+            return Ok(CalchemScfResult {
+                available: true,
+                method: couplings.method,
+                basis: basis.to_string(),
+                converged: couplings.total_energy_hartree.is_some(),
+                iterations: 0,
+                total_energy_hartree: couplings.total_energy_hartree.unwrap_or(0.0),
+                homo_hartree: couplings.homo_ev.map(|v| v / 27.211_386_245_988),
+                lumo_hartree: couplings.lumo_ev.map(|v| v / 27.211_386_245_988),
+                gap_ev: couplings.gap_ev,
+                dipole_magnitude_debye: couplings.dipole_debye,
+                n_ao: None,
+                optimized_positions: None,
+                message: format!(
+                    "Executed via live external calchem_cli ({})",
+                    couplings.engine_version
+                ),
+            });
+        }
+        let _ = std::fs::remove_dir_all(&work_dir);
+    }
     Ok(CalchemScfResult {
         available: false,
         method: method.to_string(),
@@ -564,7 +602,7 @@ pub fn run_calchem(
         dipole_magnitude_debye: None,
         n_ao: None,
         optimized_positions: None,
-        message: "molforge-core built without `--features calchem`".into(),
+        message: "CalChem unavailable: set CALCHEM_BIN (or add calchem_cli to PATH) or compile with `--features calchem`".into(),
     })
 }
 

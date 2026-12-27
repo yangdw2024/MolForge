@@ -2,6 +2,24 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.13.0] - 2026-12-27
+
+### Added
+- **QC-Coupled Force-Field Parameterization (`opv_forcefield.rs` + `opv.qc_couplings.v1`)**:
+  - Formal `opv.qc_couplings.v1` JSON Schema (`docs/schemas/opv.qc_couplings.v1.schema.json`) carrying normalized RESP/CM5/ESP/ADCH/Mulliken partial charges, 6-term Ryckaert-Bellemans dihedral torsion fits, Marcus reorganization energies ($\lambda_h / \lambda_e$), electronic couplings ($V_{ij}$), and `.fchk` WaveCraft handoff paths.
+  - Least-squares 6-term Ryckaert-Bellemans dihedral PES fitter (`POST /api/opv/fit_dihedral_rb`) and external `.itp` topology importer/validator (`POST /api/opv/import_itp`) for Sobtop / Multiwfn / OpenFF / acpype (rejecting absolute `#include` paths).
+  - Upgraded `dynamol.run_bundle.v1` topology generator with chemical-environment GAFF2 atom typing, `[ pairs ]` (1-4), `[ dihedrals ]` (funct 3 RB + QC fit overrides), DynaMol v1.18+ `thin_film_3dc` slab electrostatics (`ewald-geometry = 3dc`), explicit `parameter_provenance` metadata, and Slurm/PBS/LSF `submit_hpc.sh` + zero-dependency `verify_provenance.py` SHA-256 verifier.
+- **Live CalChem v0.8.0+ / v0.9.0 CLI Bridge**:
+  - Added `POST /api/opv/qc_couplings` and `"calchem"` handoff target via `CALCHEM_BIN` / `PATH` (zero hardcoded paths); `qc.rs::run_calchem` now automatically falls back to live external `calchem_cli` when compiled without `--features calchem`.
+- **Modular Desktop QC Force-Field Panel (`QcForceFieldPanel.tsx`)**:
+  - Added dedicated Tab 3 inside `OpvPipelineModal.tsx` for CalChem CLI runs, RB dihedral fitting, Sobtop/OpenFF `.itp` import/validation, `thin_film_3dc`, and HPC scheduler export.
+- **Cross-Platform Release Workflow & Reproducible OPV Demo**:
+  - Added `.github/workflows/release.yml` (Windows/Linux/macOS `molforge-server` archives + `SHA256SUMS.txt` + idempotent npm/PyPI publishing).
+  - Added zero-hardcoding `examples/opv_pm6_y6_demo/run_demo.py` demonstrating the full `opv.molecule.v1 -> opv.qc_couplings.v1 -> dynamol.run_bundle.v1 -> molnova.scene.v1` loop.
+
+### Removed
+- Removed obsolete `molforge-next/` experimental Tauri shell (and its legacy hardcoded batch launcher) to eliminate architectural drift and maintain a clean repository tree.
+
 ## [v0.12.0] - 2026-12-26
 
 ### Added

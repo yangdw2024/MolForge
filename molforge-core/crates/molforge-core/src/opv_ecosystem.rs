@@ -13,6 +13,11 @@ use crate::indigo_mlip;
 use crate::io;
 use crate::linter::{self, LintReport};
 use crate::model::{AtomId, Cell, Molecule};
+use crate::opv_forcefield::{
+    self, gaff2_env_type, generate_hpc_submission_files, normalize_atomic_charges,
+    parse_external_itp, write_pairs_and_dihedrals_section, OpvQcCouplingsV1,
+    OPV_QC_COUPLINGS_SCHEMA,
+};
 use crate::provenance::{self, ProvenanceExportRequest};
 use crate::python_worker;
 use crate::summary;
@@ -921,6 +926,18 @@ pub struct MdBundleExportRequest {
     pub include_lammps: bool,
     #[serde(default)]
     pub source_smiles: Option<String>,
+    /// Optional `opv.qc_couplings.v1` payload (RESP/CM5/ESP charges + RB dihedral PES fits).
+    #[serde(default)]
+    pub qc_couplings: Option<OpvQcCouplingsV1>,
+    /// Optional external `.itp` topology text (Sobtop / Multiwfn / OpenFF / acpype).
+    #[serde(default)]
+    pub external_itp_text: Option<String>,
+    /// Enable DynaMol v1.18+ thin-film slab geometry (`ewald-geometry = 3dc`, anisotropic XY).
+    #[serde(default)]
+    pub thin_film_3dc: bool,
+    /// Optional HPC scheduler (`"slurm"` | `"pbs"` | `"lsf"`) to emit `submit_hpc.sh` + `verify_provenance.py`.
+    #[serde(default)]
+    pub hpc_scheduler: Option<String>,
 }
 
 fn default_md_engine() -> String {
@@ -948,6 +965,10 @@ impl Default for MdBundleExportRequest {
             nsteps: default_nsteps(),
             include_lammps: true,
             source_smiles: None,
+            qc_couplings: None,
+            external_itp_text: None,
+            thin_film_3dc: false,
+            hpc_scheduler: None,
         }
     }
 }
@@ -969,6 +990,12 @@ pub struct MdBundleExportResult {
     pub molnova_scene_path: String,
     pub provenance_path: String,
     pub sha256_chain: ProvenanceSha256Chain,
+    #[serde(default)]
+    pub parameter_provenance: String,
+    #[serde(default)]
+    pub dihedrals_count: usize,
+    #[serde(default)]
+    pub pairs_count: usize,
 }
 
 struct DecomposedGromacsSystem {
@@ -976,23 +1003,9 @@ struct DecomposedGromacsSystem {
     itp_text: String,
     molecules_blocks: Vec<(String, usize)>,
     primary_resname: String,
-}
-
-fn gaff_like_type_and_sigma_eps(z: u8, aromatic: bool) -> (&'static str, f64, f64) {
-    match z {
-        1 => ("ha", 0.25996, 0.06276),
-        6 if aromatic => ("ca", 0.33997, 0.35982),
-        6 => ("c3", 0.33997, 0.45773),
-        7 => ("nb", 0.32500, 0.71128),
-        8 => ("os", 0.30000, 0.71128),
-        9 => ("f", 0.31181, 0.25522),
-        14 => ("si", 0.38264, 1.25520),
-        16 => ("ss", 0.35636, 1.04600),
-        17 => ("cl", 0.34709, 1.10876),
-        34 => ("se", 0.37800, 1.21750),
-        35 => ("br", 0.35455, 1.33888),
-        _ => ("cx", 0.34000, 0.45000),
-    }
+    parameter_provenance: String,
+    dihedrals_count: usize,
+    pairs_count: usize,
 }
 
 fn decompose_contiguous_molecules(mol: &Molecule) -> Option<Vec<(usize, usize)>> {
@@ -1044,7 +1057,13 @@ fn decompose_contiguous_molecules(mol: &Molecule) -> Option<Vec<(usize, usize)>>
     Some(ranges)
 }
 
-fn build_gromacs_gro_and_itp(mol: &Molecule, mol_slug: &str, default_resname: &str) -> DecomposedGromacsSystem {
+fn build_gromacs_gro_and_itp(
+    mol: &Molecule,
+    mol_slug: &str,
+    default_resname: &str,
+    qc_couplings: Option<&OpvQcCouplingsV1>,
+    external_itp_text: Option<&str>,
+) -> Result<DecomposedGromacsSystem> {
     let ranges = decompose_contiguous_molecules(mol)
         .filter(|r| !r.is_empty())
         .unwrap_or_else(|| vec![(0, mol.atoms.len())]);
@@ -1109,7 +1128,40 @@ fn build_gromacs_gro_and_itp(mol: &Molecule, mol_slug: &str, default_resname: &s
         }
     }
 
-    // 1. Write frame.gro with per-molecule resnr & resname and L_box >= 2.5 nm
+    // 1. Compute simulation box (L_box >= 2.6 nm) and center non-periodic structures inside (0, L)
+    //    so both 3D PBC and DynaMol v1.18+ 3dc thin-film slab boundaries (0 < z < Lz) are respected.
+    let mut min_p = [f64::INFINITY; 3];
+    let mut max_p = [f64::NEG_INFINITY; 3];
+    for a in &mol.atoms {
+        for k in 0..3 {
+            min_p[k] = min_p[k].min(a.pos[k]);
+            max_p[k] = max_p[k].max(a.pos[k]);
+        }
+    }
+    let (lx_nm, ly_nm, lz_nm) = if let Some(ref c) = mol.cell {
+        (
+            (c.a * 0.1).max(2.5),
+            (c.b * 0.1).max(2.5),
+            (c.c * 0.1).max(2.5),
+        )
+    } else {
+        (
+            ((max_p[0] - min_p[0]) * 0.1 + 2.0).max(2.6),
+            ((max_p[1] - min_p[1]) * 0.1 + 2.0).max(2.6),
+            ((max_p[2] - min_p[2]) * 0.1 + 2.0).max(2.6),
+        )
+    };
+    let shift_nm = if mol.cell.is_none() && !mol.atoms.is_empty() {
+        [
+            0.5 * lx_nm - 0.5 * (min_p[0] + max_p[0]) * 0.1,
+            0.5 * ly_nm - 0.5 * (min_p[1] + max_p[1]) * 0.1,
+            0.5 * lz_nm - 0.5 * (min_p[2] + max_p[2]) * 0.1,
+        ]
+    } else {
+        [0.0, 0.0, 0.0]
+    };
+
+    // Write frame.gro with per-molecule resnr & resname
     let mut gro = String::with_capacity(128 + mol.atoms.len() * 48);
     let _ = writeln!(gro, "MolForge Studio -> DynaMol/GROMACS ({})", mol.name);
     let _ = writeln!(gro, "{:5}", mol.atoms.len());
@@ -1130,150 +1182,192 @@ fn build_gromacs_gro_and_itp(mol: &Molecule, mol_slug: &str, default_resname: &s
                 rname,
                 &aname[..aname.len().min(5)],
                 atom_nr,
-                a.pos[0] * 0.1,
-                a.pos[1] * 0.1,
-                a.pos[2] * 0.1
+                a.pos[0] * 0.1 + shift_nm[0],
+                a.pos[1] * 0.1 + shift_nm[1],
+                a.pos[2] * 0.1 + shift_nm[2]
             );
         }
     }
-    let (lx_nm, ly_nm, lz_nm) = if let Some(ref c) = mol.cell {
-        (
-            (c.a * 0.1).max(2.5),
-            (c.b * 0.1).max(2.5),
-            (c.c * 0.1).max(2.5),
-        )
-    } else {
-        let mut min_p = [f64::INFINITY; 3];
-        let mut max_p = [f64::NEG_INFINITY; 3];
-        for a in &mol.atoms {
-            for k in 0..3 {
-                min_p[k] = min_p[k].min(a.pos[k]);
-                max_p[k] = max_p[k].max(a.pos[k]);
-            }
-        }
-        (
-            ((max_p[0] - min_p[0]) * 0.1 + 2.0).max(2.6),
-            ((max_p[1] - min_p[1]) * 0.1 + 2.0).max(2.6),
-            ((max_p[2] - min_p[2]) * 0.1 + 2.0).max(2.6),
-        )
-    };
     let _ = writeln!(gro, "   {lx_nm:.5}   {ly_nm:.5}   {lz_nm:.5}");
 
-    // 2. Write itp/<slug>.itp with global [ atomtypes ] + per-species [ moleculetype ]
-    let mut itp = String::with_capacity(1024 + mol.atoms.len() * 80);
-    let _ = writeln!(itp, "; MolForge Studio OPV Force-Field Topology ({mol_slug})");
-    itp.push_str("[ atomtypes ]\n; name  at.num   mass      charge  ptype  sigma(nm)   epsilon(kJ/mol)\n");
-    let mut seen_types = std::collections::BTreeSet::new();
-    for a in &mol.atoms {
-        let (tname, sig, eps) = gaff_like_type_and_sigma_eps(a.z, a.aromatic);
-        if seen_types.insert(tname) {
-            let _ = writeln!(
-                itp,
-                "  {:<5} {:4}   {:8.4}   0.0000   A     {:.5}     {:.5}",
-                tname,
-                a.z,
-                elements::weight(a.z),
-                sig,
-                eps
-            );
+    // 2. Write itp/<slug>.itp: external Sobtop/OpenFF .itp OR chemical-environment GAFF2 + QC couplings
+    let mut total_pairs = 0usize;
+    let mut total_dihedrals = 0usize;
+    let parameter_provenance: String;
+    let itp = if let Some(ext_raw) = external_itp_text.map(str::trim).filter(|s| !s.is_empty()) {
+        let summary = parse_external_itp(ext_raw)?;
+        total_pairs = summary.pairs_count;
+        total_dihedrals = summary.dihedrals_count;
+        parameter_provenance = format!("external_itp:{}", summary.source_hint);
+        if !multi_species && !tmpl_names.is_empty() {
+            tmpl_names[0].0 = summary.moleculetype_name.clone();
         }
-    }
+        ext_raw.to_string()
+    } else {
+        // Precompute neighbor element/order lists for environment-aware GAFF2 atom typing
+        let mut atom_nbrs: Vec<Vec<(u8, u8, bool)>> = vec![Vec::new(); mol.atoms.len()];
+        for b in &mol.bonds {
+            if let (Some(&ia), Some(&ib)) = (id_to_global.get(&b.a), id_to_global.get(&b.b)) {
+                atom_nbrs[ia].push((mol.atoms[ib].z, b.order, b.aromatic || mol.atoms[ib].aromatic));
+                atom_nbrs[ib].push((mol.atoms[ia].z, b.order, b.aromatic || mol.atoms[ia].aromatic));
+            }
+        }
 
-    for (ti, &(start, end)) in unique_rep_range.iter().enumerate() {
-        let (ref mtype_name, ref rname) = tmpl_names[ti];
-        let slice = &mol.atoms[start..end];
-        let _ = writeln!(
-            itp,
-            "\n[ moleculetype ]\n; Name            nrexcl\n{:<16}  3\n\n[ atoms ]\n;   nr   type  resnr residue  atom   cgnr     charge       mass",
-            mtype_name
-        );
-
-        let target_q: i32 = slice.iter().map(|a| a.charge as i32).sum();
-        let raw_en: Vec<f64> = slice
-            .iter()
-            .map(|a| elements::by_z(a.z).and_then(|e| e.en).unwrap_or(2.20))
-            .collect();
-        let mean_en = if raw_en.is_empty() {
-            2.20
+        let mut itp_buf = String::with_capacity(2048 + mol.atoms.len() * 96);
+        let has_qc_charges = qc_couplings
+            .map(|c| !c.atomic_charges.is_empty())
+            .unwrap_or(false);
+        let has_qc_dihedrals = qc_couplings
+            .map(|c| !c.dihedral_fits.is_empty())
+            .unwrap_or(false);
+        parameter_provenance = if has_qc_charges || has_qc_dihedrals {
+            let cm = qc_couplings.map(|c| c.charge_model.as_str()).unwrap_or("qc");
+            format!("qc_couplings_v1:{cm}")
         } else {
-            raw_en.iter().sum::<f64>() / raw_en.len() as f64
+            "gaff2_typed_template".to_string()
         };
-        let mut q_vec: Vec<f64> = slice
-            .iter()
-            .enumerate()
-            .map(|(i, a)| (a.charge as f64) - 0.08 * (raw_en[i] - mean_en))
-            .collect();
-        if !q_vec.is_empty() {
-            let sum_q: f64 = q_vec.iter().sum();
-            let corr = (target_q as f64 - sum_q) / (q_vec.len() as f64);
-            for q in &mut q_vec {
-                *q += corr;
+
+        let _ = writeln!(
+            itp_buf,
+            "; MolForge Studio OPV Force-Field Topology ({mol_slug})"
+        );
+        let _ = writeln!(itp_buf, "; Parameter provenance: {parameter_provenance}");
+        itp_buf.push_str(
+            "[ atomtypes ]\n; name  at.num   mass      charge  ptype  sigma(nm)   epsilon(kJ/mol)\n",
+        );
+        let mut seen_types = std::collections::BTreeSet::new();
+        for (idx, a) in mol.atoms.iter().enumerate() {
+            let (tname, sig, eps) = gaff2_env_type(a, &atom_nbrs[idx]);
+            if seen_types.insert(tname) {
+                let _ = writeln!(
+                    itp_buf,
+                    "  {:<5} {:4}   {:8.4}   0.0000   A     {:.5}     {:.5}",
+                    tname,
+                    a.z,
+                    elements::weight(a.z),
+                    sig,
+                    eps
+                );
             }
         }
 
-        let mut elem_counters: BTreeMap<&'static str, usize> = BTreeMap::new();
-        for (local_i, a) in slice.iter().enumerate() {
-            let nr = local_i + 1;
-            let sym = elements::symbol_of(a.z);
-            let c = elem_counters.entry(sym).or_insert(0);
-            *c += 1;
-            let aname = format!("{sym}{c}");
-            let (tname, _, _) = gaff_like_type_and_sigma_eps(a.z, a.aromatic);
+        for (ti, &(start, end)) in unique_rep_range.iter().enumerate() {
+            let (ref mtype_name, ref rname) = tmpl_names[ti];
+            let slice = &mol.atoms[start..end];
             let _ = writeln!(
-                itp,
-                "{:6} {:>6} {:6} {:>6} {:>6} {:6} {:10.5} {:10.4}",
-                nr,
-                tname,
-                1,
-                rname,
-                &aname[..aname.len().min(6)],
-                nr,
-                q_vec[local_i],
-                elements::weight(a.z)
+                itp_buf,
+                "\n[ moleculetype ]\n; Name            nrexcl\n{:<16}  3\n\n[ atoms ]\n;   nr   type  resnr residue  atom   cgnr     charge       mass",
+                mtype_name
             );
-        }
 
-        itp.push_str("\n[ bonds ]\n;  ai    aj funct    b0(nm)       kb(kJ/mol/nm^2)\n");
-        let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
-        for &(u, v, order, arom) in &unique_sigs[ti].1 {
-            let ai = u + 1;
-            let aj = v + 1;
-            adj.entry(ai).or_default().push(aj);
-            adj.entry(aj).or_default().push(ai);
-            let pa = slice[u].pos;
-            let pb = slice[v].pos;
-            let dist_nm = (((pa[0] - pb[0]).powi(2)
-                + (pa[1] - pb[1]).powi(2)
-                + (pa[2] - pb[2]).powi(2))
-            .sqrt()
-                * 0.1)
-                .clamp(0.095, 0.240);
-            let kb = if order >= 2 || arom { 380_000.0 } else { 260_000.0 };
-            let _ = writeln!(itp, "{:5} {:5}     1   {:.5}   {:.1}", ai, aj, dist_nm, kb);
-        }
+            let target_q: i32 = slice.iter().map(|a| a.charge as i32).sum();
+            let q_vec: Vec<f64> = if let Some(qc) = qc_couplings {
+                if qc.atomic_charges.len() == slice.len() {
+                    normalize_atomic_charges(&qc.atomic_charges, target_q)
+                } else if qc.atomic_charges.len() == mol.atoms.len() {
+                    normalize_atomic_charges(&qc.atomic_charges[start..end], target_q)
+                } else {
+                    let raw_en: Vec<f64> = slice
+                        .iter()
+                        .map(|a| elements::by_z(a.z).and_then(|e| e.en).unwrap_or(2.20))
+                        .collect();
+                    let mean_en = raw_en.iter().sum::<f64>() / (raw_en.len().max(1) as f64);
+                    let raw_q: Vec<f64> = slice
+                        .iter()
+                        .enumerate()
+                        .map(|(i, a)| (a.charge as f64) - 0.08 * (raw_en[i] - mean_en))
+                        .collect();
+                    normalize_atomic_charges(&raw_q, target_q)
+                }
+            } else {
+                let raw_en: Vec<f64> = slice
+                    .iter()
+                    .map(|a| elements::by_z(a.z).and_then(|e| e.en).unwrap_or(2.20))
+                    .collect();
+                let mean_en = raw_en.iter().sum::<f64>() / (raw_en.len().max(1) as f64);
+                let raw_q: Vec<f64> = slice
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| (a.charge as f64) - 0.08 * (raw_en[i] - mean_en))
+                    .collect();
+                normalize_atomic_charges(&raw_q, target_q)
+            };
 
-        itp.push_str("\n[ angles ]\n;  ai    aj    ak funct   theta0(deg)   ktheta(kJ/mol/rad^2)\n");
-        let mut centers: Vec<usize> = adj.keys().copied().collect();
-        centers.sort_unstable();
-        for center in centers {
-            let nbrs = &adj[&center];
-            if nbrs.len() < 2 {
-                continue;
+            let mut elem_counters: BTreeMap<&'static str, usize> = BTreeMap::new();
+            for (local_i, a) in slice.iter().enumerate() {
+                let nr = local_i + 1;
+                let sym = elements::symbol_of(a.z);
+                let c = elem_counters.entry(sym).or_insert(0);
+                *c += 1;
+                let aname = format!("{sym}{c}");
+                let (tname, _, _) = gaff2_env_type(a, &atom_nbrs[start + local_i]);
+                let _ = writeln!(
+                    itp_buf,
+                    "{:6} {:>6} {:6} {:>6} {:>6} {:6} {:10.5} {:10.4}",
+                    nr,
+                    tname,
+                    1,
+                    rname,
+                    &aname[..aname.len().min(6)],
+                    nr,
+                    q_vec[local_i],
+                    elements::weight(a.z)
+                );
             }
-            for i in 0..nbrs.len() {
-                for j in (i + 1)..nbrs.len() {
-                    let ai = nbrs[i];
-                    let ak = nbrs[j];
-                    let theta = if slice[center - 1].aromatic { 120.0 } else { 109.5 };
-                    let _ = writeln!(
-                        itp,
-                        "{:5} {:5} {:5}     1    {:7.2}      460.0",
-                        ai, center, ak, theta
-                    );
+
+            itp_buf.push_str("\n[ bonds ]\n;  ai    aj funct    b0(nm)       kb(kJ/mol/nm^2)\n");
+            let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+            for &(u, v, order, arom) in &unique_sigs[ti].1 {
+                let ai = u + 1;
+                let aj = v + 1;
+                adj.entry(ai).or_default().push(aj);
+                adj.entry(aj).or_default().push(ai);
+                let pa = slice[u].pos;
+                let pb = slice[v].pos;
+                let dist_nm = (((pa[0] - pb[0]).powi(2)
+                    + (pa[1] - pb[1]).powi(2)
+                    + (pa[2] - pb[2]).powi(2))
+                .sqrt()
+                    * 0.1)
+                    .clamp(0.095, 0.240);
+                let kb = if order >= 2 || arom { 380_000.0 } else { 260_000.0 };
+                let _ = writeln!(itp_buf, "{:5} {:5}     1   {:.5}   {:.1}", ai, aj, dist_nm, kb);
+            }
+
+            itp_buf.push_str(
+                "\n[ angles ]\n;  ai    aj    ak funct   theta0(deg)   ktheta(kJ/mol/rad^2)\n",
+            );
+            let mut centers: Vec<usize> = adj.keys().copied().collect();
+            centers.sort_unstable();
+            for center in centers {
+                let nbrs = &adj[&center];
+                if nbrs.len() < 2 {
+                    continue;
+                }
+                for i in 0..nbrs.len() {
+                    for j in (i + 1)..nbrs.len() {
+                        let ai = nbrs[i];
+                        let ak = nbrs[j];
+                        let theta = if slice[center - 1].aromatic { 120.0 } else { 109.5 };
+                        let _ = writeln!(
+                            itp_buf,
+                            "{:5} {:5} {:5}     1    {:7.2}      460.0",
+                            ai, center, ak, theta
+                        );
+                    }
                 }
             }
+
+            let fits = qc_couplings
+                .map(|c| c.dihedral_fits.as_slice())
+                .unwrap_or(&[]);
+            let (npairs, ndihs) =
+                write_pairs_and_dihedrals_section(&mut itp_buf, slice, &unique_sigs[ti].1, fits);
+            total_pairs += npairs;
+            total_dihedrals += ndihs;
         }
-    }
+        itp_buf
+    };
 
     // 3. Run-length encode [ molecules ] blocks in exact frame.gro atom order
     let mut blocks: Vec<(String, usize)> = Vec::new();
@@ -1294,12 +1388,15 @@ fn build_gromacs_gro_and_itp(mol: &Molecule, mol_slug: &str, default_resname: &s
         .map(|(_, r)| r.clone())
         .unwrap_or_else(|| default_resname.to_string());
 
-    DecomposedGromacsSystem {
+    Ok(DecomposedGromacsSystem {
         gro_text: gro,
         itp_text: itp,
         molecules_blocks: blocks,
         primary_resname,
-    }
+        parameter_provenance,
+        dihedrals_count: total_dihedrals,
+        pairs_count: total_pairs,
+    })
 }
 
 fn write_lammps_files(mol: &Molecule, temp_k: f64, nsteps: u64) -> (String, String) {
@@ -1436,10 +1533,19 @@ pub fn export_dynamol_run_bundle(
     let slug = safe_slug(&mol.name);
     let rname = resname_4(&mol.name, "OPV");
 
-    let decomposed = build_gromacs_gro_and_itp(mol, &slug, &rname);
+    let decomposed = build_gromacs_gro_and_itp(
+        mol,
+        &slug,
+        &rname,
+        req.qc_couplings.as_ref(),
+        req.external_itp_text.as_deref(),
+    )?;
     let gro_text = decomposed.gro_text;
     let itp_text = decomposed.itp_text;
     let rname = decomposed.primary_resname;
+    let parameter_provenance = decomposed.parameter_provenance;
+    let dihedrals_count = decomposed.dihedrals_count;
+    let pairs_count = decomposed.pairs_count;
 
     // 1. frame.gro
     let gro_path = out_dir.join("frame.gro");
@@ -1472,8 +1578,13 @@ pub fn export_dynamol_run_bundle(
     let top_path = out_dir.join("system.top");
     std::fs::write(&top_path, &top_text)?;
 
-    // 4. md.mdp
-    let mdp_text = engines::generate_gromacs_mdp("npt", req.nsteps, req.dt_ps, req.temp_k);
+    // 4. md.mdp (optional DynaMol v1.18+ 3dc thin-film slab geometry)
+    let mut mdp_text = engines::generate_gromacs_mdp("npt", req.nsteps, req.dt_ps, req.temp_k);
+    if req.thin_film_3dc {
+        mdp_text.push_str(
+            "\n; DynaMol v1.18+ thin-film slab geometry (3dc + anisotropic-xy)\newald-geometry          = 3dc\npcoupltype              = semiisotropic\n",
+        );
+    }
     let mdp_path = out_dir.join("md.mdp");
     std::fs::write(&mdp_path, &mdp_text)?;
 
@@ -1527,6 +1638,33 @@ pub fn export_dynamol_run_bundle(
         std::fs::write(&data_p, lmp_data)?;
         written_files.push(in_p.to_string_lossy().to_string());
         written_files.push(data_p.to_string_lossy().to_string());
+    }
+
+    // 7b. Optional opv.qc_couplings.v1 artifact inside bundle
+    if let Some(ref qc) = req.qc_couplings {
+        let qc_path = out_dir.join("qc_couplings.json");
+        std::fs::write(
+            &qc_path,
+            serde_json::to_vec_pretty(qc).map_err(|e| CoreError::Parse(e.to_string()))?,
+        )?;
+        written_files.push(qc_path.to_string_lossy().to_string());
+    }
+
+    // 7c. Optional HPC scheduler submission script + zero-dependency SHA-256 verifier
+    if let Some(sched) = req
+        .hpc_scheduler
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let (submit_sh, verify_py) =
+            generate_hpc_submission_files(sched, &slug, engine, req.thin_film_3dc);
+        let sub_p = out_dir.join("submit_hpc.sh");
+        let ver_p = out_dir.join("verify_provenance.py");
+        std::fs::write(&sub_p, submit_sh)?;
+        std::fs::write(&ver_p, verify_py)?;
+        written_files.push(sub_p.to_string_lossy().to_string());
+        written_files.push(ver_p.to_string_lossy().to_string());
     }
 
     // 8. Full SHA-256 Provenance Chain (`molforge.provenance.v1`)
@@ -1595,6 +1733,11 @@ pub fn export_dynamol_run_bundle(
             "trajectory": traj_rel,
             "molnova_scene": "outputs/molnova_scene.json"
         },
+        "parameter_provenance": parameter_provenance,
+        "qc_couplings_schema": req.qc_couplings.as_ref().map(|_| OPV_QC_COUPLINGS_SCHEMA),
+        "thin_film_3dc": req.thin_film_3dc,
+        "dihedrals_count": dihedrals_count,
+        "pairs_count": pairs_count,
         "sha256_chain": sha_chain
     });
     let bundle_json_path = out_dir.join("bundle.json");
@@ -1612,6 +1755,9 @@ pub fn export_dynamol_run_bundle(
         molnova_scene_path: scene_path.to_string_lossy().to_string(),
         provenance_path: prov_path.to_string_lossy().to_string(),
         sha256_chain: sha_chain,
+        parameter_provenance,
+        dihedrals_count,
+        pairs_count,
     })
 }
 
@@ -1732,8 +1878,37 @@ pub fn handoff_to_ecosystem_tool(
                 cli_command: cli_cmd,
             })
         }
+        "calchem" => {
+            let xyz_p = out_dir.join(format!("{slug}.xyz"));
+            std::fs::write(&xyz_p, io::write_xyz(mol))?;
+            let fchk_p = out_dir.join(format!("{slug}.fchk"));
+            let exe = opv_forcefield::find_calchem_cli_binary();
+            let mut launched = false;
+            let mut artifact = xyz_p.clone();
+            if launch && exe.is_some() {
+                let c_req = opv_forcefield::CalchemCliRequest::default();
+                if let Ok(_res) = opv_forcefield::run_calchem_cli_couplings(mol, out_dir, &c_req) {
+                    launched = true;
+                    artifact = out_dir.join("qc_couplings.json");
+                }
+            }
+            let cli_cmd = format!(
+                "calchem_cli --task energy --method rks --xc b3lyp --basis def2-SVP --json --write-fchk \"{}\" \"{}\"",
+                fchk_p.display(),
+                xyz_p.display()
+            );
+            Ok(EcosystemHandoffResult {
+                ok: true,
+                target: "calchem".to_string(),
+                executable_detected: exe.is_some(),
+                executable_path: exe.map(|p| p.display().to_string()),
+                launched,
+                artifact_path: artifact.to_string_lossy().to_string(),
+                cli_command: cli_cmd,
+            })
+        }
         other => Err(CoreError::InvalidOp(format!(
-            "不支持的生态移交目标 '{other}'（支持 molnova / wavecraft / dynamol）"
+            "不支持的生态移交目标 '{other}'（支持 molnova / wavecraft / dynamol / calchem）"
         ))),
     }
 }

@@ -1341,6 +1341,68 @@ pub fn handle(
                 Err(e) => err_response(400, e.to_string()),
             }
         }
+        (Method::Post, "/api/opv/qc_couplings") => {
+            let body = parse_json_body!(req);
+            let Some(raw_dir) = body["out_dir"].as_str() else {
+                return err_response(400, "out_dir required");
+            };
+            let safe_dir = match sanitize_disk_dir(raw_dir) {
+                Ok(d) => d,
+                Err(e) => return err_response(400, e),
+            };
+            let c_req = molforge_core::opv_forcefield::CalchemCliRequest {
+                xc: body["xc"].as_str().unwrap_or("b3lyp").to_string(),
+                basis: body["basis"].as_str().unwrap_or("sto-3g").to_string(),
+                charge: body["charge"].as_i64().unwrap_or(0) as i32,
+                multiplicity: body["multiplicity"].as_u64().unwrap_or(1).max(1) as usize,
+                gpu: body["gpu"].as_bool().unwrap_or(false),
+                write_fchk: body["write_fchk"].as_bool().unwrap_or(true),
+                frag_split: body["frag_split"].as_u64().map(|v| v as usize),
+            };
+            let mol = match state.lock() {
+                Ok(st) => st.bus.mol.clone(),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            match molforge_core::opv_forcefield::run_calchem_cli_couplings(&mol, &safe_dir, &c_req)
+            {
+                Ok(couplings) => json_response(200, &json!({ "ok": true, "couplings": couplings })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/fit_dihedral_rb") => {
+            let body = parse_json_body!(req);
+            let Some(pts_arr) = body["points"].as_array() else {
+                return err_response(400, "points array [[angle_deg, energy], ...] required");
+            };
+            let mut pts = Vec::with_capacity(pts_arr.len());
+            for item in pts_arr {
+                if let (Some(a), Some(e)) = (item[0].as_f64(), item[1].as_f64()) {
+                    pts.push((a, e));
+                }
+            }
+            let in_kcal = body["energies_in_kcal"].as_bool().unwrap_or(false);
+            match molforge_core::opv_forcefield::fit_rb_dihedral_from_pes(&pts, in_kcal) {
+                Ok((coeffs, rmse)) => json_response(
+                    200,
+                    &json!({
+                        "ok": true,
+                        "rb_coeffs_kj_mol": coeffs,
+                        "rmse_kj_mol": rmse,
+                    }),
+                ),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/import_itp") => {
+            let body = parse_json_body!(req);
+            let Some(itp_text) = body["itp_text"].as_str() else {
+                return err_response(400, "itp_text required");
+            };
+            match molforge_core::opv_forcefield::parse_external_itp(itp_text) {
+                Ok(summary) => json_response(200, &json!({ "ok": true, "summary": summary })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
         (Method::Post, "/api/opv/export_md_bundle") => {
             let body = parse_json_body!(req);
             let Some(raw_dir) = body["out_dir"].as_str() else {
@@ -1350,6 +1412,14 @@ pub fn handle(
                 Ok(d) => d,
                 Err(e) => return err_response(400, e),
             };
+            let qc_couplings: Option<molforge_core::opv_forcefield::OpvQcCouplingsV1> =
+                body.get("qc_couplings").and_then(|v| {
+                    if v.is_null() {
+                        None
+                    } else {
+                        serde_json::from_value(v.clone()).ok()
+                    }
+                });
             let bundle_req = molforge_core::opv_ecosystem::MdBundleExportRequest {
                 engine: body["engine"].as_str().unwrap_or("dynamol").to_string(),
                 temp_k: body["temp_k"].as_f64().unwrap_or(300.0),
@@ -1357,6 +1427,10 @@ pub fn handle(
                 nsteps: body["nsteps"].as_u64().unwrap_or(500_000),
                 include_lammps: body["include_lammps"].as_bool().unwrap_or(true),
                 source_smiles: body["source_smiles"].as_str().map(String::from),
+                qc_couplings,
+                external_itp_text: body["external_itp_text"].as_str().map(String::from),
+                thin_film_3dc: body["thin_film_3dc"].as_bool().unwrap_or(false),
+                hpc_scheduler: body["hpc_scheduler"].as_str().map(String::from),
             };
             let mol = match state.lock() {
                 Ok(st) => st.bus.mol.clone(),

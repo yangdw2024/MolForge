@@ -15,12 +15,14 @@ import {
 import { molApi } from "../../services/api";
 import { useStudioStore } from "../../store/useStudioStore";
 import { StructureThumbnail2D } from "../common/StructureThumbnail2D";
+import { QcForceFieldPanel } from "./opv/QcForceFieldPanel";
 import type {
   BlendBoxReport,
   DimerBuildReport,
   EcosystemHandoffResult,
   MdBundleExportResult,
   OpvMoleculeV1,
+  OpvQcCouplingsV1,
   QcEngineExportId,
   VisualVerifyReport,
 } from "../../types/studio";
@@ -47,7 +49,7 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
   const runTask = useStudioStore((s) => s.runTask);
   const setLayoutMode = useStudioStore((s) => s.setLayoutMode);
 
-  const [tab, setTab] = useState<"verify" | "builder3d" | "orchestrator">("verify");
+  const [tab, setTab] = useState<"verify" | "builder3d" | "forcefield" | "orchestrator">("verify");
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -96,6 +98,12 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
   const [nsteps, setNsteps] = useState(500000);
   const [mdBundleRes, setMdBundleRes] = useState<MdBundleExportResult | null>(null);
   const [handoffRes, setHandoffRes] = useState<EcosystemHandoffResult | null>(null);
+
+  // Tab 3b: QC Force-Field Parameterization (`opv.qc_couplings.v1`), External .itp, 3dc & HPC
+  const [qcCouplings, setQcCouplings] = useState<OpvQcCouplingsV1 | null>(null);
+  const [externalItpText, setExternalItpText] = useState("");
+  const [thinFilm3dc, setThinFilm3dc] = useState(false);
+  const [hpcScheduler, setHpcScheduler] = useState("");
 
   if (!open) return null;
 
@@ -274,6 +282,10 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
         nsteps,
         include_lammps: true,
         source_smiles: manualSmiles.trim() || undefined,
+        qc_couplings: qcCouplings ?? undefined,
+        external_itp_text: externalItpText.trim() || undefined,
+        thin_film_3dc: thinFilm3dc,
+        hpc_scheduler: hpcScheduler || undefined,
       });
       setMdBundleRes(res.result);
     } catch (e) {
@@ -283,7 +295,10 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
     }
   };
 
-  const handleEcosystemHandoff = async (target: "molnova" | "wavecraft" | "dynamol", launch: boolean) => {
+  const handleEcosystemHandoff = async (
+    target: "molnova" | "wavecraft" | "dynamol" | "calchem",
+    launch: boolean
+  ) => {
     if (!mdOutDir.trim()) {
       setErrorMsg("请先填写本地绝对工作目录以落盘移交协议清单（molnova.scene.v1 / .xyz / bundle.json）");
       return;
@@ -344,9 +359,10 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
           style={{ borderColor: "var(--border-subtle)" }}
         >
           {[
-            { id: "verify", label: "1. 文献识图 & 双向视觉 Diff (opv.molecule.v1)", icon: FileSearch },
-            { id: "builder3d", label: "2. 3D π-π 二聚体 & 周期共混盒", icon: Layers },
-            { id: "orchestrator", label: "3. 9 引擎量化 / DynaMol MD / MolNova·WaveCraft 移交", icon: Cpu },
+            { id: "verify", label: "1. 文献识图 & 双向视觉 Diff", icon: FileSearch },
+            { id: "builder3d", label: "2. 3D 二聚体 & 共混盒", icon: Layers },
+            { id: "forcefield", label: "3. QC 力场 & 外部 .itp / HPC", icon: Box },
+            { id: "orchestrator", label: "4. 9 引擎 / DynaMol / 生态移交", icon: Cpu },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -813,6 +829,21 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
             </div>
           )}
 
+          {tab === "forcefield" && (
+            <QcForceFieldPanel
+              outDir={mdOutDir}
+              qcCouplings={qcCouplings}
+              onChangeQcCouplings={setQcCouplings}
+              externalItpText={externalItpText}
+              onChangeExternalItpText={setExternalItpText}
+              thinFilm3dc={thinFilm3dc}
+              onChangeThinFilm3dc={setThinFilm3dc}
+              hpcScheduler={hpcScheduler}
+              onChangeHpcScheduler={setHpcScheduler}
+              onError={setErrorMsg}
+            />
+          )}
+
           {tab === "orchestrator" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* 9-Engine Unified QC Input Generator */}
@@ -974,6 +1005,15 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                     <ExternalLink size={12} />
                     <span>移交 WaveCraft</span>
                   </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleEcosystemHandoff("calchem", true)}
+                    className="studio-btn !h-7.5 !px-2.5 text-[11px]"
+                  >
+                    <ExternalLink size={12} />
+                    <span>移交 CalChem</span>
+                  </button>
                 </div>
 
                 {mdBundleRes && (
@@ -984,6 +1024,11 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                     <div className="font-semibold text-emerald-400">
                       已落盘 {mdBundleRes.schema} ({mdBundleRes.files.length} 个文件，零绝对路径污染)
                     </div>
+                    {mdBundleRes.parameter_provenance && (
+                      <div>
+                        参数溯源: {mdBundleRes.parameter_provenance} · 二面角: {mdBundleRes.dihedrals_count ?? 0} · 1-4 Pairs: {mdBundleRes.pairs_count ?? 0}
+                      </div>
+                    )}
                     <div>2D/SMILES SHA-256: {mdBundleRes.sha256_chain.smiles_or_2d_sha256.slice(0, 20)}…</div>
                     <div>3D XYZ SHA-256: {mdBundleRes.sha256_chain.conformer_3d_xyz_sha256.slice(0, 20)}…</div>
                     <div>ITP 力场 SHA-256: {mdBundleRes.sha256_chain.forcefield_itp_sha256.slice(0, 20)}…</div>

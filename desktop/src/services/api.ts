@@ -467,13 +467,45 @@ export const molApi = {
     nsteps?: number;
     include_lammps?: boolean;
     source_smiles?: string;
+    qc_couplings?: import("../types/studio").OpvQcCouplingsV1;
+    external_itp_text?: string;
+    thin_film_3dc?: boolean;
+    hpc_scheduler?: string;
   }) =>
     requestJson<{ ok: boolean; result: MdBundleExportResult }>("/api/opv/export_md_bundle", {
       method: "POST",
       body: JSON.stringify(params),
     }),
+  opvQcCouplings: (params: {
+    out_dir: string;
+    xc?: string;
+    basis?: string;
+    charge?: number;
+    multiplicity?: number;
+    gpu?: boolean;
+    write_fchk?: boolean;
+    frag_split?: number;
+  }) =>
+    requestJson<{ ok: boolean; couplings: import("../types/studio").OpvQcCouplingsV1 }>(
+      "/api/opv/qc_couplings",
+      { method: "POST", body: JSON.stringify(params) }
+    ),
+  opvFitDihedralRb: (params: {
+    points: Array<[number, number]>;
+    energies_in_kcal?: boolean;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      rb_coeffs_kj_mol: [number, number, number, number, number, number];
+      rmse_kj_mol: number;
+    }>("/api/opv/fit_dihedral_rb", { method: "POST", body: JSON.stringify(params) }),
+  opvImportItp: (params: { itp_text: string }) =>
+    requestJson<{ ok: boolean; summary: import("../types/studio").ExternalItpSummary }>(
+      "/api/opv/import_itp",
+      { method: "POST", body: JSON.stringify(params) }
+    ),
   opvHandoff: (params: {
-    target: "molnova" | "wavecraft" | "dynamol";
+    target: "molnova" | "wavecraft" | "dynamol" | "calchem";
     out_dir: string;
     wavefunction_path?: string;
     launch?: boolean;

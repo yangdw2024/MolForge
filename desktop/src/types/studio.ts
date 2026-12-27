@@ -838,6 +838,52 @@ export interface ProvenanceSha256Chain {
   mdp_sha256: string;
 }
 
+export interface DihedralTorsionFit {
+  ai: number;
+  aj: number;
+  ak: number;
+  al: number;
+  rb_coeffs_kj_mol: [number, number, number, number, number, number];
+  rmse_kj_mol?: number | null;
+  source: string;
+}
+
+export interface OpvQcCouplingsV1 {
+  schema: string;
+  molecule_name: string;
+  engine: string;
+  engine_version: string;
+  method: string;
+  charge_model: string;
+  atomic_charges: number[];
+  dihedral_fits: DihedralTorsionFit[];
+  total_energy_hartree?: number | null;
+  homo_ev?: number | null;
+  lumo_ev?: number | null;
+  gap_ev?: number | null;
+  dipole_debye?: number | null;
+  lambda_hole_ev?: number | null;
+  lambda_electron_ev?: number | null;
+  v_hole_mev?: number | null;
+  v_electron_mev?: number | null;
+  fchk_path?: string | null;
+  notes?: string | null;
+}
+
+export interface ExternalItpSummary {
+  valid: boolean;
+  moleculetype_name: string;
+  atomtypes_count: number;
+  atom_count: number;
+  net_charge: number;
+  bonds_count: number;
+  angles_count: number;
+  dihedrals_count: number;
+  pairs_count: number;
+  source_hint: string;
+  warnings: string[];
+}
+
 export interface MdBundleExportResult {
   schema: string;
   engine: string;
@@ -846,6 +892,9 @@ export interface MdBundleExportResult {
   molnova_scene_path: string;
   provenance_path: string;
   sha256_chain: ProvenanceSha256Chain;
+  parameter_provenance?: string;
+  dihedrals_count?: number;
+  pairs_count?: number;
 }
 
 export interface EcosystemHandoffResult {
