@@ -803,7 +803,7 @@ pub fn build_periodic_blend_box_3d(
     let box_len_ang = vol_from_rho
         .cbrt()
         .max(n_grid as f64 * min_cell_spacing)
-        .max(18.0);
+        .max(26.0);
 
     let spacing = box_len_ang / (n_grid as f64);
     let mut slots: Vec<[f64; 3]> = Vec::with_capacity(n_grid * n_grid * n_grid);
@@ -861,9 +861,9 @@ pub fn build_periodic_blend_box_3d(
             for (ai, atom) in mol.atoms.iter().enumerate() {
                 let rot = rotate_euler(tmpl[ai], ang_a, ang_b, ang_g);
                 let p3 = [
-                    (center[0] + rot[0]).rem_euclid(box_len_ang),
-                    (center[1] + rot[1]).rem_euclid(box_len_ang),
-                    (center[2] + rot[2]).rem_euclid(box_len_ang),
+                    center[0] + rot[0],
+                    center[1] + rot[1],
+                    center[2] + rot[2],
                 ];
                 let p2 = [p3[0], p3[1]];
                 let nid = out.push_atom(atom.z, p3, p2);
@@ -971,58 +971,11 @@ pub struct MdBundleExportResult {
     pub sha256_chain: ProvenanceSha256Chain,
 }
 
-fn write_gromacs_gro(mol: &Molecule, resname: &str) -> String {
-    let mut out = String::with_capacity(128 + mol.atoms.len() * 48);
-    let _ = writeln!(out, "MolForge Studio -> DynaMol/GROMACS ({})", mol.name);
-    let _ = writeln!(out, "{:5}", mol.atoms.len());
-
-    let mut elem_counters: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for (idx, a) in mol.atoms.iter().enumerate() {
-        let sym = elements::symbol_of(a.z);
-        let c = elem_counters.entry(sym).or_insert(0);
-        *c += 1;
-        let aname = format!("{sym}{c}");
-        let atom_nr = (idx + 1) % 100_000;
-        // Convert Å -> nm (1 Å = 0.1 nm)
-        let x_nm = a.pos[0] * 0.1;
-        let y_nm = a.pos[1] * 0.1;
-        let z_nm = a.pos[2] * 0.1;
-        let _ = writeln!(
-            out,
-            "{:5}{:<5}{:>5}{:5}{:8.3}{:8.3}{:8.3}",
-            1,
-            resname,
-            &aname[..aname.len().min(5)],
-            atom_nr,
-            x_nm,
-            y_nm,
-            z_nm
-        );
-    }
-
-    let (lx_nm, ly_nm, lz_nm) = if let Some(ref c) = mol.cell {
-        (
-            (c.a * 0.1).max(1.5),
-            (c.b * 0.1).max(1.5),
-            (c.c * 0.1).max(1.5),
-        )
-    } else {
-        let mut min_p = [f64::INFINITY; 3];
-        let mut max_p = [f64::NEG_INFINITY; 3];
-        for a in &mol.atoms {
-            for k in 0..3 {
-                min_p[k] = min_p[k].min(a.pos[k]);
-                max_p[k] = max_p[k].max(a.pos[k]);
-            }
-        }
-        (
-            ((max_p[0] - min_p[0]) * 0.1 + 2.0).max(2.5),
-            ((max_p[1] - min_p[1]) * 0.1 + 2.0).max(2.5),
-            ((max_p[2] - min_p[2]) * 0.1 + 2.0).max(2.5),
-        )
-    };
-    let _ = writeln!(out, "   {lx_nm:.5}   {ly_nm:.5}   {lz_nm:.5}");
-    out
+struct DecomposedGromacsSystem {
+    gro_text: String,
+    itp_text: String,
+    molecules_blocks: Vec<(String, usize)>,
+    primary_resname: String,
 }
 
 fn gaff_like_type_and_sigma_eps(z: u8, aromatic: bool) -> (&'static str, f64, f64) {
@@ -1042,16 +995,180 @@ fn gaff_like_type_and_sigma_eps(z: u8, aromatic: bool) -> (&'static str, f64, f6
     }
 }
 
-fn write_gromacs_itp(mol: &Molecule, mol_slug: &str, resname: &str) -> String {
-    let mut out = String::with_capacity(1024 + mol.atoms.len() * 80 + mol.bonds.len() * 64);
-    let _ = writeln!(out, "; MolForge Studio OPV Force-Field Topology ({mol_slug})");
-    out.push_str("[ atomtypes ]\n; name  at.num   mass      charge  ptype  sigma(nm)   epsilon(kJ/mol)\n");
+fn decompose_contiguous_molecules(mol: &Molecule) -> Option<Vec<(usize, usize)>> {
+    let n = mol.atoms.len();
+    if n == 0 {
+        return None;
+    }
+    let mut id_to_idx: HashMap<AtomId, usize> = HashMap::with_capacity(n);
+    for (idx, a) in mol.atoms.iter().enumerate() {
+        id_to_idx.insert(a.id, idx);
+    }
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for b in &mol.bonds {
+        if let (Some(&ia), Some(&ib)) = (id_to_idx.get(&b.a), id_to_idx.get(&b.b)) {
+            adj[ia].push(ib);
+            adj[ib].push(ia);
+        }
+    }
+    let mut visited = vec![false; n];
+    let mut ranges = Vec::new();
+    let mut idx = 0usize;
+    while idx < n {
+        if visited[idx] {
+            idx += 1;
+            continue;
+        }
+        let mut stack = vec![idx];
+        visited[idx] = true;
+        let mut min_i = idx;
+        let mut max_i = idx;
+        let mut cnt = 0usize;
+        while let Some(u) = stack.pop() {
+            cnt += 1;
+            min_i = min_i.min(u);
+            max_i = max_i.max(u);
+            for &v in &adj[u] {
+                if !visited[v] {
+                    visited[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+        if max_i - min_i + 1 != cnt || min_i != idx {
+            return None;
+        }
+        ranges.push((min_i, max_i + 1));
+        idx = max_i + 1;
+    }
+    Some(ranges)
+}
+
+fn build_gromacs_gro_and_itp(mol: &Molecule, mol_slug: &str, default_resname: &str) -> DecomposedGromacsSystem {
+    let ranges = decompose_contiguous_molecules(mol)
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| vec![(0, mol.atoms.len())]);
+
+    let mut id_to_global: HashMap<AtomId, usize> = HashMap::with_capacity(mol.atoms.len());
+    for (idx, a) in mol.atoms.iter().enumerate() {
+        id_to_global.insert(a.id, idx);
+    }
+
+    type MolSig = (Vec<(u8, bool)>, Vec<(usize, usize, u8, bool)>);
+    let mut unique_sigs: Vec<MolSig> = Vec::new();
+    let mut unique_rep_range: Vec<(usize, usize)> = Vec::new();
+    let mut instance_tmpl_idx: Vec<usize> = Vec::with_capacity(ranges.len());
+
+    for &(start, end) in &ranges {
+        let atom_sig: Vec<(u8, bool)> = mol.atoms[start..end]
+            .iter()
+            .map(|a| (a.z, a.aromatic))
+            .collect();
+        let mut bond_sig: Vec<(usize, usize, u8, bool)> = Vec::new();
+        for b in &mol.bonds {
+            if let (Some(&ia), Some(&ib)) = (id_to_global.get(&b.a), id_to_global.get(&b.b)) {
+                if ia >= start && ia < end && ib >= start && ib < end {
+                    let mut u = ia - start;
+                    let mut v = ib - start;
+                    if u > v {
+                        std::mem::swap(&mut u, &mut v);
+                    }
+                    bond_sig.push((u, v, b.order, b.aromatic));
+                }
+            }
+        }
+        bond_sig.sort_unstable();
+        let sig = (atom_sig, bond_sig);
+        let tidx = if let Some(pos) = unique_sigs.iter().position(|s| *s == sig) {
+            pos
+        } else {
+            unique_sigs.push(sig);
+            unique_rep_range.push((start, end));
+            unique_sigs.len() - 1
+        };
+        instance_tmpl_idx.push(tidx);
+    }
+
+    let multi_species = unique_sigs.len() > 1;
+    let role_names = ["DON", "ACC", "GST", "ML4", "ML5"];
+    let mut tmpl_names: Vec<(String, String)> = Vec::with_capacity(unique_sigs.len());
+    for ti in 0..unique_sigs.len() {
+        if !multi_species {
+            let clean_name = if ranges.len() > 1 {
+                default_resname.to_string()
+            } else {
+                mol_slug.to_string()
+            };
+            tmpl_names.push((clean_name, default_resname.to_string()));
+        } else if ti < role_names.len() {
+            let rn = role_names[ti].to_string();
+            tmpl_names.push((rn.clone(), rn));
+        } else {
+            let rn = format!("M{:02}", ti + 1);
+            tmpl_names.push((rn.clone(), rn));
+        }
+    }
+
+    // 1. Write frame.gro with per-molecule resnr & resname and L_box >= 2.5 nm
+    let mut gro = String::with_capacity(128 + mol.atoms.len() * 48);
+    let _ = writeln!(gro, "MolForge Studio -> DynaMol/GROMACS ({})", mol.name);
+    let _ = writeln!(gro, "{:5}", mol.atoms.len());
+    for (mol_idx, &(start, end)) in ranges.iter().enumerate() {
+        let (_, ref rname) = tmpl_names[instance_tmpl_idx[mol_idx]];
+        let resnr = (mol_idx + 1) % 100_000;
+        let mut elem_counters: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for (local_i, a) in mol.atoms[start..end].iter().enumerate() {
+            let sym = elements::symbol_of(a.z);
+            let c = elem_counters.entry(sym).or_insert(0);
+            *c += 1;
+            let aname = format!("{sym}{c}");
+            let atom_nr = (start + local_i + 1) % 100_000;
+            let _ = writeln!(
+                gro,
+                "{:5}{:<5}{:>5}{:5}{:8.3}{:8.3}{:8.3}",
+                resnr,
+                rname,
+                &aname[..aname.len().min(5)],
+                atom_nr,
+                a.pos[0] * 0.1,
+                a.pos[1] * 0.1,
+                a.pos[2] * 0.1
+            );
+        }
+    }
+    let (lx_nm, ly_nm, lz_nm) = if let Some(ref c) = mol.cell {
+        (
+            (c.a * 0.1).max(2.5),
+            (c.b * 0.1).max(2.5),
+            (c.c * 0.1).max(2.5),
+        )
+    } else {
+        let mut min_p = [f64::INFINITY; 3];
+        let mut max_p = [f64::NEG_INFINITY; 3];
+        for a in &mol.atoms {
+            for k in 0..3 {
+                min_p[k] = min_p[k].min(a.pos[k]);
+                max_p[k] = max_p[k].max(a.pos[k]);
+            }
+        }
+        (
+            ((max_p[0] - min_p[0]) * 0.1 + 2.0).max(2.6),
+            ((max_p[1] - min_p[1]) * 0.1 + 2.0).max(2.6),
+            ((max_p[2] - min_p[2]) * 0.1 + 2.0).max(2.6),
+        )
+    };
+    let _ = writeln!(gro, "   {lx_nm:.5}   {ly_nm:.5}   {lz_nm:.5}");
+
+    // 2. Write itp/<slug>.itp with global [ atomtypes ] + per-species [ moleculetype ]
+    let mut itp = String::with_capacity(1024 + mol.atoms.len() * 80);
+    let _ = writeln!(itp, "; MolForge Studio OPV Force-Field Topology ({mol_slug})");
+    itp.push_str("[ atomtypes ]\n; name  at.num   mass      charge  ptype  sigma(nm)   epsilon(kJ/mol)\n");
     let mut seen_types = std::collections::BTreeSet::new();
     for a in &mol.atoms {
         let (tname, sig, eps) = gaff_like_type_and_sigma_eps(a.z, a.aromatic);
         if seen_types.insert(tname) {
             let _ = writeln!(
-                out,
+                itp,
                 "  {:<5} {:4}   {:8.4}   0.0000   A     {:.5}     {:.5}",
                 tname,
                 a.z,
@@ -1062,103 +1179,127 @@ fn write_gromacs_itp(mol: &Molecule, mol_slug: &str, resname: &str) -> String {
         }
     }
 
-    let _ = writeln!(
-        out,
-        "\n[ moleculetype ]\n; Name            nrexcl\n{:<16}  3\n\n[ atoms ]\n;   nr   type  resnr residue  atom   cgnr     charge       mass",
-        mol_slug
-    );
-
-    // Electronegativity-equilibrated neutral/exact-charge initial partial charges (replaceable by CalChem RESP)
-    let (target_q, _, _) = summary::resolve_spin_state(mol);
-    let raw_en: Vec<f64> = mol
-        .atoms
-        .iter()
-        .map(|a| elements::by_z(a.z).and_then(|e| e.en).unwrap_or(2.20))
-        .collect();
-    let mean_en = if raw_en.is_empty() {
-        2.20
-    } else {
-        raw_en.iter().sum::<f64>() / raw_en.len() as f64
-    };
-    let mut q_vec: Vec<f64> = mol
-        .atoms
-        .iter()
-        .enumerate()
-        .map(|(i, a)| (a.charge as f64) - 0.08 * (raw_en[i] - mean_en))
-        .collect();
-    if !q_vec.is_empty() {
-        let sum_q: f64 = q_vec.iter().sum();
-        let corr = (target_q as f64 - sum_q) / (q_vec.len() as f64);
-        for q in &mut q_vec {
-            *q += corr;
-        }
-    }
-
-    let mut elem_counters: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut id_to_nr: HashMap<AtomId, usize> = HashMap::with_capacity(mol.atoms.len());
-    for (idx, a) in mol.atoms.iter().enumerate() {
-        let nr = idx + 1;
-        id_to_nr.insert(a.id, nr);
-        let sym = elements::symbol_of(a.z);
-        let c = elem_counters.entry(sym).or_insert(0);
-        *c += 1;
-        let aname = format!("{sym}{c}");
-        let (tname, _, _) = gaff_like_type_and_sigma_eps(a.z, a.aromatic);
+    for (ti, &(start, end)) in unique_rep_range.iter().enumerate() {
+        let (ref mtype_name, ref rname) = tmpl_names[ti];
+        let slice = &mol.atoms[start..end];
         let _ = writeln!(
-            out,
-            "{:6} {:>6} {:6} {:>6} {:>6} {:6} {:10.5} {:10.4}",
-            nr,
-            tname,
-            1,
-            resname,
-            &aname[..aname.len().min(6)],
-            nr,
-            q_vec[idx],
-            elements::weight(a.z)
+            itp,
+            "\n[ moleculetype ]\n; Name            nrexcl\n{:<16}  3\n\n[ atoms ]\n;   nr   type  resnr residue  atom   cgnr     charge       mass",
+            mtype_name
         );
-    }
 
-    out.push_str("\n[ bonds ]\n;  ai    aj funct    b0(nm)       kb(kJ/mol/nm^2)\n");
-    let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
-    for b in &mol.bonds {
-        let (Some(&ai), Some(&aj)) = (id_to_nr.get(&b.a), id_to_nr.get(&b.b)) else {
-            continue;
-        };
-        adj.entry(ai).or_default().push(aj);
-        adj.entry(aj).or_default().push(ai);
-        let pa = mol.atoms[ai - 1].pos;
-        let pb = mol.atoms[aj - 1].pos;
-        let dist_nm = (((pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) + (pa[2] - pb[2]).powi(2))
-            .sqrt()
-            * 0.1)
-            .clamp(0.095, 0.240);
-        let kb = if b.order >= 2 || b.aromatic {
-            380_000.0
+        let target_q: i32 = slice.iter().map(|a| a.charge as i32).sum();
+        let raw_en: Vec<f64> = slice
+            .iter()
+            .map(|a| elements::by_z(a.z).and_then(|e| e.en).unwrap_or(2.20))
+            .collect();
+        let mean_en = if raw_en.is_empty() {
+            2.20
         } else {
-            260_000.0
+            raw_en.iter().sum::<f64>() / raw_en.len() as f64
         };
-        let _ = writeln!(out, "{:5} {:5}     1   {:.5}   {:.1}", ai, aj, dist_nm, kb);
-    }
-
-    out.push_str("\n[ angles ]\n;  ai    aj    ak funct   theta0(deg)   ktheta(kJ/mol/rad^2)\n");
-    for (&center, nbrs) in &adj {
-        if nbrs.len() < 2 {
-            continue;
+        let mut q_vec: Vec<f64> = slice
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.charge as f64) - 0.08 * (raw_en[i] - mean_en))
+            .collect();
+        if !q_vec.is_empty() {
+            let sum_q: f64 = q_vec.iter().sum();
+            let corr = (target_q as f64 - sum_q) / (q_vec.len() as f64);
+            for q in &mut q_vec {
+                *q += corr;
+            }
         }
-        for i in 0..nbrs.len() {
-            for j in (i + 1)..nbrs.len() {
-                let ai = nbrs[i];
-                let ak = nbrs[j];
-                let theta = if mol.atoms[center - 1].aromatic {
-                    120.0
-                } else {
-                    109.5
-                };
-                let _ = writeln!(out, "{:5} {:5} {:5}     1    {:7.2}      460.0", ai, center, ak, theta);
+
+        let mut elem_counters: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for (local_i, a) in slice.iter().enumerate() {
+            let nr = local_i + 1;
+            let sym = elements::symbol_of(a.z);
+            let c = elem_counters.entry(sym).or_insert(0);
+            *c += 1;
+            let aname = format!("{sym}{c}");
+            let (tname, _, _) = gaff_like_type_and_sigma_eps(a.z, a.aromatic);
+            let _ = writeln!(
+                itp,
+                "{:6} {:>6} {:6} {:>6} {:>6} {:6} {:10.5} {:10.4}",
+                nr,
+                tname,
+                1,
+                rname,
+                &aname[..aname.len().min(6)],
+                nr,
+                q_vec[local_i],
+                elements::weight(a.z)
+            );
+        }
+
+        itp.push_str("\n[ bonds ]\n;  ai    aj funct    b0(nm)       kb(kJ/mol/nm^2)\n");
+        let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &(u, v, order, arom) in &unique_sigs[ti].1 {
+            let ai = u + 1;
+            let aj = v + 1;
+            adj.entry(ai).or_default().push(aj);
+            adj.entry(aj).or_default().push(ai);
+            let pa = slice[u].pos;
+            let pb = slice[v].pos;
+            let dist_nm = (((pa[0] - pb[0]).powi(2)
+                + (pa[1] - pb[1]).powi(2)
+                + (pa[2] - pb[2]).powi(2))
+            .sqrt()
+                * 0.1)
+                .clamp(0.095, 0.240);
+            let kb = if order >= 2 || arom { 380_000.0 } else { 260_000.0 };
+            let _ = writeln!(itp, "{:5} {:5}     1   {:.5}   {:.1}", ai, aj, dist_nm, kb);
+        }
+
+        itp.push_str("\n[ angles ]\n;  ai    aj    ak funct   theta0(deg)   ktheta(kJ/mol/rad^2)\n");
+        let mut centers: Vec<usize> = adj.keys().copied().collect();
+        centers.sort_unstable();
+        for center in centers {
+            let nbrs = &adj[&center];
+            if nbrs.len() < 2 {
+                continue;
+            }
+            for i in 0..nbrs.len() {
+                for j in (i + 1)..nbrs.len() {
+                    let ai = nbrs[i];
+                    let ak = nbrs[j];
+                    let theta = if slice[center - 1].aromatic { 120.0 } else { 109.5 };
+                    let _ = writeln!(
+                        itp,
+                        "{:5} {:5} {:5}     1    {:7.2}      460.0",
+                        ai, center, ak, theta
+                    );
+                }
             }
         }
     }
-    out
+
+    // 3. Run-length encode [ molecules ] blocks in exact frame.gro atom order
+    let mut blocks: Vec<(String, usize)> = Vec::new();
+    for &tidx in &instance_tmpl_idx {
+        let mname = tmpl_names[tidx].0.clone();
+        let append_same = blocks.last().map(|(n, _)| n == &mname).unwrap_or(false);
+        if append_same {
+            if let Some(last) = blocks.last_mut() {
+                last.1 += 1;
+            }
+        } else {
+            blocks.push((mname, 1));
+        }
+    }
+
+    let primary_resname = tmpl_names
+        .first()
+        .map(|(_, r)| r.clone())
+        .unwrap_or_else(|| default_resname.to_string());
+
+    DecomposedGromacsSystem {
+        gro_text: gro,
+        itp_text: itp,
+        molecules_blocks: blocks,
+        primary_resname,
+    }
 }
 
 fn write_lammps_files(mol: &Molecule, temp_k: f64, nsteps: u64) -> (String, String) {
@@ -1295,18 +1436,25 @@ pub fn export_dynamol_run_bundle(
     let slug = safe_slug(&mol.name);
     let rname = resname_4(&mol.name, "OPV");
 
+    let decomposed = build_gromacs_gro_and_itp(mol, &slug, &rname);
+    let gro_text = decomposed.gro_text;
+    let itp_text = decomposed.itp_text;
+    let rname = decomposed.primary_resname;
+
     // 1. frame.gro
-    let gro_text = write_gromacs_gro(mol, &rname);
     let gro_path = out_dir.join("frame.gro");
     std::fs::write(&gro_path, &gro_text)?;
 
     // 2. itp/<slug>.itp
     let itp_rel = format!("itp/{slug}.itp");
-    let itp_text = write_gromacs_itp(mol, &slug, &rname);
     let itp_path = out_dir.join(&itp_rel);
     std::fs::write(&itp_path, &itp_text)?;
 
     // 3. system.top (STRICTLY relative #include — zero absolute drive letters!)
+    let mut mol_lines = String::new();
+    for (mname, mcnt) in &decomposed.molecules_blocks {
+        let _ = writeln!(mol_lines, "{mname:<16}  {mcnt}");
+    }
     let top_text = format!(
         "; MolForge Studio -> DynaMol / GROMACS Top-Level Topology\n\
          ; Strictly relative #include paths (dynamol.run_bundle.v1)\n\
@@ -1318,7 +1466,7 @@ pub fn export_dynamol_run_bundle(
          {name}\n\n\
          [ molecules ]\n\
          ; Compound        #mols\n\
-         {slug:<16}  1\n",
+         {mol_lines}",
         name = mol.name
     );
     let top_path = out_dir.join("system.top");
@@ -1418,20 +1566,33 @@ pub fn export_dynamol_run_bundle(
     )?;
     written_files.push(prov_path.to_string_lossy().to_string());
 
-    // 9. bundle.json (`dynamol.run_bundle.v1`)
+    // 9. bundle.json (`dynamol.run_bundle.v1` — dual-compatible with DynaMol v1.17+ & GROMACS-Studio v0.4+)
+    let traj_rel = if engine == "dynamol" { "outputs/traj.dmtj" } else { "outputs/traj.xtc" };
     let bundle_manifest = json!({
         "schema": DYNAMOL_BUNDLE_SCHEMA,
+        "producer": "MolForge",
+        "producer_version": env!("CARGO_PKG_VERSION"),
         "engine": engine,
+        "title": mol.name,
         "molecule_name": mol.name,
         "structure": "frame.gro",
+        "structure_gro": "frame.gro",
         "topology": "system.top",
+        "topology_top": "system.top",
         "itp": itp_rel,
+        "itp_dir": "itp",
         "mdp": "md.mdp",
+        "mdp_file": "md.mdp",
         "workflow": "workflow.json",
+        "workflow_file": "workflow.json",
         "provenance": "provenance.json",
+        "telemetry_jsonl": "outputs/telemetry.jsonl",
+        "trajectory_out": traj_rel,
+        "molnova_scene": "outputs/molnova_scene.json",
+        "created_at_utc": prov_bundle.created_at_utc.clone(),
         "outputs": {
             "telemetry_jsonl": "outputs/telemetry.jsonl",
-            "trajectory": if engine == "dynamol" { "outputs/traj.dmtj" } else { "outputs/traj.xtc" },
+            "trajectory": traj_rel,
             "molnova_scene": "outputs/molnova_scene.json"
         },
         "sha256_chain": sha_chain

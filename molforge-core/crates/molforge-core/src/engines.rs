@@ -1566,7 +1566,8 @@ pub fn generate_gromacs_mdp(ensemble: &str, nsteps: u64, dt: f64, temp_k: f64) -
          pcoupl      = {pcoupl}\n\
          tau_p       = 2.0\n\
          ref_p       = 1.0\n\
-         compressibility = 4.5e-5\n"
+         compressibility = 4.5e-5\n\
+         constraints = h-bonds\n"
     )
 }
 

@@ -107,6 +107,7 @@ fn handle_route(
         || path.starts_with("/api/chemistry/")
         || path.starts_with("/api/scaffolds")
         || path.starts_with("/api/polymer/")
+        || path.starts_with("/api/opv/")
     {
         return routes::analysis::handle(method, path, req, state);
     }
