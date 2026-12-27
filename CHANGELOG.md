@@ -2,6 +2,20 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.12.0] - 2026-12-26
+
+### Added
+- **8-Repo OPV Ecosystem Orchestration Hub (`opv_ecosystem.rs` + `OpvPipelineModal.tsx`)**:
+  - `opv.molecule.v1` contract import/export with `OSC_AI_Lake` `n=1` H-capped `repeat_unit_smiles` and random terpolymer molar-fraction (`unit2_smiles`, `unit1_mol_frac`) fields.
+  - Pluggable zero-hardcoded-path local literature OCSR extraction (`MOLFORGE_OCSR_PYTHON` DECIMER/MolScribe, `osra`, or 50-OPV verified scaffold exact match) with side-by-side **Visual Diff Verification UI** (2D Kekulé render + formula/MW + 5-gate chemistry guardrails + 16-rule OSC Linter).
+  - Conjugated-plane SVD face-on 3D $\pi$-$\pi$ donor-acceptor dimer builder (`>= 1.65 Å` steric guard) and Packmol-style collision-avoiding 3D periodic blend box builder wired to WebGPU unit-cell rendering.
+  - Unified 9-engine QC input card orchestrator (`CalChem`, `Gaussian 16`, `ORCA`, `REST`, `PySCF`, `xTB`, `Q-Chem`, `CP2K`, `VASP`), `ActiveRunGuard` RAII process/scratch guard, zero-drive-path `dynamol.run_bundle.v1` exporter (`.gro`/relative `.top`/`.itp`/`.mdp`/`workflow.json`/LAMMPS + 4-stage SHA-256 `molforge.provenance.v1`), and one-click handoff to `MolNova` (`molnova.scene.v1`, 600 DPI Journal Glossy CPK) and `WaveCraft`.
+- **ChemDraw-Parity 2D Editor, Copolymer Studio & SSOT/OOXML Publisher**:
+  - `OscBold` default 2D publication preset (`14.40 pt` bond length, `1.35 pt` line width, `2.50 pt` bold wedge width, verified lossless with RDKit `Chem.MolsFromCDXML`), 16-rule OSC 2D Linter, and aliphatic-only 2D de-clash.
+  - Dual-monomer (`Monomer A` / `Monomer B`) GCD-simplified copolymer assembler (`PolymerStudioModal.tsx`) with F/Cl & MW stoichiometry conservation.
+  - Read-only single-file and recursive master-library `.cdxml` reverse sync (`0` bytes modified on hand-drawn `.cdxml`) plus SSOT folder & SHA-256 deduplicated-media OOXML `.xlsx` publisher (`ReportsView.tsx`).
+- **6-Place Version Sync**: Aligned `molforge-core`, `desktop`, `npm` (`@yangdw2024/molforge`), `pypi` (`molforge-studio`), `CITATION.cff`, and `CHANGELOG.md` to `0.12.0`.
+
 ## [v0.10.3] - 2026-12-23
 
 ### Security
