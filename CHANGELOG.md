@@ -2,6 +2,22 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.17.0] - 2026-12-28
+
+### Added
+- **Zero-Hardcoding OPV Data Lake & Virtual Screening Bridge (`opv_lake.rs`, `OpvLakePanel.tsx`, `LibraryView.tsx`)**: Added `/api/opv/lake/{status,search,load,screen}` endpoints and desktop library panel discovering local `OSC_AI_Lake` / `OSC_Molecules_Hub` strictly via `OSC_LAKE_DIR` / `OSC_HUB_DIR` environment variables, with graceful degradation to a built-in clean-room starter catalog (`PM6`, `Y6`, etc.) when unconfigured.
+
+### Fixed
+- **Missing HTTP route dispatch for `/api/export/*` and `/api/sync/*` (`molforge-server/src/main.rs`)**: Wired `/api/export/ssot_bundle`, `/api/sync/cdxml_reverse`, and `/api/export/ooxml_xlsx` to `routes::analysis::handle`, resolving 404 errors in `ReportsView`. Verified byte-for-byte read-only `.cdxml` reverse sync (`SHA-256` and `mtime` unchanged).
+- **Live `calchem_cli` RESP charge extraction (`opv_forcefield.rs`)**: Switched single-molecule invocation from `--task energy` to `--task charges` (with graceful fallback to `--task energy` for older CLI builds) and parsed `task_settings.{resp,mk_esp,cm5,hirshfeld}_charges`. Verified live on thiophene (`B3LYP/6-31G(d,p)`): `charge_model=esp`, `charges_patched=9`, `net_charge_after=-0.0`.
+- **MCP `molforge_export_md_bundle` forwarding (`mcp.rs`) & `--help` text (`main.rs`)**: Properly forwarded optional `qc_couplings` instead of hardcoding `None` (verified `qc_couplings_v1:esp`), and updated CLI `--help` to reflect 16 MCP tools.
+- **Cross-repo `ecofig.style.v1` compatibility (`chartTheme.ts` + `run_showcase.py`)**: Added dual-flavor parsing/emission supporting both MolForge `snake_case` and WaveCraft `4.1+` `camelCase` (`presetId`/`paletteId`/`bgKind`/`primaryColor`/`printSizeId`).
+- **Release workflow hardening (`.github/workflows/release.yml`)**: Fixed POSIX `.tar.gz` extraction bug (`./molforge-server` inside archive caused exit code 2 on Linux/macOS desktop jobs), added job timeouts, and decoupled partial-OS release publication so a stalled `macos-arm64` runner no longer skips Windows/Linux installers and registry publishing.
+- **Zero ESLint warnings (`FragmentsLayer.tsx`, `OrbitalLadderModal.tsx`)**: Replaced `as any` with `as const` and resolved `react-hooks/exhaustive-deps`.
+
+### Changed
+- **Honest External Force-Field Benchmark (`docs/FORCEFIELD_BENCHMARK.md`, `paper/paper.md`)**: Recorded quantitative validation of 5 OPV conjugated fragments (61 atoms, 62 bonds, 93 angles) against **Sobtop 2026.1.16 (GAFF2)**, **CalChem `B3LYP/6-31G(d,p)` RESP/CM5**, and **DynaMol** (`5/5 PASS`), disclosing simplified angle templates (`MAE=6.77°`), bond $k_b$ MAPE (`20.9–25.5%`), default heuristic charge error (`RESP RMSE=0.213 e`), and Windows runner notes.
+
 ## [v0.16.0] - 2026-12-28
 
 ### Added
