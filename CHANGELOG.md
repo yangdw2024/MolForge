@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.15.2] - 2026-12-27
+
+### Fixed
+- **Live dynamic bridge port passthrough in Electron CSP, StatusBar & SettingsView**: `buildDesktopCsp(isDev, bridgePort)` now emits `connect-src` using the live `activeBridgePort` (preventing fallback CSP mismatches). Added `engine:status` IPC (`window.molforgeDesktop.system.getBridgeStatus()`) and `port` propagation on `engine:restart` / `engine:status-changed` so `StatusBar` and `SettingsView` display the actual bound port instead of hardcoded `:18765`. Verified end-to-end with forced port-conflict fallback (`58215` → `58222`).
+
 ## [v0.15.1] - 2026-12-27
 
 ### Fixed

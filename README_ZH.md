@@ -12,7 +12,7 @@
 
 ---
 
-## 全功能实测演示（`v0.15.1`）
+## 全功能实测演示（`v0.15.2`）
 
 ![MolForge Studio v0.10.3 全功能演示](./docs/assets/molforge_demo_workflow.gif)
 
@@ -32,7 +32,7 @@
 
 ## 快速开始
 
-- **跨平台 Releases（`v0.15.1`，零 Python 依赖）**：前往 [GitHub Releases](https://github.com/yangdw2024/MolForge/releases) 下载 Windows / Linux / macOS `molforge-server` 归档与 `SHA256SUMS.txt`；运行 `python examples/opv_pm6_y6_demo/run_demo.py` 可 3 分钟复现完整 OPV 闭环（`opv.molecule.v1 → opv.qc_couplings.v1 → dynamol.run_bundle.v1 → verify_provenance.py`）。
+- **跨平台 Releases（`v0.15.2`，零 Python 依赖）**：前往 [GitHub Releases](https://github.com/yangdw2024/MolForge/releases) 下载 Windows / Linux / macOS `molforge-server` 归档与 `SHA256SUMS.txt`；运行 `python examples/opv_pm6_y6_demo/run_demo.py` 可 3 分钟复现完整 OPV 闭环（`opv.molecule.v1 → opv.qc_couplings.v1 → dynamol.run_bundle.v1 → verify_provenance.py`）。
 - **PyPI CLI 启动器**：
   ```powershell
   pip install -U molforge-studio
@@ -53,7 +53,7 @@
 | 项目 | 定位 |
 | --- | --- |
 | **MolForge（本仓库）** | 轻量级分子结构准备、2D/3D 建模检查、输入生成与本地工具编排 |
-| [**CalChem**](https://github.com/yangdw2024/CalChem) | 纯 Rust/CUDA 独立量化求解引擎（`HF/DFT`、电子耦合、`.fchk`），MolForge v0.15.1 通过 `CALCHEM_BIN`/`PATH` 实时对接 |
+| [**CalChem**](https://github.com/yangdw2024/CalChem) | 纯 Rust/CUDA 独立量化求解引擎（`HF/DFT`、电子耦合、`.fchk`），MolForge v0.15.2 通过 `CALCHEM_BIN`/`PATH` 实时对接 |
 | [**DynaMol**](https://github.com/yangdw2024/DynaMol) | Rust/CUDA GPU 分子动力学引擎，原生直连 `dynamol.run_bundle.v1` 与 OPV `thin_film_3dc` 薄膜静电修正 |
 | [**GROMACS-Studio**](https://github.com/yangdw2024/GROMACS-Studio) | GROMACS 分子动力学全生命周期控制台与后台守护进程（`v0.4.1`，原生接入 `dynamol.run_bundle.v1`） |
 | [**WaveCraft**](https://github.com/yangdw2024/WaveCraft) | 高性能 3D 波函数/等值面渲染与 Multiwfn 工作台 |
