@@ -24,6 +24,7 @@ jobs:
     if: ${{ !inputs.skip_build }}
     name: Build molforge-server (${{ matrix.target_name }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -84,9 +85,10 @@ jobs:
 
   build-desktop:
     needs: [build-server]
-    if: ${{ !inputs.skip_build }}
+    if: ${{ always() && !inputs.skip_build && (needs.build-server.result == 'success' || needs.build-server.result == 'failure') }}
     name: Build MolForge Studio Desktop (${{ matrix.target_name }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -119,23 +121,42 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
 
       - uses: actions/download-artifact@v4
+        id: dl_server
+        continue-on-error: true
         with:
           name: asset-${{ matrix.target_name }}
           path: server_archive
 
+      - name: Skip gracefully if server artifact missing for this OS
+        id: check_server
+        shell: bash
+        run: |
+          if [ "${{ steps.dl_server.outcome }}" != "success" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Skipping desktop package for ${{ matrix.target_name }} because server artifact was not produced."
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Stage molforge-server into desktop/resources/core
+        if: steps.check_server.outputs.available == 'true'
         shell: bash
         run: |
           mkdir -p desktop/resources/core
           if [ "${{ matrix.archive_ext }}" = "zip" ]; then
             7z x server_archive/*.zip -odesktop/resources/core "${{ matrix.server_bin }}" -y
           else
-            tar -xzf server_archive/*.tar.gz -C desktop/resources/core "${{ matrix.server_bin }}"
+            mkdir -p server_extract
+            tar -xzf server_archive/*.tar.gz -C server_extract
+            found=$(find server_extract -type f -name "${{ matrix.server_bin }}" | head -n 1)
+            test -n "$found"
+            cp "$found" "desktop/resources/core/${{ matrix.server_bin }}"
             chmod +x "desktop/resources/core/${{ matrix.server_bin }}"
           fi
           test -f "desktop/resources/core/${{ matrix.server_bin }}"
 
       - name: Install desktop dependencies & package installers
+        if: steps.check_server.outputs.available == 'true'
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -144,6 +165,7 @@ jobs:
           ${{ matrix.pack_cmd }}
 
       - name: Collect desktop installers
+        if: steps.check_server.outputs.available == 'true'
         shell: bash
         run: |
           mkdir -p desktop_assets
@@ -151,13 +173,14 @@ jobs:
           ls -lh desktop_assets/
 
       - uses: actions/upload-artifact@v4
+        if: steps.check_server.outputs.available == 'true'
         with:
           name: asset-desktop-${{ matrix.target_name }}
           path: desktop_assets/*
 
   publish-github-release:
     needs: [build-server, build-desktop]
-    if: ${{ !inputs.skip_build }}
+    if: ${{ always() && !inputs.skip_build && (needs.build-server.result == 'success' || needs.build-server.result == 'failure') && (needs.build-desktop.result == 'success' || needs.build-desktop.result == 'failure') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -166,6 +189,12 @@ jobs:
         with:
           path: downloaded_assets
           merge-multiple: true
+
+      - name: Verify at least one release asset exists
+        run: |
+          test -d downloaded_assets
+          ls -la downloaded_assets/
+          test "$(ls -1 downloaded_assets/ | wc -l)" -gt 0
 
       - name: Generate SHA256SUMS.txt
         working-directory: downloaded_assets

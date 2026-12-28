@@ -30,7 +30,7 @@ fn main() {
             }
             "--help" | "-h" => {
                 println!(
-                    "molforge-server {} — MolForge Studio Native Rust HTTP & MCP Core Server\n\nFlags:\n  --mcp                Run as a stdio JSON-RPC 2.0 MCP Server (8 OPV/molecular tools)\n  -V, --version        Print version and exit\n  -h, --help           Show this help\n\nEnv:\n  MOLFORGE_HOST        Bind address (default: 127.0.0.1)\n  MOLFORGE_PORT        TCP port (default: 18765)\n  MOLFORGE_AUTH_TOKEN  Bearer token (auto-generated if unset)\n  CALCHEM_BIN          Optional external calchem_cli executable path",
+                    "molforge-server {} — MolForge Studio Native Rust HTTP & MCP Core Server\n\nFlags:\n  --mcp                Run as a stdio JSON-RPC 2.0 MCP Server (16 OPV/molecular tools)\n  -V, --version        Print version and exit\n  -h, --help           Show this help\n\nEnv:\n  MOLFORGE_HOST        Bind address (default: 127.0.0.1)\n  MOLFORGE_PORT        TCP port (default: 18765)\n  MOLFORGE_AUTH_TOKEN  Bearer token (auto-generated if unset)\n  CALCHEM_BIN          Optional external calchem_cli executable path",
                     env!("CARGO_PKG_VERSION")
                 );
                 return;
@@ -130,6 +130,8 @@ fn handle_route(
         || path.starts_with("/api/scaffolds")
         || path.starts_with("/api/polymer/")
         || path.starts_with("/api/opv/")
+        || path.starts_with("/api/export/")
+        || path.starts_with("/api/sync/")
     {
         return routes::analysis::handle(method, path, req, state);
     }

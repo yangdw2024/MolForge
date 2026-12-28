@@ -171,12 +171,20 @@ export function exportEcoFigStyleV1(
 }
 
 export function parseEcoFigStyleV1(rawJson: string): EcoFigStyleV1 {
-  const obj = JSON.parse(rawJson) as Partial<EcoFigStyleV1>;
+  const obj = JSON.parse(rawJson) as Partial<EcoFigStyleV1> & {
+    presetId?: string;
+    paletteId?: string;
+    primaryColor?: string;
+    secondaryColor?: string;
+    accentColor?: string;
+  };
   if (obj.schema !== ECOFIG_STYLE_SCHEMA) {
     throw new Error(`Invalid ecofig style schema: expected '${ECOFIG_STYLE_SCHEMA}'`);
   }
-  const presetKey = (obj.preset && obj.preset in CHART_THEMES ? obj.preset : "acs-bold") as ChartThemeId;
-  const palId = obj.palette && CHART_PALETTES.some((p) => p.id === obj.palette) ? obj.palette : "okabe-ito";
+  const rawPreset = obj.preset ?? obj.presetId;
+  const presetKey = (rawPreset && rawPreset in CHART_THEMES ? rawPreset : "acs-bold") as ChartThemeId;
+  const rawPalette = obj.palette ?? obj.paletteId;
+  const palId = rawPalette && CHART_PALETTES.some((p) => p.id === rawPalette) ? rawPalette : "okabe-ito";
   const base = exportEcoFigStyleV1(
     presetKey,
     palId,
@@ -186,6 +194,8 @@ export function parseEcoFigStyleV1(rawJson: string): EcoFigStyleV1 {
   );
   if (Array.isArray(obj.colors) && obj.colors.length > 0) {
     base.colors = obj.colors.map(String);
+  } else if (obj.primaryColor && obj.secondaryColor && obj.accentColor) {
+    base.colors = [obj.primaryColor, obj.secondaryColor, obj.accentColor];
   }
   return base;
 }

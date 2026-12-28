@@ -755,7 +755,7 @@ pub fn run_calchem_cli_couplings(
     if let Some(split) = req.frag_split {
         cmd.args(["--task", "coupling", "--frag-split", &split.to_string()]);
     } else {
-        cmd.args(["--task", "energy"]);
+        cmd.args(["--task", "charges"]);
     }
     let method = if req.multiplicity > 1 { "uks" } else { "rks" };
     cmd.args([
@@ -780,12 +780,54 @@ pub fn run_calchem_cli_couplings(
     cmd.arg(&xyz_path);
 
     let out = cmd.output()?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    if !out.status.success() {
+    let (stdout, stderr, status) = if !out.status.success()
+        && req.frag_split.is_none()
+        && String::from_utf8_lossy(&out.stderr)
+            .to_ascii_lowercase()
+            .contains("task")
+    {
+        // Graceful fallback for older calchem_cli builds without `--task charges`
+        let mut fb = Command::new(&bin);
+        let method = if req.multiplicity > 1 { "uks" } else { "rks" };
+        fb.args([
+            "--task",
+            "energy",
+            "--method",
+            method,
+            "--xc",
+            &req.xc,
+            "--basis",
+            &req.basis,
+            "--charge",
+            &req.charge.to_string(),
+            "--mult",
+            &req.multiplicity.to_string(),
+            "--json",
+        ]);
+        if req.gpu {
+            fb.arg("--gpu");
+        }
+        if req.write_fchk {
+            fb.arg("--write-fchk").arg(&fchk_path);
+        }
+        fb.arg(&xyz_path);
+        let fb_out = fb.output()?;
+        (
+            String::from_utf8_lossy(&fb_out.stdout).to_string(),
+            String::from_utf8_lossy(&fb_out.stderr).to_string(),
+            fb_out.status,
+        )
+    } else {
+        (
+            String::from_utf8_lossy(&out.stdout).to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+            out.status,
+        )
+    };
+    if !status.success() {
         return Err(CoreError::External(format!(
             "CalChem CLI 运行失败 (exit={:?}): {}",
-            out.status.code(),
+            status.code(),
             stderr.trim()
         )));
     }
@@ -828,16 +870,28 @@ pub fn run_calchem_cli_couplings(
         .or_else(|| parsed["dipole_magnitude_debye"].as_f64())
         .or_else(|| parsed["properties"]["dipole_debye"].as_f64());
 
-    let (charge_model, raw_charges): (&str, Vec<f64>) = if let Some(arr) =
-        parsed["resp_charges"].as_array().or_else(|| parsed["esp_charges"].as_array())
+    let ts = &parsed["task_settings"];
+    let (charge_model, raw_charges): (&str, Vec<f64>) = if let Some(arr) = parsed["resp_charges"]
+        .as_array()
+        .or_else(|| ts["resp_charges"].as_array())
+        .or_else(|| parsed["esp_charges"].as_array())
+        .or_else(|| ts["mk_esp_charges"].as_array())
+        .or_else(|| parsed["mk_esp_charges"].as_array())
     {
         ("esp", arr.iter().filter_map(Value::as_f64).collect())
-    } else if let Some(arr) = parsed["cm5_charges"].as_array() {
+    } else if let Some(arr) = parsed["cm5_charges"]
+        .as_array()
+        .or_else(|| ts["cm5_charges"].as_array())
+    {
         ("cm5", arr.iter().filter_map(Value::as_f64).collect())
-    } else if let Some(arr) = parsed["hirshfeld_charges"].as_array() {
+    } else if let Some(arr) = parsed["hirshfeld_charges"]
+        .as_array()
+        .or_else(|| ts["hirshfeld_charges"].as_array())
+    {
         ("hirshfeld", arr.iter().filter_map(Value::as_f64).collect())
     } else if let Some(arr) = parsed["mulliken_charges"]
         .as_array()
+        .or_else(|| ts["mulliken_charges"].as_array())
         .or_else(|| parsed["atomic_charges"].as_array())
         .or_else(|| parsed["properties"]["mulliken_charges"].as_array())
     {

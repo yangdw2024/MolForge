@@ -609,7 +609,10 @@ fn call_tool(name: &str, args: &Value, session: &mut McpSession) -> Result<Value
                     .get("source_smiles")
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
-                qc_couplings: None,
+                qc_couplings: args
+                    .get("qc_couplings")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok()),
                 external_itp_text: None,
                 thin_film_3dc: args
                     .get("thin_film_3dc")

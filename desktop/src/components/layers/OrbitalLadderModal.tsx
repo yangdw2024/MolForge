@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { BarChart3, RefreshCw, Zap } from "lucide-react";
 import { useStudioStore } from "../../store/useStudioStore";
 import { molApi } from "../../services/api";
@@ -19,8 +19,9 @@ export const OrbitalLadderModal: React.FC<OrbitalLadderModalProps> = ({
   const summary = useStudioStore((s) => s.summary);
   const [data, setData] = useState<TightBindingResult | null>(initialData ?? null);
   const [loading, setLoading] = useState(false);
+  const autoFetchedRef = useRef(Boolean(initialData));
 
-  const fetchTightBinding = async () => {
+  const fetchTightBinding = useCallback(async () => {
     setLoading(true);
     try {
       const res = await molApi.computeTB();
@@ -30,13 +31,14 @@ export const OrbitalLadderModal: React.FC<OrbitalLadderModalProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    if (isOpen && !data) {
+    if (isOpen && !autoFetchedRef.current) {
+      autoFetchedRef.current = true;
       void fetchTightBinding();
     }
-  }, [isOpen]);
+  }, [isOpen, fetchTightBinding]);
 
   // 未求解时不显示任何伪造默认值
   const homo = data?.homo_ev ?? null;

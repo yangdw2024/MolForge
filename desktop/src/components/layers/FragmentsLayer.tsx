@@ -219,15 +219,15 @@ export const FragmentsLayer: React.FC<FragmentsLayerProps> = ({ isOpen, onClose 
         className="flex items-center px-3 pt-2.5 pb-2 border-b gap-1.5 shrink-0"
         style={{ borderColor: "var(--border-subtle)" }}
       >
-        {[
+        {([
           { id: "osc", label: "🌟 OSC 光电砌块" },
           { id: "rings", label: "⭕ 常用共轭环" },
           { id: "groups", label: "🧪 取代官能团" },
-        ].map((t) => (
+        ] as const).map((t) => (
           <button
             key={t.id}
             type="button"
-            onClick={() => setTab(t.id as any)}
+            onClick={() => setTab(t.id)}
             className="flex-1 h-7 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors"
             style={{
               backgroundColor: tab === t.id ? "var(--accent-primary)" : "var(--bg-tertiary)",

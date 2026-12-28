@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-MolForge Studio v0.16.0 — 8-Repository OPV Ecosystem End-to-End Showcase
+MolForge Studio v0.17.0 — 8-Repository OPV Ecosystem End-to-End Showcase
 =========================================================================
 Reproducible, zero-hardcoding showcase connecting the core MolForge contract
 chain on a genuine PM6:Y6:CF:DIO organic photovoltaic thin-film evaporation
@@ -169,18 +169,37 @@ def build_sample_jsonl() -> str:
 
 
 def build_ecofig_style() -> dict[str, Any]:
+    # Dual-flavor contract: includes both MolForge snake_case and WaveCraft 4.1+ camelCase fields
     return {
         "schema": "ecofig.style.v1",
+        "source": "MolForge Studio",
         "preset": "acs-bold",
+        "presetId": "acs-bold",
         "palette": "okabe-ito",
+        "paletteId": "okabe-ito",
         "background": "#ffffff",
+        "bgKind": "solid",
+        "bgColor": "#ffffff",
+        "textColor": "#0f172a",
+        "subTextColor": "#475569",
+        "borderColor": "#0f172a",
+        "gridColor": "#e2e8f0",
         "show_grid": False,
+        "showGrid": False,
         "box_frame": True,
+        "axisFrame": "box",
         "ticks_inward": True,
         "width_in": 3.25,
         "height_in": 2.45,
+        "printSizeId": "acs-single",
         "dpi": 600,
         "font_family": "Arial, Helvetica, sans-serif",
+        "fontFamily": "Arial, Helvetica, sans-serif",
+        "fontScale": 1.0,
+        "fontWeight": "700",
+        "primaryColor": "#0072B2",
+        "secondaryColor": "#D55E00",
+        "accentColor": "#009E73",
         "colors": [
             "#0072B2",
             "#D55E00",
@@ -195,7 +214,7 @@ def build_ecofig_style() -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="MolForge Studio v0.16.0 — 8-Repo OPV Ecosystem Showcase"
+        description="MolForge Studio v0.17.0 — 8-Repo OPV Ecosystem Showcase"
     )
     parser.add_argument("--server", default="http://127.0.0.1:18765", help="molforge-server URL")
     parser.add_argument(
