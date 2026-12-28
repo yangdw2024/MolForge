@@ -1440,6 +1440,13 @@ pub fn handle(
                 external_itp_text: body["external_itp_text"].as_str().map(String::from),
                 thin_film_3dc: body["thin_film_3dc"].as_bool().unwrap_or(false),
                 hpc_scheduler: body["hpc_scheduler"].as_str().map(String::from),
+                energygrps: body["energygrps"].as_array().map(|a| {
+                    a.iter().filter_map(|v| v.as_str().map(String::from)).collect()
+                }),
+                freezegrps: body["freezegrps"].as_array().map(|a| {
+                    a.iter().filter_map(|v| v.as_str().map(String::from)).collect()
+                }),
+                evap_z_nm: body["evap_z_nm"].as_f64(),
             };
             let mol = match state.lock() {
                 Ok(st) => st.bus.mol.clone(),
@@ -1481,6 +1488,116 @@ pub fn handle(
                 launch,
                 &paths,
             ) {
+                Ok(res) => json_response(200, &json!({ "ok": true, "result": res })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Get, "/api/opv/solvents") => {
+            let items = molforge_core::opv_batch::list_opv_solvents();
+            json_response(200, &json!({ "ok": true, "items": items }))
+        }
+        (Method::Post, "/api/opv/batch_ingest") => {
+            let body = parse_json_body!(req);
+            let Some(payload) = body["jsonl"].as_str().or_else(|| body["payload"].as_str()) else {
+                return err_response(400, "jsonl or payload string required");
+            };
+            let ssot_dir = if let Some(d) = body["ssot_out_dir"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                match sanitize_disk_dir(d) {
+                    Ok(p) => Some(p),
+                    Err(e) => return err_response(400, e),
+                }
+            } else {
+                None
+            };
+            match molforge_core::opv_batch::ingest_opv_batch_jsonl(payload, ssot_dir.as_deref()) {
+                Ok(report) => json_response(200, &json!({ "ok": true, "report": report })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/build_evap_slab_3d") => {
+            let body = parse_json_body!(req);
+            let donor_count = body["donor_count"].as_u64().unwrap_or(2) as usize;
+            let acceptor_count = body["acceptor_count"].as_u64().unwrap_or(0) as usize;
+            let guest_count = body["guest_count"].as_u64().unwrap_or(0) as usize;
+            let solvent_id = body["solvent_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let solvent_count = body["solvent_count"].as_u64().unwrap_or(0) as usize;
+            let additive_id = body["additive_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let additive_count = body["additive_count"].as_u64().unwrap_or(0) as usize;
+            let density = body["target_density_g_cm3"].as_f64().unwrap_or(0.55);
+            let vacuum_gap = body["vacuum_gap_ang"].as_f64().unwrap_or(30.0);
+
+            let acceptor_mol = if acceptor_count > 0 {
+                if let Some(xyz) = body["acceptor_xyz"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    match io::parse_xyz(xyz, body["acceptor_name"].as_str().unwrap_or("Acceptor")) {
+                        Ok(m) => Some(m),
+                        Err(e) => return err_response(400, format!("acceptor_xyz parse failed: {e}")),
+                    }
+                } else if let Some(pid) = body["acceptor_preset"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    presets::build_preset(pid)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let guest_mol = if guest_count > 0 {
+                if let Some(xyz) = body["guest_xyz"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    match io::parse_xyz(xyz, body["guest_name"].as_str().unwrap_or("Guest")) {
+                        Ok(m) => Some(m),
+                        Err(e) => return err_response(400, format!("guest_xyz parse failed: {e}")),
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let donor = match state.lock() {
+                Ok(st) => st.bus.mol.clone(),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            match molforge_core::opv_batch::build_multicomponent_slab_3d(
+                &donor,
+                donor_count,
+                acceptor_mol.as_ref(),
+                acceptor_count,
+                guest_mol.as_ref(),
+                guest_count,
+                solvent_id,
+                solvent_count,
+                additive_id,
+                additive_count,
+                density,
+                vacuum_gap,
+            ) {
+                Ok((boxed, report)) => {
+                    let mut st = state.lock().unwrap();
+                    st.bus.replace_document(boxed);
+                    json_response(
+                        200,
+                        &json!({
+                            "ok": true,
+                            "report": report,
+                            "document": st.doc_summary(),
+                        }),
+                    )
+                }
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/refine_itp") => {
+            let body = parse_json_body!(req);
+            let Some(itp_text) = body["itp_text"].as_str() else {
+                return err_response(400, "itp_text required");
+            };
+            let couplings: molforge_core::opv_forcefield::OpvQcCouplingsV1 =
+                match serde_json::from_value(body["qc_couplings"].clone()) {
+                    Ok(c) => c,
+                    Err(e) => return err_response(400, format!("invalid qc_couplings: {e}")),
+                };
+            let target_q = body["target_net_charge"].as_i64().unwrap_or(0) as i32;
+            match molforge_core::opv_batch::apply_qc_refinement_to_itp(itp_text, &couplings, target_q) {
                 Ok(res) => json_response(200, &json!({ "ok": true, "result": res })),
                 Err(e) => err_response(400, e.to_string()),
             }

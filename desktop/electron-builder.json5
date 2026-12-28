@@ -39,4 +39,14 @@
   portable: {
     artifactName: "MolForge-Studio-${version}-win-x64-portable.exe",
   },
+  mac: {
+    target: [{ target: "dmg", arch: ["arm64"] }],
+    category: "public.app-category.education",
+    artifactName: "MolForge-Studio-${version}-mac-${arch}.${ext}",
+  },
+  linux: {
+    target: [{ target: "AppImage", arch: ["x64"] }],
+    category: "Science",
+    artifactName: "MolForge-Studio-${version}-linux-${arch}.${ext}",
+  },
 }

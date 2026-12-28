@@ -899,6 +899,61 @@ export interface MdBundleExportResult {
   pairs_count?: number;
 }
 
+export interface SolventSpec {
+  id: string;
+  name: string;
+  resname: string;
+  formula: string;
+  boiling_point_c: number;
+  liquid_density_g_cm3: number;
+  role: string;
+}
+
+export interface SlabBuildReport {
+  blend_report: BlendBoxReport;
+  box_a_ang: number;
+  box_b_ang: number;
+  box_c_ang: number;
+  vacuum_gap_ang: number;
+  evap_z_nm: number;
+  energygrps: string[];
+  solvent_id?: string | null;
+  solvent_count: number;
+  additive_id?: string | null;
+  additive_count: number;
+}
+
+export interface ItpRefinementReport {
+  refined_itp: string;
+  charges_patched: number;
+  dihedrals_patched: number;
+  net_charge_after: number;
+  source_method: string;
+  charge_model: string;
+  refined_itp_sha256: string;
+}
+
+export interface OpvBatchIngestReport {
+  total_records: number;
+  accepted_count: number;
+  needs_review_count: number;
+  rejected_count: number;
+  items: Array<{
+    index: number;
+    name: string;
+    role: string;
+    doi: string;
+    ok: boolean;
+    needs_review: boolean;
+    polymer_n1_compliant: boolean;
+    lint_errors: number;
+    lint_warnings: number;
+    clash_count: number;
+    issues: string[];
+    ssot_folder?: string | null;
+  }>;
+}
+
 export interface EcosystemHandoffResult {
   ok: boolean;
   target: string;

@@ -15,6 +15,7 @@ import {
   dashBars,
   doubleBondSideSign,
   formatAtomLabel,
+  perceiveDoubleBondEZ,
   pointInPolygon,
   styleStrokeWidth,
   wavyPath,
@@ -548,6 +549,25 @@ export const Molecule2DCanvas: React.FC<Props> = ({
                     strokeWidth={strokeW * 0.9}
                     strokeLinecap="round"
                   />
+                  {(() => {
+                    const ez = perceiveDoubleBondEZ(b, atoms, bonds);
+                    if (!ez) return null;
+                    return (
+                      <text
+                        x={0.5 * (p1.sx + p2.sx) - nx * 1.9}
+                        y={0.5 * (p1.sy + p2.sy) - ny * 1.9}
+                        fontSize={8.5}
+                        fontWeight={700}
+                        fontStyle="italic"
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill="var(--accent-primary)"
+                        pointerEvents="none"
+                      >
+                        ({ez})
+                      </text>
+                    );
+                  })()}
                 </>
               ) : b.order === 3 ? (
                 <>

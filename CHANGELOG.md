@@ -2,6 +2,16 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.15.0] - 2026-12-27
+
+### Added
+- **16-Tool Native Stdio MCP Server (`molforge-server --mcp`)**: Expanded from 8 to 16 tools by adding `molforge_lint_2d`, `molforge_declash_2d`, `molforge_export_cdxml`, `molforge_import_cdxml`, `molforge_assemble_polymer_2d`, `molforge_run_calchem_couplings`, `molforge_build_molnova_scene`, and `molforge_handoff_ecosystem`.
+- **Multi-Component Evaporation Slab Builder (`opv_batch.rs` + `EvapSlabPanel.tsx`)**: Built-in pure-Rust 3D templates for 5 OPV processing solvents/additives (`CF`, `CB`, `o-XY`, `CN`, `DIO`), `build_multicomponent_slab_3d` with configurable Z vacuum gap (`evap_z_nm`), `energygrps`, and `freezegrps` exported cleanly into `md.mdp` and `workflow.json` (`evaporation` stage).
+- **Batch Literature Ingestion (`osc-papers-daily` → `BatchIngestPanel.tsx`)**: Validates `opv.molecule.v1` JSONL/JSON arrays against schema rules, polymer `n=1` H-capped `repeat_unit_smiles` guardrails, OCSR confidence thresholds (`>= 0.80`), and 16-rule OSC Linter, with optional SSOT folder materialization and interactive KPI filtering.
+- **Automated QC → `.itp` Refinement Loop**: Added `POST /api/opv/refine_itp` and one-click UI wiring inside `QcForceFieldPanel.tsx` to patch integer-normalized RESP/CM5 charges and 6-term Ryckaert-Bellemans dihedral overrides while preserving $sp^2$ planar `funct 4` impropers and emitting a SHA-256 digest.
+- **Cross-Repo `ecofig.style.v1` Parity & 2D `(E)/(Z)` Badges**: Aligned `chartTheme.ts` (`acs-bold` closed-box clean no-grid default, `transparent-pub`, `cn-thesis`, JSON import/export, 600 DPI physical export, Origin CSV) and added live 2D CIP `(E)/(Z)` double-bond stereochemistry badges in `Molecule2DCanvas.tsx`.
+- **Force-Field Benchmark Suite & Cross-Platform Desktop CI**: Added `benchmarks/forcefield_validation/run_ff_benchmark.py` (`RB RMSE 7.42e-7 kJ/mol`, heterocycle `.itp` neutrality `-3.47e-17 e`), `docs/FORCEFIELD_BENCHMARK.md`, and `linux-x64` AppImage / `macos-arm64` DMG jobs in `.github/workflows/release.yml`.
+
 ## [v0.14.0] - 2026-12-27
 
 ### Added

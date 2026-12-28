@@ -259,6 +259,7 @@ fn qc_couplings_rb_dihedral_external_itp_3dc_and_hpc_bundle_e2e() {
             external_itp_text: None,
             thin_film_3dc: true,
             hpc_scheduler: Some("slurm".into()),
+            ..Default::default()
         },
     )
     .expect("export qc-coupled bundle");

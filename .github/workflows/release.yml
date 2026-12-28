@@ -85,8 +85,30 @@ jobs:
   build-desktop:
     needs: [build-server]
     if: ${{ !inputs.skip_build }}
-    name: Build MolForge Studio Desktop (windows-x64)
-    runs-on: windows-latest
+    name: Build MolForge Studio Desktop (${{ matrix.target_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target_name: windows-x64
+            server_bin: molforge-server.exe
+            archive_ext: zip
+            pack_cmd: npm run pack:win
+            glob: "desktop/release/MolForge-Studio-*-win-x64-*.exe"
+          - os: ubuntu-latest
+            target_name: linux-x64
+            server_bin: molforge-server
+            archive_ext: tar.gz
+            pack_cmd: npm run build && npx electron-builder --linux AppImage --x64
+            glob: "desktop/release/MolForge-Studio-*-linux-x64.AppImage"
+          - os: macos-latest
+            target_name: macos-arm64
+            server_bin: molforge-server
+            archive_ext: tar.gz
+            pack_cmd: npm run build && npx electron-builder --mac dmg --arm64
+            glob: "desktop/release/MolForge-Studio-*-mac-arm64.dmg"
     steps:
       - uses: actions/checkout@v4
 
@@ -98,34 +120,39 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: asset-windows-x64
-          path: server_zip
+          name: asset-${{ matrix.target_name }}
+          path: server_archive
 
-      - name: Stage molforge-server.exe into desktop/resources/core
+      - name: Stage molforge-server into desktop/resources/core
         shell: bash
         run: |
           mkdir -p desktop/resources/core
-          7z x server_zip/*.zip -odesktop/resources/core molforge-server.exe -y
-          test -f desktop/resources/core/molforge-server.exe
+          if [ "${{ matrix.archive_ext }}" = "zip" ]; then
+            7z x server_archive/*.zip -odesktop/resources/core "${{ matrix.server_bin }}" -y
+          else
+            tar -xzf server_archive/*.tar.gz -C desktop/resources/core "${{ matrix.server_bin }}"
+            chmod +x "desktop/resources/core/${{ matrix.server_bin }}"
+          fi
+          test -f "desktop/resources/core/${{ matrix.server_bin }}"
 
-      - name: Install desktop dependencies & package Windows installers
+      - name: Install desktop dependencies & package installers
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           npm ci
-          npm run pack:win
+          ${{ matrix.pack_cmd }}
 
       - name: Collect desktop installers
         shell: bash
         run: |
           mkdir -p desktop_assets
-          cp desktop/release/MolForge-Studio-*-win-x64-*.exe desktop_assets/
+          cp ${{ matrix.glob }} desktop_assets/
           ls -lh desktop_assets/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: asset-desktop-windows-x64
+          name: asset-desktop-${{ matrix.target_name }}
           path: desktop_assets/*
 
   publish-github-release:

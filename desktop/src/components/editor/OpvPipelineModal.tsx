@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Box,
   CheckCircle2,
+  CloudFog,
   Cpu,
+  Database,
   Download,
   ExternalLink,
   FileSearch,
@@ -16,6 +18,8 @@ import { molApi } from "../../services/api";
 import { useStudioStore } from "../../store/useStudioStore";
 import { StructureThumbnail2D } from "../common/StructureThumbnail2D";
 import { QcForceFieldPanel } from "./opv/QcForceFieldPanel";
+import { EvapSlabPanel } from "./opv/EvapSlabPanel";
+import { BatchIngestPanel } from "./opv/BatchIngestPanel";
 import type {
   BlendBoxReport,
   DimerBuildReport,
@@ -24,6 +28,7 @@ import type {
   OpvMoleculeV1,
   OpvQcCouplingsV1,
   QcEngineExportId,
+  SlabBuildReport,
   VisualVerifyReport,
 } from "../../types/studio";
 
@@ -49,7 +54,9 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
   const runTask = useStudioStore((s) => s.runTask);
   const setLayoutMode = useStudioStore((s) => s.setLayoutMode);
 
-  const [tab, setTab] = useState<"verify" | "builder3d" | "forcefield" | "orchestrator">("verify");
+  const [tab, setTab] = useState<
+    "verify" | "batch" | "builder3d" | "evapslab" | "forcefield" | "orchestrator"
+  >("verify");
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -104,6 +111,12 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
   const [externalItpText, setExternalItpText] = useState("");
   const [thinFilm3dc, setThinFilm3dc] = useState(false);
   const [hpcScheduler, setHpcScheduler] = useState("");
+
+  // Tab 4: Multi-component Evaporation Slab (3dc + energygrps + freezegrps + evap_z_nm)
+  const [slabReport, setSlabReport] = useState<SlabBuildReport | null>(null);
+  const [energygrps, setEnergygrps] = useState<string[]>([]);
+  const [freezegrps, setFreezegrps] = useState<string[]>([]);
+  const [evapZNm, setEvapZNm] = useState<number | null>(null);
 
   if (!open) return null;
 
@@ -286,6 +299,9 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
         external_itp_text: externalItpText.trim() || undefined,
         thin_film_3dc: thinFilm3dc,
         hpc_scheduler: hpcScheduler || undefined,
+        energygrps: energygrps.length > 0 ? energygrps : undefined,
+        freezegrps: freezegrps.length > 0 ? freezegrps : undefined,
+        evap_z_nm: evapZNm ?? undefined,
       });
       setMdBundleRes(res.result);
     } catch (e) {
@@ -355,14 +371,16 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
 
         {/* Sub-Tabs */}
         <div
-          className="px-5 pt-2.5 pb-2 border-b flex items-center gap-2"
+          className="px-5 pt-2.5 pb-2 border-b flex flex-wrap items-center gap-1.5"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           {[
-            { id: "verify", label: "1. 文献识图 & 双向视觉 Diff", icon: FileSearch },
-            { id: "builder3d", label: "2. 3D 二聚体 & 共混盒", icon: Layers },
-            { id: "forcefield", label: "3. QC 力场 & 外部 .itp / HPC", icon: Box },
-            { id: "orchestrator", label: "4. 9 引擎 / DynaMol / 生态移交", icon: Cpu },
+            { id: "verify", label: "1. 文献识图 & 视觉 Diff", icon: FileSearch },
+            { id: "batch", label: "2. 批量入湖 JSONL", icon: Database },
+            { id: "builder3d", label: "3. 二聚体 & 共混盒", icon: Layers },
+            { id: "evapslab", label: "4. 蒸发薄膜盒 (3dc)", icon: CloudFog },
+            { id: "forcefield", label: "5. QC 力场 & .itp", icon: Box },
+            { id: "orchestrator", label: "6. 9 引擎 / DynaMol 移交", icon: Cpu },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -829,6 +847,24 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
             </div>
           )}
 
+          {tab === "batch" && <BatchIngestPanel onError={setErrorMsg} />}
+
+          {tab === "evapslab" && (
+            <EvapSlabPanel
+              slabReport={slabReport}
+              onSlabBuilt={setSlabReport}
+              onApplyToMdExport={(opts) => {
+                setThinFilm3dc(opts.thinFilm3dc);
+                setEnergygrps(opts.energygrps);
+                setFreezegrps(opts.freezegrps);
+                setEvapZNm(opts.evapZNm);
+                setMdEngine("dynamol");
+                setTab("orchestrator");
+              }}
+              onError={setErrorMsg}
+            />
+          )}
+
           {tab === "forcefield" && (
             <QcForceFieldPanel
               outDir={mdOutDir}
@@ -976,6 +1012,29 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                     />
                   </div>
                 </div>
+
+                {(thinFilm3dc || energygrps.length > 0 || freezegrps.length > 0 || evapZNm !== null) && (
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[10.5px] mono-num"
+                    style={{ borderColor: "var(--border-subtle)", color: "var(--accent-primary)" }}
+                  >
+                    {thinFilm3dc && <span>3dc=on</span>}
+                    {energygrps.length > 0 && <span>energygrps={energygrps.join(",")}</span>}
+                    {freezegrps.length > 0 && <span>freezegrps={freezegrps.join(",")}</span>}
+                    {evapZNm !== null && <span>evap_z={evapZNm.toFixed(3)} nm</span>}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEnergygrps([]);
+                        setFreezegrps([]);
+                        setEvapZNm(null);
+                      }}
+                      className="ml-auto underline opacity-80 hover:opacity-100 cursor-pointer"
+                    >
+                      清除蒸发参数
+                    </button>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button

@@ -29,9 +29,14 @@ import type {
   BlendBoxReport,
   DimerBuildReport,
   EcosystemHandoffResult,
+  ItpRefinementReport,
   MdBundleExportResult,
+  OpvBatchIngestReport,
   OpvMoleculeV1,
+  OpvQcCouplingsV1,
   QcEngineExportId,
+  SlabBuildReport,
+  SolventSpec,
   VisualVerifyReport,
   XlsxExportStats,
 } from "../types/studio";
@@ -471,6 +476,9 @@ export const molApi = {
     external_itp_text?: string;
     thin_film_3dc?: boolean;
     hpc_scheduler?: string;
+    energygrps?: string[];
+    freezegrps?: string[];
+    evap_z_nm?: number;
   }) =>
     requestJson<{ ok: boolean; result: MdBundleExportResult }>("/api/opv/export_md_bundle", {
       method: "POST",
@@ -1004,6 +1012,41 @@ export const molApi = {
         smoke_status: string;
       }>;
     }>("/api/engines/diagnose"),
+  listOpvSolvents: () =>
+    requestJson<{ ok: boolean; items: SolventSpec[] }>("/api/opv/solvents"),
+  batchIngestOpv: (jsonl: string, ssot_out_dir?: string) =>
+    requestJson<{ ok: boolean; report: OpvBatchIngestReport }>("/api/opv/batch_ingest", {
+      method: "POST",
+      body: JSON.stringify({ jsonl, ssot_out_dir }),
+    }),
+  buildEvapSlab3D: (params: {
+    donor_count: number;
+    acceptor_count?: number;
+    acceptor_xyz?: string;
+    acceptor_preset?: string;
+    acceptor_name?: string;
+    guest_count?: number;
+    guest_xyz?: string;
+    guest_name?: string;
+    solvent_id?: string;
+    solvent_count?: number;
+    additive_id?: string;
+    additive_count?: number;
+    target_density_g_cm3?: number;
+    vacuum_gap_ang?: number;
+  }) =>
+    requestJson<{ ok: boolean; report: SlabBuildReport; document: DocumentSummary }>(
+      "/api/opv/build_evap_slab_3d",
+      {
+        method: "POST",
+        body: JSON.stringify(params),
+      }
+    ),
+  refineItp: (itp_text: string, qc_couplings: OpvQcCouplingsV1, target_net_charge = 0) =>
+    requestJson<{ ok: boolean; result: ItpRefinementReport }>("/api/opv/refine_itp", {
+      method: "POST",
+      body: JSON.stringify({ itp_text, qc_couplings, target_net_charge }),
+    }),
   verifyEngine: (engine_id: string) =>
     requestJson<{
       ok: boolean;

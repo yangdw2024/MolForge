@@ -192,3 +192,52 @@ export function doubleBondSideSign(
   }
   return crossSum >= 0 ? 1 : -1;
 }
+
+/**
+ * Perceive 2D double-bond (E)/(Z) configuration using CIP atomic-number priority
+ * on acyclic non-aromatic double bonds (returns `"E"`, `"Z"`, or `null`).
+ */
+export function perceiveDoubleBondEZ(
+  bond: Bond2DItem,
+  atoms: Atom2DItem[],
+  bonds: Bond2DItem[]
+): "E" | "Z" | null {
+  if (bond.order !== 2 || bond.aromatic) return null;
+  const a = atoms[bond.i];
+  const b = atoms[bond.j];
+  if (!a || !b) return null;
+
+  const getNeighbors = (idx: number, exclude: number): Atom2DItem[] => {
+    const out: Atom2DItem[] = [];
+    for (const x of bonds) {
+      if (x.i === idx && x.j !== exclude && atoms[x.j]) out.push(atoms[x.j]);
+      else if (x.j === idx && x.i !== exclude && atoms[x.i]) out.push(atoms[x.i]);
+    }
+    return out;
+  };
+
+  const nbsA = getNeighbors(bond.i, bond.j);
+  const nbsB = getNeighbors(bond.j, bond.i);
+  if (nbsA.length === 0 || nbsB.length === 0) return null;
+
+  const pickHigher = (nbs: Atom2DItem[]): Atom2DItem | null => {
+    if (nbs.length === 1) return nbs[0];
+    if (nbs.length === 2) {
+      if (nbs[0].atomic_num === nbs[1].atomic_num) return null;
+      return nbs[0].atomic_num > nbs[1].atomic_num ? nbs[0] : nbs[1];
+    }
+    return null;
+  };
+
+  const hiA = pickHigher(nbsA);
+  const hiB = pickHigher(nbsB);
+  if (!hiA || !hiB) return null;
+
+  // Cross-product sign relative to bond vector a -> b
+  const vx = b.x2 - a.x2;
+  const vy = b.y2 - a.y2;
+  const cA = vx * (hiA.y2 - a.y2) - vy * (hiA.x2 - a.x2);
+  const cB = vx * (hiB.y2 - b.y2) - vy * (hiB.x2 - b.x2);
+  if (Math.abs(cA) < 1e-6 || Math.abs(cB) < 1e-6) return null;
+  return cA * cB > 0 ? "Z" : "E";
+}

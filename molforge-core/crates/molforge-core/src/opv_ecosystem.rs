@@ -938,6 +938,15 @@ pub struct MdBundleExportRequest {
     /// Optional HPC scheduler (`"slurm"` | `"pbs"` | `"lsf"`) to emit `submit_hpc.sh` + `verify_provenance.py`.
     #[serde(default)]
     pub hpc_scheduler: Option<String>,
+    /// Optional GROMACS/DynaMol `energygrps` (e.g. `["DONOR", "ACCEPTOR", "SOLVENT"]`).
+    #[serde(default)]
+    pub energygrps: Option<Vec<String>>,
+    /// Optional frozen atom groups (`freezegrps`) for substrate immobilization.
+    #[serde(default)]
+    pub freezegrps: Option<Vec<String>>,
+    /// Optional DynaMol in-situ evaporation plane height along Z (nm).
+    #[serde(default)]
+    pub evap_z_nm: Option<f64>,
 }
 
 fn default_md_engine() -> String {
@@ -969,6 +978,9 @@ impl Default for MdBundleExportRequest {
             external_itp_text: None,
             thin_film_3dc: false,
             hpc_scheduler: None,
+            energygrps: None,
+            freezegrps: None,
+            evap_z_nm: None,
         }
     }
 }
@@ -1596,27 +1608,51 @@ pub fn export_dynamol_run_bundle(
     let top_path = out_dir.join("system.top");
     std::fs::write(&top_path, &top_text)?;
 
-    // 4. md.mdp (optional DynaMol v1.18+ 3dc thin-film slab geometry)
+    // 4. md.mdp (optional DynaMol v1.18+ 3dc thin-film slab geometry + energygrps + freezegrps)
     let mut mdp_text = engines::generate_gromacs_mdp("npt", req.nsteps, req.dt_ps, req.temp_k);
     if req.thin_film_3dc {
         mdp_text.push_str(
             "\n; DynaMol v1.18+ thin-film slab geometry (3dc + anisotropic-xy)\newald-geometry          = 3dc\npcoupltype              = semiisotropic\n",
         );
     }
+    if let Some(ref egrps) = req.energygrps {
+        if !egrps.is_empty() {
+            let _ = writeln!(mdp_text, "energygrps              = {}", egrps.join(" "));
+        }
+    }
+    if let Some(ref fgrps) = req.freezegrps {
+        if !fgrps.is_empty() {
+            let dims: Vec<&str> = fgrps.iter().map(|_| "Y Y Y").collect();
+            let _ = writeln!(mdp_text, "freezegrps              = {}", fgrps.join(" "));
+            let _ = writeln!(mdp_text, "freezedim               = {}", dims.join(" "));
+        }
+    }
     let mdp_path = out_dir.join("md.mdp");
     std::fs::write(&mdp_path, &mdp_text)?;
 
     // 5. workflow.json (DynaMol declarative multi-stage workflow)
+    let mut stages = vec![
+        json!({ "id": "em", "kind": "minimize", "max_steps": 5000, "fmax_kj_mol_nm": 500.0 }),
+        json!({ "id": "nvt", "kind": "nvt", "temp_k": req.temp_k, "dt_ps": req.dt_ps, "nsteps": 50000 }),
+        json!({ "id": "npt", "kind": "npt", "temp_k": req.temp_k, "pressure_bar": 1.0, "dt_ps": req.dt_ps, "nsteps": req.nsteps }),
+    ];
+    if let Some(ez) = req.evap_z_nm {
+        stages.push(json!({
+            "id": "evap",
+            "kind": "evaporation",
+            "temp_k": req.temp_k,
+            "dt_ps": req.dt_ps,
+            "nsteps": req.nsteps,
+            "evap_z_nm": ez,
+            "thin_film_3dc": true
+        }));
+    }
     let workflow_json = json!({
         "schema": "dynamol.workflow.v1",
         "system": mol.name,
         "telemetry_jsonl": "outputs/telemetry.jsonl",
         "molnova_scene": "outputs/molnova_scene.json",
-        "stages": [
-            { "id": "em", "kind": "minimize", "max_steps": 5000, "fmax_kj_mol_nm": 500.0 },
-            { "id": "nvt", "kind": "nvt", "temp_k": req.temp_k, "dt_ps": req.dt_ps, "nsteps": 50000 },
-            { "id": "npt", "kind": "npt", "temp_k": req.temp_k, "pressure_bar": 1.0, "dt_ps": req.dt_ps, "nsteps": req.nsteps }
-        ]
+        "stages": stages
     });
     let wf_path = out_dir.join("workflow.json");
     std::fs::write(

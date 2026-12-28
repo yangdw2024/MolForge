@@ -20,6 +20,7 @@ pub mod jobs;
 pub mod layout2d;
 pub mod linter;
 pub mod model;
+pub mod opv_batch;
 pub mod opv_ecosystem;
 pub mod opv_forcefield;
 pub mod polymer;

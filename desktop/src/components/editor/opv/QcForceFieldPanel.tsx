@@ -49,8 +49,34 @@ export const QcForceFieldPanel: React.FC<QcForceFieldPanelProps> = ({
   );
   const [energiesInKcal, setEnergiesInKcal] = useState(false);
 
-  // External .itp validation state
+  // External .itp validation & QC refinement state
   const [itpSummary, setItpSummary] = useState<ExternalItpSummary | null>(null);
+  const [refineMsg, setRefineMsg] = useState<string | null>(null);
+
+  const handleRefineItpWithQc = async () => {
+    if (!externalItpText.trim()) {
+      onError("请先在文本框中粘贴基础 .itp 拓扑，再执行 QC 电荷/RB 参数回灌");
+      return;
+    }
+    if (!qcCouplings) {
+      onError("请先运行 CalChem CLI 或拟合 RB 二面角，以生成可回灌的 opv.qc_couplings.v1");
+      return;
+    }
+    setBusy(true);
+    setRefineMsg(null);
+    onError(null);
+    try {
+      const res = await molApi.refineItp(externalItpText, qcCouplings, 0);
+      onChangeExternalItpText(res.result.refined_itp);
+      setRefineMsg(
+        `已回灌 ${res.result.charges_patched} 个电荷与 ${res.result.dihedrals_patched} 条 RB 二面角 (Q=${res.result.net_charge_after.toFixed(5)}, SHA256=${res.result.refined_itp_sha256.slice(0, 12)}…)`
+      );
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleRunCalchemCli = async () => {
     if (!outDir.trim()) {
@@ -329,14 +355,28 @@ export const QcForceFieldPanel: React.FC<QcForceFieldPanelProps> = ({
             placeholder="粘贴 Sobtop / OpenFF / acpype 生成的 .itp 内容（留空则使用内置化学环境 GAFF2 + QC 覆盖）..."
             className="studio-input w-full mono-num text-[10.5px]"
           />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleValidateItp()}
-            className="studio-btn !h-7 !px-2.5 text-[11px]"
-          >
-            校验外部 .itp 拓扑与电中性
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleValidateItp()}
+              className="studio-btn !h-7 !px-2.5 text-[11px]"
+            >
+              校验外部 .itp 拓扑与电中性
+            </button>
+            <button
+              type="button"
+              disabled={busy || !qcCouplings || !externalItpText.trim()}
+              onClick={() => void handleRefineItpWithQc()}
+              className="studio-btn studio-btn-primary !h-7 !px-2.5 text-[11px]"
+              title="将已挂载的 CalChem/QC 电荷与 RB 系数自动回灌至 .itp 并保留 sp² 反常二面角"
+            >
+              一键回灌 QC 参数至 .itp
+            </button>
+          </div>
+          {refineMsg && (
+            <div className="text-[10.5px] mono-num text-cyan-300">{refineMsg}</div>
+          )}
           {itpSummary && (
             <div className="text-[10.5px] mono-num text-emerald-400">
               有效 ({itpSummary.source_hint}): {itpSummary.moleculetype_name} ·{" "}
