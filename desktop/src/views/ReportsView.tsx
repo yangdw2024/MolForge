@@ -234,7 +234,7 @@ export const ReportsView: React.FC = () => {
             <span>原生 .mforge 工程归档（与原版 PyQt6 100% 互通）</span>
           </h2>
           <p className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
-            采用 `.mforge` v1.1 ZIP 规范（含拓扑稳定 ID、2D/3D 坐标帧、SHA-256 校验与原子落盘）。
+            采用 .mforge v1.1 ZIP 规范（含拓扑稳定 ID、2D/3D 坐标帧、SHA-256 校验与原子落盘）。
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void saveProject(false)} className="studio-btn studio-btn-primary">
@@ -254,7 +254,7 @@ export const ReportsView: React.FC = () => {
             <span>结构、ChemDraw (.cdxml) 与量化软件输入导出</span>
           </h2>
           <p className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
-            由 MolForge 真实坐标写出器生成标准结构、OscBold 出版级多页 `.cdxml` 与高精度计算输入文件。
+            由 MolForge 真实坐标写出器生成标准结构、OscBold 出版级多页 .cdxml 与高精度计算输入文件。
           </p>
           <div className="flex flex-wrap gap-2">
             {(
@@ -487,7 +487,7 @@ export const ReportsView: React.FC = () => {
         </div>
 
         <p className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
-          自动按 `LMO/ · 平面性/ · 二面角/ · 偶极矩/ · 静电势/ · origin_datas/` 平铺归类，输出保留双精度原始值的单次取整 `.xlsx` 总表、《看图与分析说明》及 CRC 校验 UTF-8 `.zip`。
+          自动按 LMO/ · 平面性/ · 二面角/ · 偶极矩/ · 静电势/ · origin_datas/ 平铺归类，输出保留双精度原始值的单次取整 .xlsx 总表、《看图与分析说明》及 CRC 校验 UTF-8 .zip。
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12px]">

@@ -2,6 +2,15 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.16.0] - 2026-12-28
+
+### Added
+- **2D Live CIP `(R)/(S)` Stereocenter Badges (`render2d.ts` + `Molecule2DCanvas.tsx`)**: Implemented `perceiveStereocenterRS` for 4-coordinate explicit wedge/dash centers and 3-coordinate centers with inferred implicit hydrogen, returning `null` on CIP priority ties to prevent spurious labels. Added a compact `R/S` toggle button alongside `(E)/(Z)` badges.
+- **2D Selection Rotation Handle**: Selecting two or more atoms displays a dashed bounding box with a top rotation handle (60 FPS live preview and degree readout), committing the full rotated fragment as a single undoable `MoveAtoms2D` command.
+- **Publication 2D Vector SVG & 600 DPI PNG Export**: Added direct `SVG` and `600 DPI` (`1950 px` single-column) export buttons on the 2D canvas toolbar (`Shift+click` for transparent background), stripping selection overlays and adapting atom label background pills for crisp black-on-white/transparent output.
+- **`.cdxml` Read-Only Directory Reverse-Sync Auto-Watch (`ReportsView.tsx`)**: Added a 5-second background polling toggle for read-only `.cdxml` directory synchronization with live timestamp updates (never overwrites original `.cdxml` files).
+- **8-Repository OPV Ecosystem Showcase (`examples/ecosystem_8repo_showcase/run_showcase.py`) & Updated JOSS Paper (`paper/paper.md`)**: End-to-end reproducible `PM6:Y6:CF:DIO` evaporation-slab benchmark (`batch_ingest` → `OscBold .cdxml` → `3dc` slab → 25-point RB fit → `dynamol.run_bundle.v1` + `.itp` refinement → `molnova.scene.v1` + `ecofig.style.v1` → SHA-256 `verify_provenance.py`).
+
 ## [v0.15.2] - 2026-12-27
 
 ### Fixed
