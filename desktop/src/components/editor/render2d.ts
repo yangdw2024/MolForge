@@ -194,8 +194,46 @@ export function doubleBondSideSign(
 }
 
 /**
+ * Return true if the bond `(i, j)` participates in a cycle of size <= `maxRingSize`
+ * (BFS shortest alternate path ignoring the direct edge).
+ */
+function isInSmallRing(idxA: number, idxB: number, bonds: Bond2DItem[], maxRingSize = 7): boolean {
+  const adj = new Map<number, number[]>();
+  for (const x of bonds) {
+    if ((x.i === idxA && x.j === idxB) || (x.i === idxB && x.j === idxA)) continue;
+    let la = adj.get(x.i);
+    if (!la) {
+      la = [];
+      adj.set(x.i, la);
+    }
+    la.push(x.j);
+    let lb = adj.get(x.j);
+    if (!lb) {
+      lb = [];
+      adj.set(x.j, lb);
+    }
+    lb.push(x.i);
+  }
+  const visited = new Map<number, number>([[idxA, 0]]);
+  const queue: number[] = [idxA];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const dist = visited.get(cur)!;
+    if (dist + 1 >= maxRingSize) continue;
+    for (const nb of adj.get(cur) ?? []) {
+      if (nb === idxB) return true;
+      if (!visited.has(nb)) {
+        visited.set(nb, dist + 1);
+        queue.push(nb);
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Perceive 2D double-bond (E)/(Z) configuration using CIP atomic-number priority
- * on acyclic non-aromatic double bonds (returns `"E"`, `"Z"`, or `null`).
+ * on acyclic non-aromatic double bonds (skips rings of size <= 7; returns `"E"`, `"Z"`, or `null`).
  */
 export function perceiveDoubleBondEZ(
   bond: Bond2DItem,
@@ -203,6 +241,7 @@ export function perceiveDoubleBondEZ(
   bonds: Bond2DItem[]
 ): "E" | "Z" | null {
   if (bond.order !== 2 || bond.aromatic) return null;
+  if (isInSmallRing(bond.i, bond.j, bonds, 7)) return null;
   const a = atoms[bond.i];
   const b = atoms[bond.j];
   if (!a || !b) return null;

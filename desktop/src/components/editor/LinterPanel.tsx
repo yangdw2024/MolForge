@@ -30,7 +30,7 @@ export const LinterPanel: React.FC<LinterPanelProps> = ({
   return (
     <div
       data-testid="linter-panel"
-      className="absolute right-2.5 bottom-12 z-30 w-80 max-h-[380px] flex flex-col rounded-2xl border shadow-2xl backdrop-blur-2xl overflow-hidden"
+      className="absolute right-3 bottom-20 z-30 w-80 max-h-[380px] flex flex-col rounded-2xl border shadow-2xl backdrop-blur-2xl overflow-hidden"
       style={{
         backgroundColor: "color-mix(in srgb, var(--bg-secondary) 96%, transparent)",
         borderColor: "var(--border-subtle)",

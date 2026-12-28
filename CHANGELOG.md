@@ -2,6 +2,13 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.15.1] - 2026-12-27
+
+### Fixed
+- **Skip endocyclic `(E)/(Z)` badges in small rings (`render2d.ts`)**: Added BFS ring-membership guard (`<= 7` atoms) so endocyclic `C=N`/`C=C` bonds (such as Caffeine's imidazole ring) no longer display spurious `(Z)` stereochemistry badges; covered by unit test regression.
+- **Dynamic loopback port fallback in Electron (`desktop/electron/main.ts`)**: Honors `MOLFORGE_PORT` and verifies `/api/health` ownership (`core === "molforge-rust"`). When default port `18765` is occupied by an unrelated local process, MolForge automatically allocates a free loopback port instead of showing `OFFLINE`.
+- **UI polish caught by real-machine E2E screenshots**: Raised `LinterPanel` from `bottom-12` to `bottom-20` to clear the 3D bottom toolbar, removed literal Markdown backticks from labels in `BatchIngestPanel`/`EvapSlabPanel`/`QcForceFieldPanel`, and increased JSONL/ITP textarea heights for readability.
+
 ## [v0.15.0] - 2026-12-27
 
 ### Added

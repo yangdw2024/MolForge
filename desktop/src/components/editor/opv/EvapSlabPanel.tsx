@@ -138,7 +138,7 @@ export const EvapSlabPanel: React.FC<EvapSlabPanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-[12.5px] font-semibold flex items-center gap-1.5">
             <CloudFog size={14} style={{ color: "var(--accent-primary)" }} />
-            <span>多组分溶剂蒸发薄膜盒 (`3dc` Slab · Donor + Acceptor + Guest + Solvent + Additive)</span>
+            <span>多组分溶剂蒸发薄膜盒 (3dc Slab · Donor + Acceptor + Guest + Solvent + Additive)</span>
           </div>
           <span
             className="px-2 py-0.5 rounded-full text-[10.5px] mono-num border"
@@ -328,7 +328,7 @@ export const EvapSlabPanel: React.FC<EvapSlabPanelProps> = ({
           </div>
           <div>
             <label className="block text-[10.5px] mb-1" style={{ color: "var(--text-muted)" }}>
-              顶部 Z 真空层厚度 (Å, 用于 `3dc` 蒸发)
+              顶部 Z 真空层厚度 (Å, 用于 3dc 蒸发)
             </label>
             <input
               type="number"
@@ -346,7 +346,7 @@ export const EvapSlabPanel: React.FC<EvapSlabPanelProps> = ({
               checked={freezeSubstrate}
               onChange={(e) => setFreezeSubstrate(e.target.checked)}
             />
-            <span>同步写入 `freezegrps = SUBSTRATE`</span>
+            <span>同步写入 freezegrps = SUBSTRATE</span>
           </label>
         </div>
 

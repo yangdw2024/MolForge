@@ -113,6 +113,23 @@ describe("MolForge Studio Scientific UI Components", () => {
     // Cis (Z)-1,2-difluoroethene: F atoms on same side
     const atomsZ = [atomsE[0], atomsE[1], atomsE[2], mkAtom(3, "F", 9, 2.04, 1.0)];
     expect(perceiveDoubleBondEZ(bonds[0], atomsZ, bonds)).toBe("Z");
+
+    // Endocyclic 5-membered ring C=N bond (e.g. Caffeine imidazole) must NOT emit (E)/(Z)
+    const ringAtoms = [
+      mkAtom(0, "C", 6, 0, 0),
+      mkAtom(1, "N", 7, 1.3, 0),
+      mkAtom(2, "C", 6, 1.7, 1.2),
+      mkAtom(3, "C", 6, 0.65, 2.0),
+      mkAtom(4, "N", 7, -0.4, 1.2),
+    ];
+    const ringBonds = [
+      { bond_id: 0, i: 0, j: 1, order: 2, aromatic: false },
+      { bond_id: 1, i: 1, j: 2, order: 1, aromatic: false },
+      { bond_id: 2, i: 2, j: 3, order: 2, aromatic: false },
+      { bond_id: 3, i: 3, j: 4, order: 1, aromatic: false },
+      { bond_id: 4, i: 4, j: 0, order: 1, aromatic: false },
+    ];
+    expect(perceiveDoubleBondEZ(ringBonds[0], ringAtoms, ringBonds)).toBeNull();
   });
 
   it("renders BatchIngestPanel, loads sample JSONL, and displays audit queue", async () => {

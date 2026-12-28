@@ -89,7 +89,7 @@ export const BatchIngestPanel: React.FC<BatchIngestPanelProps> = ({ onError }) =
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-[12.5px] font-semibold flex items-center gap-1.5">
             <Database size={14} style={{ color: "var(--accent-primary)" }} />
-            <span>批量文献入湖 (`osc-papers-daily` → `opv.molecule.v1` JSONL / JSON)</span>
+            <span>批量文献入湖 (osc-papers-daily → opv.molecule.v1 JSONL / JSON)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <input
@@ -125,7 +125,7 @@ export const BatchIngestPanel: React.FC<BatchIngestPanelProps> = ({ onError }) =
           value={jsonlText}
           onChange={(e) => setJsonlText(e.target.value)}
           placeholder='每行一条 opv.molecule.v1 JSON 记录，或完整 JSON 数组 [...]&#10;自动执行 Schema 校验、聚合物 n=1 无星号 repeat_unit_smiles 门禁、OCSR 置信度分级与 Linter 体检'
-          className="studio-input w-full mono-num text-[10.5px]"
+          className="studio-input w-full min-h-[112px] mono-num text-[10.5px] leading-relaxed"
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 items-end">

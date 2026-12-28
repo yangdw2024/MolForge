@@ -180,7 +180,7 @@ export const QcForceFieldPanel: React.FC<QcForceFieldPanelProps> = ({
         <div className="flex items-center justify-between">
           <div className="text-[12px] font-semibold flex items-center gap-1.5">
             <Cpu size={13.5} style={{ color: "var(--accent-primary)" }} />
-            <span>1. CalChem v0.9.0 实时量子化学参数化 (`opv.qc_couplings.v1`)</span>
+            <span>1. CalChem v0.9.0 实时量子化学参数化 (opv.qc_couplings.v1)</span>
           </div>
           {qcCouplings && (
             <span className="text-[10.5px] text-emerald-400 flex items-center gap-1">
@@ -353,7 +353,7 @@ export const QcForceFieldPanel: React.FC<QcForceFieldPanelProps> = ({
             value={externalItpText}
             onChange={(e) => onChangeExternalItpText(e.target.value)}
             placeholder="粘贴 Sobtop / OpenFF / acpype 生成的 .itp 内容（留空则使用内置化学环境 GAFF2 + QC 覆盖）..."
-            className="studio-input w-full mono-num text-[10.5px]"
+            className="studio-input w-full min-h-[104px] mono-num text-[10.5px] leading-relaxed"
           />
           <div className="flex flex-wrap gap-2">
             <button
@@ -399,11 +399,11 @@ export const QcForceFieldPanel: React.FC<QcForceFieldPanelProps> = ({
               checked={thinFilm3dc}
               onChange={(e) => onChangeThinFilm3dc(e.target.checked)}
             />
-            <span>启用 OPV 薄膜 Slab 静电修正 (`ewald-geometry = 3dc`)</span>
+            <span>启用 OPV 薄膜 Slab 静电修正 (ewald-geometry = 3dc)</span>
           </label>
           <div>
             <label className="block text-[10.5px] mb-1">
-              HPC 调度器脚本 (`submit_hpc.sh` + `verify_provenance.py`)
+              HPC 调度器脚本 (submit_hpc.sh + verify_provenance.py)
             </label>
             <select
               value={hpcScheduler}
@@ -417,7 +417,7 @@ export const QcForceFieldPanel: React.FC<QcForceFieldPanelProps> = ({
             </select>
           </div>
           <div className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-            配置将自动随 Tab 3「一键导出 dynamol.run_bundle.v1」一起落盘，并写入诚实的参数溯源标签 (`parameter_provenance`)。
+            配置将自动随导出 dynamol.run_bundle.v1 一起落盘，并写入诚实的参数溯源标签 (parameter_provenance)。
           </div>
         </div>
       </div>

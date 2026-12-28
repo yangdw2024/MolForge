@@ -19,7 +19,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const BRIDGE_HOST = "127.0.0.1";
-const BRIDGE_PORT = 18765;
+let activeBridgePort =
+  Number.isInteger(Number(process.env.MOLFORGE_PORT)) &&
+  Number(process.env.MOLFORGE_PORT) > 0 &&
+  Number(process.env.MOLFORGE_PORT) < 65536
+    ? Number(process.env.MOLFORGE_PORT)
+    : 18765;
 const BRIDGE_AUTH_TOKEN =
   process.env.MOLFORGE_AUTH_TOKEN?.trim() || crypto.randomBytes(32).toString("hex");
 
@@ -172,9 +177,9 @@ async function savePersistedState(
   return next;
 }
 
-function isBridgePortListening(): Promise<boolean> {
+function isBridgePortListening(port = activeBridgePort): Promise<boolean> {
   return new Promise((resolve) => {
-    const sock = net.connect({ host: BRIDGE_HOST, port: BRIDGE_PORT });
+    const sock = net.connect({ host: BRIDGE_HOST, port });
     const done = (ok: boolean) => {
       sock.removeAllListeners();
       sock.destroy();
@@ -184,6 +189,37 @@ function isBridgePortListening(): Promise<boolean> {
     sock.once("connect", () => done(true));
     sock.once("timeout", () => done(false));
     sock.once("error", () => done(false));
+  });
+}
+
+async function isOwnedMolForgeHealthy(port: number): Promise<boolean> {
+  try {
+    const res = await fetch(`http://${BRIDGE_HOST}:${port}/api/health`, {
+      headers: { Authorization: `Bearer ${BRIDGE_AUTH_TOKEN}` },
+      signal: AbortSignal.timeout(500),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: boolean; core?: string };
+    return data.ok === true && data.core === "molforge-rust";
+  } catch {
+    return false;
+  }
+}
+
+function findFreeLoopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, BRIDGE_HOST, () => {
+      const addr = srv.address();
+      if (addr && typeof addr === "object") {
+        const port = addr.port;
+        srv.close(() => resolve(port));
+      } else {
+        srv.close(() => reject(new Error("failed to allocate free loopback port")));
+      }
+    });
   });
 }
 
@@ -228,7 +264,7 @@ function resolvePythonBridgeLaunch(): {
     return {
       kind: "bundled-exe",
       executable: bundledExe,
-      args: ["--host", BRIDGE_HOST, "--port", String(BRIDGE_PORT)],
+      args: ["--host", BRIDGE_HOST, "--port", String(activeBridgePort)],
       molforgeRoot,
       workDir: path.dirname(bundledExe),
     };
@@ -247,15 +283,20 @@ function resolvePythonBridgeLaunch(): {
   return {
     kind: "python",
     executable: pythonExe,
-    args: ["-B", "-m", "molforge.server.api_bridge", "--host", BRIDGE_HOST, "--port", String(BRIDGE_PORT)],
+    args: ["-B", "-m", "molforge.server.api_bridge", "--host", BRIDGE_HOST, "--port", String(activeBridgePort)],
     molforgeRoot,
     workDir: molforgeRoot ? path.dirname(molforgeRoot) : app.getPath("userData"),
   };
 }
 
 async function ensurePythonBridge(): Promise<{ ok: boolean; detail: string }> {
-  if (await isBridgePortListening()) {
-    return { ok: true, detail: "attached-existing" };
+  if (await isBridgePortListening(activeBridgePort)) {
+    if (await isOwnedMolForgeHealthy(activeBridgePort)) {
+      return { ok: true, detail: `attached-existing:${activeBridgePort}` };
+    }
+    // Port is occupied by an unrelated local service or stale token instance:
+    // switch cleanly to an OS-assigned free loopback port instead of failing offline.
+    activeBridgePort = await findFreeLoopbackPort();
   }
   const cfg = resolvePythonBridgeLaunch();
   if (!cfg) {
@@ -284,7 +325,7 @@ async function ensurePythonBridge(): Promise<{ ok: boolean; detail: string }> {
     env: {
       ...process.env,
       MOLFORGE_HOST: BRIDGE_HOST,
-      MOLFORGE_PORT: String(BRIDGE_PORT),
+      MOLFORGE_PORT: String(activeBridgePort),
       MOLFORGE_AUTH_TOKEN: BRIDGE_AUTH_TOKEN,
       PYTHONPATH: pyPath,
       MOLFORGE_DATA_DIR: localDataDir,
@@ -638,7 +679,7 @@ function registerIpcHandlers(): void {
       if (!apiPath.startsWith("/api/")) {
         throw new Error("Invalid API path");
       }
-      const res = await fetch(`http://${BRIDGE_HOST}:${BRIDGE_PORT}${apiPath}`, {
+      const res = await fetch(`http://${BRIDGE_HOST}:${activeBridgePort}${apiPath}`, {
         method: payload.init?.method ?? "GET",
         body: payload.init?.body,
         headers: {
@@ -662,7 +703,7 @@ function registerIpcHandlers(): void {
     if (typeof apiPath !== "string" || !apiPath.startsWith("/api/")) {
       throw new Error("Invalid binary API path");
     }
-    const res = await fetch(`http://${BRIDGE_HOST}:${BRIDGE_PORT}${apiPath}`, {
+    const res = await fetch(`http://${BRIDGE_HOST}:${activeBridgePort}${apiPath}`, {
       headers: {
         Authorization: `Bearer ${BRIDGE_AUTH_TOKEN}`,
       },
