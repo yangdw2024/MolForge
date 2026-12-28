@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.14.0)"
+        description: "Release tag (e.g. v0.17.0)"
         required: false
         default: ""
       skip_build:
@@ -35,10 +35,6 @@ jobs:
             archive_ext: zip
           - os: ubuntu-latest
             target_name: linux-x64
-            bin_name: molforge-server
-            archive_ext: tar.gz
-          - os: macos-latest
-            target_name: macos-arm64
             bin_name: molforge-server
             archive_ext: tar.gz
 
@@ -85,7 +81,7 @@ jobs:
 
   build-desktop:
     needs: [build-server]
-    if: ${{ always() && !inputs.skip_build && (needs.build-server.result == 'success' || needs.build-server.result == 'failure') }}
+    if: ${{ !inputs.skip_build }}
     name: Build MolForge Studio Desktop (${{ matrix.target_name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -105,12 +101,6 @@ jobs:
             archive_ext: tar.gz
             pack_cmd: npm run build && npx electron-builder --linux AppImage --x64
             glob: "desktop/release/MolForge-Studio-*-linux-x64.AppImage"
-          - os: macos-latest
-            target_name: macos-arm64
-            server_bin: molforge-server
-            archive_ext: tar.gz
-            pack_cmd: npm run build && npx electron-builder --mac dmg --arm64
-            glob: "desktop/release/MolForge-Studio-*-mac-arm64.dmg"
     steps:
       - uses: actions/checkout@v4
 
@@ -121,25 +111,11 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
 
       - uses: actions/download-artifact@v4
-        id: dl_server
-        continue-on-error: true
         with:
           name: asset-${{ matrix.target_name }}
           path: server_archive
 
-      - name: Skip gracefully if server artifact missing for this OS
-        id: check_server
-        shell: bash
-        run: |
-          if [ "${{ steps.dl_server.outcome }}" != "success" ]; then
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Skipping desktop package for ${{ matrix.target_name }} because server artifact was not produced."
-          else
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Stage molforge-server into desktop/resources/core
-        if: steps.check_server.outputs.available == 'true'
         shell: bash
         run: |
           mkdir -p desktop/resources/core
@@ -156,7 +132,6 @@ jobs:
           test -f "desktop/resources/core/${{ matrix.server_bin }}"
 
       - name: Install desktop dependencies & package installers
-        if: steps.check_server.outputs.available == 'true'
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -165,7 +140,6 @@ jobs:
           ${{ matrix.pack_cmd }}
 
       - name: Collect desktop installers
-        if: steps.check_server.outputs.available == 'true'
         shell: bash
         run: |
           mkdir -p desktop_assets
@@ -173,14 +147,13 @@ jobs:
           ls -lh desktop_assets/
 
       - uses: actions/upload-artifact@v4
-        if: steps.check_server.outputs.available == 'true'
         with:
           name: asset-desktop-${{ matrix.target_name }}
           path: desktop_assets/*
 
   publish-github-release:
     needs: [build-server, build-desktop]
-    if: ${{ always() && !inputs.skip_build && (needs.build-server.result == 'success' || needs.build-server.result == 'failure') && (needs.build-desktop.result == 'success' || needs.build-desktop.result == 'failure') }}
+    if: ${{ !inputs.skip_build }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -189,12 +162,6 @@ jobs:
         with:
           path: downloaded_assets
           merge-multiple: true
-
-      - name: Verify at least one release asset exists
-        run: |
-          test -d downloaded_assets
-          ls -la downloaded_assets/
-          test "$(ls -1 downloaded_assets/ | wc -l)" -gt 0
 
       - name: Generate SHA256SUMS.txt
         working-directory: downloaded_assets
@@ -211,6 +178,92 @@ jobs:
           else
             gh release create "$TAG" downloaded_assets/* --title "MolForge Studio ${TAG}" --generate-notes
           fi
+
+  build-macos:
+    if: ${{ !inputs.skip_build }}
+    name: Build macOS arm64 (server + dmg, non-blocking)
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: molforge-core
+
+      - name: Build molforge-server (macos-arm64)
+        working-directory: molforge-core
+        run: cargo build --release --locked -p molforge-server
+
+      - name: Smoke test & package server archive
+        shell: bash
+        run: |
+          BIN="molforge-core/target/release/molforge-server"
+          test -f "$BIN"
+          "$BIN" --version
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "$BIN" --mcp | grep -q "molforge-studio"
+          TAG="${GITHUB_REF_NAME}"
+          if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
+          mkdir -p dist_stage macos_assets desktop/resources/core
+          cp "$BIN" dist_stage/
+          cp "$BIN" desktop/resources/core/molforge-server
+          chmod +x desktop/resources/core/molforge-server
+          cp LICENSE README.md CHANGELOG.md dist_stage/
+          tar -czf "macos_assets/molforge-server-${TAG}-macos-arm64.tar.gz" -C dist_stage .
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Build macOS Desktop DMG
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npm run build
+          npx electron-builder --mac dmg --arm64
+
+      - name: Collect macOS DMG
+        shell: bash
+        run: |
+          cp desktop/release/MolForge-Studio-*-mac-arm64.dmg macos_assets/
+          ls -lh macos_assets/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-macos-arm64
+          path: macos_assets/*
+
+  attach-macos-release:
+    needs: [publish-github-release, build-macos]
+    if: ${{ !inputs.skip_build && needs.publish-github-release.result == 'success' && needs.build-macos.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        id: dl_mac
+        continue-on-error: true
+        with:
+          name: asset-macos-arm64
+          path: macos_assets
+
+      - name: Upload macOS assets to GitHub Release
+        if: steps.dl_mac.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
+          gh release upload "$TAG" macos_assets/* --clobber
+          gh release download "$TAG" -p SHA256SUMS.txt -O SHA256SUMS.txt || touch SHA256SUMS.txt
+          (cd macos_assets && sha256sum *) >> SHA256SUMS.txt
+          sort -u -k2,2 SHA256SUMS.txt -o SHA256SUMS.txt
+          gh release upload "$TAG" SHA256SUMS.txt --clobber
 
   publish-npm:
     needs: [build-server]
