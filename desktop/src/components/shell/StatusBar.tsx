@@ -7,6 +7,8 @@ export const StatusBar: React.FC = () => {
   const summary = useStudioStore((s) => s.summary);
   const busyLabel = useStudioStore((s) => s.busyLabel);
   const bridgeConnected = useStudioStore((s) => s.bridgeConnected);
+  const bridgePort = useStudioStore((s) => s.bridgePort);
+  const setBridgeStatus = useStudioStore((s) => s.setBridgeStatus);
   const telemetry = useStudioStore((s) => s.telemetry);
   const jobs = useStudioStore((s) => s.jobs);
   const notifications = useStudioStore((s) => s.notifications);
@@ -63,7 +65,8 @@ export const StatusBar: React.FC = () => {
           type="button"
           onClick={async () => {
             if (!bridgeConnected && window.molforgeDesktop) {
-              await window.molforgeDesktop.system.restartBridge();
+              const res = await window.molforgeDesktop.system.restartBridge();
+              if (res?.port) setBridgeStatus(res.ok, res.port);
             }
             await refreshScene();
           }}
@@ -78,7 +81,13 @@ export const StatusBar: React.FC = () => {
                 : "var(--semantic-error)",
             }}
           />
-          <span>{bridgeConnected ? "化学计算内核在线 (:18765)" : "引擎未连接 · 点击重连"}</span>
+          <span>
+            {bridgeConnected
+              ? bridgePort
+                ? `化学计算内核在线 (:${bridgePort})`
+                : "化学计算内核在线"
+              : "引擎未连接 · 点击重连"}
+          </span>
           {!bridgeConnected && <RefreshCw size={10.5} />}
         </button>
 

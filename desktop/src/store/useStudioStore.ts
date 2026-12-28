@@ -99,6 +99,7 @@ export interface StudioStoreState {
   autosaveEnabled: boolean;
 
   bridgeConnected: boolean;
+  bridgePort: number | null;
   bridgeVersion: string;
   telemetry: SystemTelemetry | null;
 
@@ -166,6 +167,7 @@ export interface StudioStoreState {
   refreshTelemetry: () => Promise<void>;
   refreshJobs: () => Promise<void>;
   refreshEngines: () => Promise<void>;
+  setBridgeStatus: (connected: boolean, port?: number | null) => void;
 
   setRoute: (route: NavRoute) => void;
   setTheme: (theme: StudioTheme) => void;
@@ -244,6 +246,7 @@ export const useStudioStore = create<StudioStoreState>((set, get) => ({
   autosaveEnabled: true,
 
   bridgeConnected: false,
+  bridgePort: null,
   bridgeVersion: "Offline",
   telemetry: null,
 
@@ -371,6 +374,16 @@ export const useStudioStore = create<StudioStoreState>((set, get) => ({
 
     await get().refreshTelemetry();
 
+    let desktopBridgePort: number | null = null;
+    if (window.molforgeDesktop?.system.getBridgeStatus) {
+      try {
+        const st = await window.molforgeDesktop.system.getBridgeStatus();
+        desktopBridgePort = Number.isInteger(st.port) && st.port > 0 ? st.port : null;
+      } catch {
+        // ignore bridge status probe failure
+      }
+    }
+
     try {
       const [health, els, frags, lib, cat, jobsRes, engRes] = await Promise.all([
         molApi.health(),
@@ -383,6 +396,7 @@ export const useStudioStore = create<StudioStoreState>((set, get) => ({
       ]);
       set({
         bridgeConnected: health.ok,
+        bridgePort: desktopBridgePort,
         bridgeVersion: health.version,
         elements: els.elements,
         fragments: frags.fragments,
@@ -396,26 +410,38 @@ export const useStudioStore = create<StudioStoreState>((set, get) => ({
       await get().refreshScene();
       set({ initialized: true });
     } catch (err) {
-      set({ bridgeConnected: false, initialized: true });
+      set({ bridgeConnected: false, bridgePort: desktopBridgePort, initialized: true });
       get().pushNotification("error", "化学计算引擎尚未连接", String(err));
     }
   },
 
+  setBridgeStatus: (connected, port) =>
+    set((s) => ({
+      bridgeConnected: connected,
+      bridgePort: port !== undefined ? port : s.bridgePort,
+    })),
+
   refreshScene: async () => {
     try {
-      const [doc, bin, a2] = await Promise.all([
+      const [doc, bin, a2, bridgeStatus] = await Promise.all([
         molApi.getDocument(),
         molApi.getBinaryMolecule(),
         molApi.getAtoms2D(),
+        window.molforgeDesktop?.system.getBridgeStatus?.().catch(() => null) ?? Promise.resolve(null),
       ]);
       const cat = await molApi.getAnalysisCatalog();
       const savedRev = get().lastSavedRev;
+      const nextPort =
+        bridgeStatus && Number.isInteger(bridgeStatus.port) && bridgeStatus.port > 0
+          ? bridgeStatus.port
+          : get().bridgePort;
       set({
         summary: doc,
         binary: bin,
         atoms2d: a2,
         analysisCatalog: cat.items,
         bridgeConnected: true,
+        bridgePort: nextPort,
         isDirty: doc.revision !== savedRev,
         selectedIndices: [],
       });

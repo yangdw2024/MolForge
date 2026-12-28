@@ -42,5 +42,9 @@ describe("Electron IPC & File Security Guards", () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("http://127.0.0.1:18765");
     expect(csp).not.toContain("'unsafe-eval'");
+
+    const fallbackCsp = buildDesktopCsp(false, 43210);
+    expect(fallbackCsp).toContain("http://127.0.0.1:43210");
+    expect(fallbackCsp).not.toContain("18765");
   });
 });

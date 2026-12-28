@@ -625,7 +625,8 @@ export interface MolForgeDesktopBridge {
   system: {
     getTelemetry: () => Promise<SystemTelemetry>;
     openExternalHttps: (url: string) => Promise<{ ok: boolean }>;
-    restartBridge: () => Promise<{ ok: boolean; detail: string }>;
+    restartBridge: () => Promise<{ ok: boolean; detail: string; port?: number }>;
+    getBridgeStatus?: () => Promise<{ connected: boolean; host: string; port: number }>;
   };
   api?: {
     request: (

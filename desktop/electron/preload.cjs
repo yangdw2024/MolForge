@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld("molforgeDesktop", {
     getTelemetry: () => ipcRenderer.invoke("sys:telemetry"),
     openExternalHttps: (url) => ipcRenderer.invoke("sys:openExternal", url),
     restartBridge: () => ipcRenderer.invoke("engine:restart"),
+    getBridgeStatus: () => ipcRenderer.invoke("engine:status"),
   },
   api: {
     request: (path, init) => ipcRenderer.invoke("api:request", { path, init }),

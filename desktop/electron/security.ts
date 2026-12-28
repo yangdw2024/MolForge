@@ -87,7 +87,12 @@ export function isAllowedExternalUrl(rawUrl: unknown): boolean {
   }
 }
 
-export function buildDesktopCsp(isDev: boolean): string {
+export function buildDesktopCsp(isDev: boolean, bridgePort = 18765): string {
+  const safePort =
+    Number.isInteger(bridgePort) && bridgePort > 0 && bridgePort < 65536
+      ? bridgePort
+      : 18765;
+  const bridgeOrigin = `http://127.0.0.1:${safePort}`;
   if (isDev) {
     return [
       "default-src 'self'",
@@ -95,7 +100,7 @@ export function buildDesktopCsp(isDev: boolean): string {
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "font-src 'self' data:",
-      "connect-src 'self' http://127.0.0.1:18765 http://127.0.0.1:5178 ws://127.0.0.1:5178",
+      `connect-src 'self' ${bridgeOrigin} http://127.0.0.1:5178 ws://127.0.0.1:5178`,
       "object-src 'none'",
       "frame-ancestors 'none'",
     ].join("; ");
@@ -106,7 +111,7 @@ export function buildDesktopCsp(isDev: boolean): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
-    "connect-src 'self' http://127.0.0.1:18765",
+    `connect-src 'self' ${bridgeOrigin}`,
     "object-src 'none'",
     "base-uri 'self'",
     "frame-ancestors 'none'",

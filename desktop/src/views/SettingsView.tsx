@@ -19,6 +19,8 @@ export const SettingsView: React.FC = () => {
   const setAutosaveEnabled = useStudioStore((s) => s.setAutosaveEnabled);
   const resetWorkspaceLayout = useStudioStore((s) => s.resetWorkspaceLayout);
   const bridgeConnected = useStudioStore((s) => s.bridgeConnected);
+  const bridgePort = useStudioStore((s) => s.bridgePort);
+  const setBridgeStatus = useStudioStore((s) => s.setBridgeStatus);
   const bridgeVersion = useStudioStore((s) => s.bridgeVersion);
   const enginesStatus = useStudioStore((s) => s.enginesStatus);
   const refreshEngines = useStudioStore((s) => s.refreshEngines);
@@ -202,7 +204,8 @@ export const SettingsView: React.FC = () => {
           <button
             type="button"
             onClick={async () => {
-              await window.molforgeDesktop?.system.restartBridge();
+              const res = await window.molforgeDesktop?.system.restartBridge();
+              if (res?.port) setBridgeStatus(res.ok, res.port);
               await refreshScene();
             }}
             className="studio-btn !h-7"
@@ -215,7 +218,7 @@ export const SettingsView: React.FC = () => {
           <div className="studio-inset p-2">
             <div className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>内核状态</div>
             <div className="font-semibold" style={{ color: bridgeConnected ? "var(--accent-primary)" : "var(--semantic-error)" }}>
-              {bridgeConnected ? "已连接 (:18765)" : "离线"}
+              {bridgeConnected ? (bridgePort ? `已连接 (:${bridgePort})` : "已连接") : "离线"}
             </div>
           </div>
           <div className="studio-inset p-2">

@@ -33,19 +33,30 @@ export function App() {
   const showNavRail = useStudioStore((s) => s.showNavRail);
   const setShowNavRail = useStudioStore((s) => s.setShowNavRail);
   const syncExternalChanges = useStudioStore((s) => s.syncExternalChanges);
+  const setBridgeStatus = useStudioStore((s) => s.setBridgeStatus);
 
   useEffect(() => {
     void initWorkspace();
+    const unsubBridge = window.molforgeDesktop?.onEvent("engine:status-changed", (payload) => {
+      const info = payload as { connected?: boolean; port?: number } | null;
+      if (info && typeof info.connected === "boolean") {
+        setBridgeStatus(
+          info.connected,
+          typeof info.port === "number" && info.port > 0 ? info.port : undefined
+        );
+      }
+    });
     const teleTimer = setInterval(() => void refreshTelemetry(), 10000);
     const autoTimer = setInterval(() => void runAutosaveSnapshot(), 45000);
     // 500ms 轮询文档 revision：外部 API/其他客户端改文档后 UI 自动同步（只在 revision 变化时真刷新）
     const syncTimer = setInterval(() => void syncExternalChanges(), 500);
     return () => {
+      unsubBridge?.();
       clearInterval(teleTimer);
       clearInterval(autoTimer);
       clearInterval(syncTimer);
     };
-  }, [initWorkspace, refreshTelemetry, runAutosaveSnapshot, syncExternalChanges]);
+  }, [initWorkspace, refreshTelemetry, runAutosaveSnapshot, syncExternalChanges, setBridgeStatus]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

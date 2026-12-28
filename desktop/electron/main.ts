@@ -85,6 +85,7 @@ const DEFAULT_STUDIO_STATE: StudioPersistedState = {
 let mainWindow: BrowserWindow | null = null;
 let bridgeProcess: ChildProcess | null = null;
 let bridgeStartedByApp = false;
+let bridgeConnected = false;
 
 function userDataDir(): string {
   return app.getPath("userData");
@@ -289,10 +290,22 @@ function resolvePythonBridgeLaunch(): {
   };
 }
 
-async function ensurePythonBridge(): Promise<{ ok: boolean; detail: string }> {
+function emitBridgeStatus(connected: boolean): void {
+  bridgeConnected = connected;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("engine:status-changed", {
+      connected,
+      host: BRIDGE_HOST,
+      port: activeBridgePort,
+    });
+  }
+}
+
+async function ensurePythonBridge(): Promise<{ ok: boolean; detail: string; port?: number }> {
   if (await isBridgePortListening(activeBridgePort)) {
     if (await isOwnedMolForgeHealthy(activeBridgePort)) {
-      return { ok: true, detail: `attached-existing:${activeBridgePort}` };
+      emitBridgeStatus(true);
+      return { ok: true, detail: `attached-existing:${activeBridgePort}`, port: activeBridgePort };
     }
     // Port is occupied by an unrelated local service or stale token instance:
     // switch cleanly to an OS-assigned free loopback port instead of failing offline.
@@ -300,6 +313,7 @@ async function ensurePythonBridge(): Promise<{ ok: boolean; detail: string }> {
   }
   const cfg = resolvePythonBridgeLaunch();
   if (!cfg) {
+    emitBridgeStatus(false);
     return {
       ok: false,
       detail: "未检测到内置或外部 MolForge 化学计算内核",
@@ -338,19 +352,17 @@ async function ensurePythonBridge(): Promise<{ ok: boolean; detail: string }> {
 
   bridgeProcess.on("exit", () => {
     bridgeProcess = null;
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("engine:status-changed", {
-        connected: false,
-      });
-    }
+    emitBridgeStatus(false);
   });
 
   for (let i = 0; i < 60; i++) {
     if (await isBridgePortListening()) {
-      return { ok: true, detail: `spawned:${cfg.kind}` };
+      emitBridgeStatus(true);
+      return { ok: true, detail: `spawned:${cfg.kind}`, port: activeBridgePort };
     }
     await new Promise((r) => setTimeout(r, 150));
   }
+  emitBridgeStatus(false);
   return { ok: false, detail: "化学引擎桥接服务启动超时" };
 }
 
@@ -364,7 +376,7 @@ function registerCsp(isDev: boolean): void {
     callback({
       responseHeaders: {
         ...details.responseHeaders,
-        "Content-Security-Policy": [buildDesktopCsp(isDev)],
+        "Content-Security-Policy": [buildDesktopCsp(isDev, activeBridgePort)],
       },
     });
   });
@@ -668,6 +680,11 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("engine:restart", () => ensurePythonBridge());
+  ipcMain.handle("engine:status", () => ({
+    connected: bridgeConnected,
+    host: BRIDGE_HOST,
+    port: activeBridgePort,
+  }));
 
   ipcMain.handle(
     "api:request",
