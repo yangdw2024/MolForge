@@ -23,6 +23,7 @@ pub mod model;
 pub mod opv_batch;
 pub mod opv_ecosystem;
 pub mod opv_forcefield;
+pub mod opv_lake;
 pub mod polymer;
 pub mod presets;
 pub mod provenance;

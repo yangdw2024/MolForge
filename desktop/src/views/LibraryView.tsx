@@ -4,6 +4,7 @@ import {
   Check,
   Columns3,
   Copy,
+  Database,
   Download,
   Grid2x2,
   List,
@@ -15,6 +16,7 @@ import { molApi } from "../services/api";
 import { useStudioStore } from "../store/useStudioStore";
 import type { LibraryMoleculeEntry } from "../types/studio";
 import { StructureThumbnail2D } from "../components/common/StructureThumbnail2D";
+import { OpvLakePanel } from "../components/library/OpvLakePanel";
 
 export const LibraryView: React.FC = () => {
   const libraryItems = useStudioStore((s) => s.libraryItems);
@@ -23,6 +25,7 @@ export const LibraryView: React.FC = () => {
   const runTask = useStudioStore((s) => s.runTask);
   const pushNotification = useStudioStore((s) => s.pushNotification);
 
+  const [activeTab, setActiveTab] = useState<"local" | "opv_lake">("local");
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("全部");
@@ -116,6 +119,30 @@ export const LibraryView: React.FC = () => {
 
   return (
     <div data-testid="view-library" className="h-full flex flex-col min-h-0 p-4 gap-3">
+      {/* Mode Switcher */}
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setActiveTab("local")}
+          className={activeTab === "local" ? "studio-btn studio-btn-primary" : "studio-btn"}
+        >
+          <List size={13} />
+          <span>本地分子库 ({allItems.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("opv_lake")}
+          className={activeTab === "opv_lake" ? "studio-btn studio-btn-primary" : "studio-btn"}
+        >
+          <Database size={13} />
+          <span>OPV 数据湖与虚拟筛选</span>
+        </button>
+      </div>
+
+      {activeTab === "opv_lake" ? (
+        <OpvLakePanel />
+      ) : (
+        <>
       {/* Toolbar */}
       <div className="studio-surface p-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         <div className="flex flex-wrap items-center gap-2">
@@ -346,6 +373,8 @@ export const LibraryView: React.FC = () => {
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };

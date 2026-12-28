@@ -522,6 +522,37 @@ export const molApi = {
       method: "POST",
       body: JSON.stringify(params),
     }),
+  opvLakeStatus: () =>
+    requestJson<{ ok: boolean; status: OpvLakeStatus }>("/api/opv/lake/status"),
+  opvLakeSearch: (params: { query?: string; role?: string; limit?: number }) =>
+    requestJson<{ ok: boolean; result: OpvLakeSearchResult }>("/api/opv/lake/search", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  opvLakeLoad: (params: { identifier: string; apply?: boolean }) =>
+    requestJson<{
+      ok: boolean;
+      applied: boolean;
+      contract: OpvMoleculeV1;
+      report: VisualVerifyReport;
+      document: DocumentSummary;
+    }>("/api/opv/lake/load", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  opvLakeScreen: (params: {
+    donor: string;
+    acceptor: string;
+    third?: string;
+    system_type?: "binary" | "ternary";
+    solvent?: string;
+    additive?: string;
+    top_k?: number;
+  }) =>
+    requestJson<{ ok: boolean; screening: OpvLakeScreeningResult }>("/api/opv/lake/screen", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
   undo: () =>
     requestJson<{ ok: boolean; document: DocumentSummary }>("/api/edit/undo", {
       method: "POST",
@@ -1065,3 +1096,97 @@ export const molApi = {
       body: JSON.stringify({ engine_id }),
     }),
 };
+
+
+export interface OpvLakeStatus {
+  configured: boolean;
+  mode: string;
+  hub_molecules: number;
+  screening_ready: boolean;
+  screening_meta: Record<string, unknown> | null;
+}
+
+export interface OpvLakeMoleculeSummary {
+  mol_id: string;
+  name: string;
+  aliases: string[];
+  inchikey: string;
+  role: string;
+  is_polymer: boolean;
+  polymer_class: string;
+  formula: string;
+  mw: number | null;
+  heavy_atoms: number;
+  confidence_tier: string;
+  smiles: string;
+  repeat_unit_smiles: string;
+  has_xyz_3d: boolean;
+  opv_v1_relpath: string;
+  l3_xtb?: {
+    HOMO_eV?: number | null;
+    LUMO_eV?: number | null;
+    gap_eV?: number | null;
+    dipole_D?: number | null;
+  };
+  device_count: number;
+  doi_count: number;
+  best_pce_pct: number | null;
+  median_pce_pct: number | null;
+  best_doi: string;
+}
+
+export interface OpvLakeSearchResult {
+  configured: boolean;
+  mode: string;
+  total_hub: number;
+  matched: number;
+  items: OpvLakeMoleculeSummary[];
+}
+
+export interface OpvLakePredictionInterval {
+  point: number;
+  conformal_90_low: number;
+  conformal_90_high: number;
+  half_width: number;
+}
+
+export interface OpvLakeScreeningResult {
+  schema: string;
+  query: Record<string, unknown>;
+  predictions: {
+    PCE_pct: OpvLakePredictionInterval;
+    Voc_V: OpvLakePredictionInterval;
+    Jsc_mA_cm2: OpvLakePredictionInterval;
+    FF_pct: OpvLakePredictionInterval;
+    PCE_physics_reconstructed_pct: number;
+  };
+  delta_pce_ranking: {
+    available: boolean;
+    baseline: string;
+    baseline_pred_pce_pct?: number;
+    delta_pce_est_pp?: number;
+    win_probability_vs_baseline?: number;
+    verdict?: string;
+    error?: string;
+  };
+  applicability_domain: {
+    status: string;
+    max_tanimoto_donor: number;
+    max_tanimoto_acceptor: number;
+    max_tanimoto_pair: number;
+  };
+  literature_neighbors: Array<{
+    tanimoto_pair: number;
+    doi: string;
+    year: number | null;
+    journal: string;
+    system_type: string;
+    donor: string;
+    acceptor: string;
+    third_comp: string;
+    PCE_pct: number | null;
+    Voc_V: number | null;
+    Jsc_mA_cm2: number | null;
+    FF_pct: number | null;
+  }>;
+}

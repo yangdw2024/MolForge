@@ -1586,6 +1586,66 @@ pub fn handle(
                 Err(e) => err_response(400, e.to_string()),
             }
         }
+        (Method::Get, "/api/opv/lake/status") => {
+            let st = molforge_core::opv_lake::get_lake_status();
+            json_response(200, &json!({ "ok": true, "status": st }))
+        }
+        (Method::Post, "/api/opv/lake/search") => {
+            let body = parse_json_body!(req);
+            let query = body["query"].as_str().unwrap_or("");
+            let role = body["role"].as_str().unwrap_or("all");
+            let limit = body["limit"].as_u64().unwrap_or(40) as usize;
+            let res = molforge_core::opv_lake::search_lake_molecules(query, role, limit);
+            json_response(200, &json!({ "ok": true, "result": res }))
+        }
+        (Method::Post, "/api/opv/lake/load") => {
+            let body = parse_json_body!(req);
+            let Some(identifier) = body["identifier"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                return err_response(400, "identifier required");
+            };
+            let apply = body["apply"].as_bool().unwrap_or(true);
+            let py_exe = match state.lock() {
+                Ok(st) => st.python_exe.clone(),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            match molforge_core::opv_lake::load_lake_molecule(identifier, py_exe.as_deref()) {
+                Ok((mol, report, contract)) => {
+                    let Ok(mut st) = state.lock() else {
+                        return err_response(500, "state lock poisoned");
+                    };
+                    if apply {
+                        st.bus.replace_document(mol);
+                    }
+                    json_response(
+                        200,
+                        &json!({
+                            "ok": true,
+                            "applied": apply,
+                            "contract": contract,
+                            "report": report,
+                            "document": st.doc_summary(),
+                        }),
+                    )
+                }
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
+        (Method::Post, "/api/opv/lake/screen") => {
+            let body = parse_json_body!(req);
+            let screen_req: molforge_core::opv_lake::LakeScreenRequest =
+                match serde_json::from_value(body) {
+                    Ok(r) => r,
+                    Err(e) => return err_response(400, format!("invalid screening request: {e}")),
+                };
+            let py_exe = match state.lock() {
+                Ok(st) => st.python_exe.clone(),
+                Err(_) => return err_response(500, "state lock poisoned"),
+            };
+            match molforge_core::opv_lake::run_lake_screening(&screen_req, py_exe.as_deref()) {
+                Ok(screening) => json_response(200, &json!({ "ok": true, "screening": screening })),
+                Err(e) => err_response(400, e.to_string()),
+            }
+        }
         (Method::Post, "/api/opv/refine_itp") => {
             let body = parse_json_body!(req);
             let Some(itp_text) = body["itp_text"].as_str() else {
