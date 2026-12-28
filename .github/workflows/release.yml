@@ -100,7 +100,7 @@ jobs:
             server_bin: molforge-server
             archive_ext: tar.gz
             pack_cmd: npm run build && npx electron-builder --linux AppImage --x64
-            glob: "desktop/release/MolForge-Studio-*-linux-x64.AppImage"
+            glob: "desktop/release/MolForge-Studio-*.AppImage"
     steps:
       - uses: actions/checkout@v4
 
@@ -232,7 +232,7 @@ jobs:
       - name: Collect macOS DMG
         shell: bash
         run: |
-          cp desktop/release/MolForge-Studio-*-mac-arm64.dmg macos_assets/
+          cp desktop/release/MolForge-Studio-*.dmg macos_assets/
           ls -lh macos_assets/
 
       - uses: actions/upload-artifact@v4
