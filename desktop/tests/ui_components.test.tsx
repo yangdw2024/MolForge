@@ -7,7 +7,7 @@ import { EvapSlabPanel } from "../src/components/editor/opv/EvapSlabPanel";
 import { BatchIngestPanel } from "../src/components/editor/opv/BatchIngestPanel";
 import { molApi } from "../src/services/api";
 import { CHART_THEMES, exportEcoFigStyleV1, parseEcoFigStyleV1 } from "../src/utils/chartTheme";
-import { perceiveDoubleBondEZ } from "../src/components/editor/render2d";
+import { perceiveDoubleBondEZ, perceiveStereocenterRS, rotatePoint2D } from "../src/components/editor/render2d";
 
 describe("MolForge Studio Scientific UI Components", () => {
   it("renders StructureThumbnail2D vector bonds cleanly and handles empty state", () => {
@@ -130,6 +130,60 @@ describe("MolForge Studio Scientific UI Components", () => {
       { bond_id: 4, i: 4, j: 0, order: 1, aromatic: false },
     ];
     expect(perceiveDoubleBondEZ(ringBonds[0], ringAtoms, ringBonds)).toBeNull();
+  });
+
+  it("perceives 2D tetrahedral (R)/(S) stereocenters and rotates points accurately", () => {
+    const mkAtom = (index: number, symbol: string, atomic_num: number, x2: number, y2: number) => ({
+      index,
+      atom_id: index,
+      display_id: index + 1,
+      symbol,
+      atomic_num,
+      x2,
+      y2,
+      x: x2,
+      y: y2,
+      z: 0,
+      formal_charge: 0,
+      color: [0, 0, 0] as [number, number, number],
+    });
+    // C at origin: Br(35) top, Cl(17) right, F(9) left, H(1) dash (-z) => CW 1->2->3 => (R)
+    const atomsRS = [
+      mkAtom(0, "C", 6, 0, 0),
+      mkAtom(1, "Br", 35, 0, 1.5),
+      mkAtom(2, "Cl", 17, 1.5, 0),
+      mkAtom(3, "F", 9, -1.5, 0),
+      mkAtom(4, "H", 1, 0, -1.0),
+    ];
+    const bondsR = [
+      { bond_id: 0, i: 0, j: 1, order: 1, aromatic: false, stereo: "none" as const },
+      { bond_id: 1, i: 0, j: 2, order: 1, aromatic: false, stereo: "none" as const },
+      { bond_id: 2, i: 0, j: 3, order: 1, aromatic: false, stereo: "none" as const },
+      { bond_id: 3, i: 0, j: 4, order: 1, aromatic: false, stereo: "dash" as const },
+    ];
+    expect(perceiveStereocenterRS(atomsRS[0], atomsRS, bondsR)).toBe("R");
+
+    // Flip H to wedge (+z) => (S)
+    const bondsS = [...bondsR.slice(0, 3), { ...bondsR[3], stereo: "wedge" as const }];
+    expect(perceiveStereocenterRS(atomsRS[0], atomsRS, bondsS)).toBe("S");
+
+    // Achiral (two F atoms) => null
+    const achiralAtoms = [...atomsRS.slice(0, 2), mkAtom(2, "F", 9, 1.5, 0), atomsRS[3], atomsRS[4]];
+    expect(perceiveStereocenterRS(achiralAtoms[0], achiralAtoms, bondsR)).toBeNull();
+
+    // 3-coordinate with implicit H inferred opposite single wedge bond
+    const triAtoms = atomsRS.slice(0, 4);
+    const triBonds = [
+      { bond_id: 0, i: 0, j: 1, order: 1, aromatic: false, stereo: "wedge" as const },
+      { bond_id: 1, i: 0, j: 2, order: 1, aromatic: false, stereo: "none" as const },
+      { bond_id: 2, i: 0, j: 3, order: 1, aromatic: false, stereo: "none" as const },
+    ];
+    expect(perceiveStereocenterRS(triAtoms[0], triAtoms, triBonds)).toBe("R");
+
+    // Rotation math: rotate (2, 1) around (1, 1) by +90 deg -> (1, 2)
+    const [rx, ry] = rotatePoint2D(2, 1, 1, 1, Math.PI / 2);
+    expect(rx).toBeCloseTo(1, 6);
+    expect(ry).toBeCloseTo(2, 6);
   });
 
   it("renders BatchIngestPanel, loads sample JSONL, and displays audit queue", async () => {

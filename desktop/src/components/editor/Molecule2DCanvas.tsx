@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { AlertTriangle, Download, RotateCcw, RotateCw } from "lucide-react";
 import type {
   Atom2DItem,
   Bond2DItem,
@@ -16,7 +16,9 @@ import {
   doubleBondSideSign,
   formatAtomLabel,
   perceiveDoubleBondEZ,
+  perceiveStereocenterRS,
   pointInPolygon,
+  rotatePoint2D,
   styleStrokeWidth,
   wavyPath,
   wedgePolygonPoints,
@@ -148,6 +150,13 @@ export const Molecule2DCanvas: React.FC<Props> = ({
   const [panning, setPanning] = useState<{ x: number; y: number } | null>(null);
   const [contextMenuTarget, setContextMenuTarget] = useState<ContextMenuTarget | null>(null);
   const [hoveredAtom, setHoveredAtom] = useState<Atom2DItem | null>(null);
+  const [showStereoLabels, setShowStereoLabels] = useState(true);
+  const [rotateDrag, setRotateDrag] = useState<{
+    cx: number;
+    cy: number;
+    startAngle: number;
+    deltaAngle: number;
+  } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const hoverRef = useRef<number | null>(null);
@@ -273,6 +282,117 @@ export const Molecule2DCanvas: React.FC<Props> = ({
     ? Math.max(1, Math.min(32, Math.round(Math.hypot(chainDrag.current[0] - chainDrag.origin[0], chainDrag.current[1] - chainDrag.origin[1]) / 1.3)))
     : 0;
 
+  const selectedSet = new Set(selectedIndices);
+  const getDisplayPos = (a: Atom2DItem): [number, number] => {
+    if (dragAtom && dragAtom.index === a.index) return [dragAtom.x2, dragAtom.y2];
+    if (rotateDrag && selectedSet.has(a.index)) {
+      return rotatePoint2D(a.x2, a.y2, rotateDrag.cx, rotateDrag.cy, rotateDrag.deltaAngle);
+    }
+    return [a.x2, a.y2];
+  };
+
+  const selectionBox = (() => {
+    if (selectedIndices.length < 2 || !onMoveAtoms2D) return null;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    let sumX = 0, sumY = 0, count = 0;
+    for (const idx of selectedIndices) {
+      const a = atoms[idx];
+      if (!a) continue;
+      sumX += a.x2;
+      sumY += a.y2;
+      count += 1;
+      const [px, py] = getDisplayPos(a);
+      const sp = toScreen(px, py);
+      if (sp.sx < minX) minX = sp.sx;
+      if (sp.sx > maxX) maxX = sp.sx;
+      if (sp.sy < minY) minY = sp.sy;
+      if (sp.sy > maxY) maxY = sp.sy;
+    }
+    if (count < 2) return null;
+    return {
+      minX: minX - 14,
+      maxX: maxX + 14,
+      minY: minY - 14,
+      maxY: maxY + 14,
+      cx: sumX / count,
+      cy: sumY / count,
+      handleX: 0.5 * (minX + maxX),
+      handleY: minY - 34,
+    };
+  })();
+
+  const exportPublication2D = (format: "svg" | "png600", transparent = false) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.querySelectorAll("[data-ui-overlay='true']").forEach((el) => el.remove());
+    clone.querySelectorAll("[data-label-pill='true']").forEach((el) => {
+      if (transparent) el.remove();
+      else el.setAttribute("fill", "#FFFFFF");
+    });
+    if (!transparent) {
+      const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      rect.setAttribute("width", String(w));
+      rect.setAttribute("height", String(h));
+      rect.setAttribute("fill", "#FFFFFF");
+      clone.insertBefore(rect, clone.firstChild);
+    }
+    // Force crisp publication black-on-white/transparent ink for export
+    clone.querySelectorAll("line, polyline, path, polygon").forEach((el) => {
+      const stroke = el.getAttribute("stroke");
+      if (stroke && stroke !== "transparent" && stroke !== "none" && !stroke.startsWith("#EF4444")) {
+        el.setAttribute("stroke", "#0F172A");
+      }
+      const fill = el.getAttribute("fill");
+      if (fill && fill !== "none" && !fill.startsWith("rgba")) {
+        el.setAttribute("fill", "#0F172A");
+      }
+    });
+    const xml = new XMLSerializer().serializeToString(clone);
+    const baseName = "molforge_2d_pub";
+    if (format === "svg") {
+      const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${baseName}${transparent ? "_transparent" : ""}.svg`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      return;
+    }
+    // Single-column 3.25 in * 600 DPI = 1950 px square publication PNG
+    const px = 1950;
+    const img = new Image();
+    const svgBlob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = px;
+      canvas.height = px;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        if (!transparent) {
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, px, px);
+        }
+        ctx.drawImage(img, 0, 0, px, px);
+        canvas.toBlob((pngBlob) => {
+          if (pngBlob) {
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(pngBlob);
+            a.download = `${baseName}_600dpi${transparent ? "_transparent" : ""}.png`;
+            a.click();
+            URL.revokeObjectURL(a.href);
+          }
+          URL.revokeObjectURL(url);
+        }, "image/png");
+      } else {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.src = url;
+  };
+
   return (
     <div
       className="relative h-full w-full select-none overflow-hidden"
@@ -296,20 +416,50 @@ export const Molecule2DCanvas: React.FC<Props> = ({
             ? `${activeRing.label} · ${TOOL_HINTS.ring}`
             : chainDrag
             ? `无环碳链 C=${chainLengthPreview}`
+            : rotateDrag
+            ? `旋转选区 ${(rotateDrag.deltaAngle * 180 / Math.PI).toFixed(1)}°`
             : TOOL_HINTS[activeTool]}
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setZoom(1.0);
-            setPan({ x: 0, y: 0 });
-          }}
-          className="studio-btn !h-7 !px-2 pointer-events-auto shrink-0"
-          title="居中适应二维画布"
-        >
-          <RotateCcw size={12} />
-          <span>居中</span>
-        </button>
+        <div className="flex items-center gap-1 pointer-events-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowStereoLabels((v) => !v)}
+            className="studio-btn !h-7 !px-2 text-[10.5px]"
+            style={showStereoLabels ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
+            title="开关 2D 实时 (R)/(S) 与 (E)/(Z) 立体化学徽章"
+          >
+            <span>R/S</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => exportPublication2D("svg", e.shiftKey)}
+            className="studio-btn !h-7 !px-2 text-[10.5px]"
+            title="导出真矢量出版级 SVG（Shift+点击导出透明底）"
+          >
+            <Download size={11} />
+            <span>SVG</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => exportPublication2D("png600", e.shiftKey)}
+            className="studio-btn !h-7 !px-2 text-[10.5px]"
+            title="导出 600 DPI 出版级 2D PNG（1950 px；Shift+点击导出透明底）"
+          >
+            <span>600 DPI</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setZoom(1.0);
+              setPan({ x: 0, y: 0 });
+            }}
+            className="studio-btn !h-7 !px-2"
+            title="居中适应二维画布"
+          >
+            <RotateCcw size={12} />
+            <span>居中</span>
+          </button>
+        </div>
       </div>
 
       <svg
@@ -346,7 +496,10 @@ export const Molecule2DCanvas: React.FC<Props> = ({
         }}
         onMouseMove={(e) => {
           const pt = toMol(e.clientX, e.clientY);
-          if (dragAtom) {
+          if (rotateDrag) {
+            const ang = Math.atan2(pt[1] - rotateDrag.cy, pt[0] - rotateDrag.cx);
+            setRotateDrag({ ...rotateDrag, deltaAngle: ang - rotateDrag.startAngle });
+          } else if (dragAtom) {
             setDragAtom({ ...dragAtom, x2: pt[0], y2: pt[1], moved: true });
           } else if (marquee) {
             setMarquee({ ...marquee, x2: pt[0], y2: pt[1] });
@@ -364,6 +517,19 @@ export const Molecule2DCanvas: React.FC<Props> = ({
           }
         }}
         onMouseUp={() => {
+          if (rotateDrag && onMoveAtoms2D) {
+            if (Math.abs(rotateDrag.deltaAngle) > 0.005) {
+              const moves = selectedIndices
+                .map((idx) => atoms[idx])
+                .filter((a): a is Atom2DItem => Boolean(a))
+                .map((a) => {
+                  const [x2, y2] = rotatePoint2D(a.x2, a.y2, rotateDrag.cx, rotateDrag.cy, rotateDrag.deltaAngle);
+                  return { atom_id: a.atom_id, x2, y2 };
+                });
+              if (moves.length > 0) onMoveAtoms2D(moves);
+            }
+            setRotateDrag(null);
+          }
           if (dragAtom?.moved) {
             onMoveAtom(dragAtom.atomId, [dragAtom.x2, dragAtom.y2]);
           }
@@ -492,10 +658,8 @@ export const Molecule2DCanvas: React.FC<Props> = ({
           const a = atoms[b.i];
           const c = atoms[b.j];
           if (!a || !c) return null;
-          const ax = dragAtom && dragAtom.index === a.index ? dragAtom.x2 : a.x2;
-          const ay = dragAtom && dragAtom.index === a.index ? dragAtom.y2 : a.y2;
-          const cx = dragAtom && dragAtom.index === c.index ? dragAtom.x2 : c.x2;
-          const cy = dragAtom && dragAtom.index === c.index ? dragAtom.y2 : c.y2;
+          const [ax, ay] = getDisplayPos(a);
+          const [cx, cy] = getDisplayPos(c);
           const p1 = toScreen(ax, ay);
           const p2 = toScreen(cx, cy);
           const dx = p2.sx - p1.sx;
@@ -549,7 +713,7 @@ export const Molecule2DCanvas: React.FC<Props> = ({
                     strokeWidth={strokeW * 0.9}
                     strokeLinecap="round"
                   />
-                  {(() => {
+                  {showStereoLabels && (() => {
                     const ez = perceiveDoubleBondEZ(b, atoms, bonds);
                     if (!ez) return null;
                     return (
@@ -610,12 +774,12 @@ export const Molecule2DCanvas: React.FC<Props> = ({
 
         {/* Atoms */}
         {atoms.map((a) => {
-          const ax = dragAtom && dragAtom.index === a.index ? dragAtom.x2 : a.x2;
-          const ay = dragAtom && dragAtom.index === a.index ? dragAtom.y2 : a.y2;
+          const [ax, ay] = getDisplayPos(a);
           const { sx, sy } = toScreen(ax, ay);
           const isSelected = selectedIndices.includes(a.index);
           const isBondSrc = bondStartAtom === a.atom_id;
           const fmt = formatAtomLabel(a, bonds, atoms, isSelected);
+          const rs = showStereoLabels ? perceiveStereocenterRS(a, atoms, bonds) : null;
           let textColor = `rgb(${a.color[0]},${a.color[1]},${a.color[2]})`;
           if (a.symbol === "C" && !a.label_override) {
             textColor = darkTheme ? "#E2E8F0" : "#0F172A";
@@ -694,7 +858,7 @@ export const Molecule2DCanvas: React.FC<Props> = ({
               <circle r={10} fill="transparent" />
               {fmt.show && (
                 <>
-                  <circle r={fmt.text.length > 2 ? 10 : 7.5} fill={labelPillBg} />
+                  <circle data-label-pill="true" r={fmt.text.length > 2 ? 10 : 7.5} fill={labelPillBg} />
                   <text
                     textAnchor="middle"
                     dominantBaseline="central"
@@ -712,6 +876,19 @@ export const Molecule2DCanvas: React.FC<Props> = ({
                   </text>
                 </>
               )}
+              {rs && (
+                <text
+                  x={10}
+                  y={10}
+                  fontSize={8.5}
+                  fontWeight={700}
+                  fontStyle="italic"
+                  fill="#8B5CF6"
+                  pointerEvents="none"
+                >
+                  ({rs})
+                </text>
+              )}
               {a.attachment_point && (
                 <text x={-10} y={-8} fontSize={8.5} fontWeight={700} fill="#10B981">
                   {a.attachment_point === 1 ? "H*" : "T*"}
@@ -726,7 +903,48 @@ export const Molecule2DCanvas: React.FC<Props> = ({
           );
         })}
 
-        {/* Active Marquee / Lasso / Chain / Annotation Previews */}
+        {/* Active Marquee / Lasso / Chain / Annotation / Rotation Handle Previews */}
+        {selectionBox && (
+          <g data-ui-overlay="true">
+            <rect
+              x={selectionBox.minX}
+              y={selectionBox.minY}
+              width={Math.max(4, selectionBox.maxX - selectionBox.minX)}
+              height={Math.max(4, selectionBox.maxY - selectionBox.minY)}
+              fill="rgba(59,130,246,0.04)"
+              stroke="#3B82F6"
+              strokeWidth={1.1}
+              strokeDasharray="4 3"
+              pointerEvents="none"
+            />
+            <line
+              x1={selectionBox.handleX}
+              y1={selectionBox.minY}
+              x2={selectionBox.handleX}
+              y2={selectionBox.handleY + 7}
+              stroke="#3B82F6"
+              strokeWidth={1.2}
+              pointerEvents="none"
+            />
+            <g
+              transform={`translate(${selectionBox.handleX},${selectionBox.handleY})`}
+              className="cursor-grab"
+              onMouseDown={(ev) => {
+                ev.stopPropagation();
+                const pt = toMol(ev.clientX, ev.clientY);
+                setRotateDrag({
+                  cx: selectionBox.cx,
+                  cy: selectionBox.cy,
+                  startAngle: Math.atan2(pt[1] - selectionBox.cy, pt[0] - selectionBox.cx),
+                  deltaAngle: 0,
+                });
+              }}
+            >
+              <circle r={8} fill="var(--bg-secondary)" stroke="#3B82F6" strokeWidth={1.4} />
+              <RotateCw size={9} x={-4.5} y={-4.5} color="#3B82F6" />
+            </g>
+          </g>
+        )}
         {marquee && (() => {
           const p1 = toScreen(Math.min(marquee.x1, marquee.x2), Math.max(marquee.y1, marquee.y2));
           const p2 = toScreen(Math.max(marquee.x1, marquee.x2), Math.min(marquee.y1, marquee.y2));

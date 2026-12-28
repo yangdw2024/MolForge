@@ -280,3 +280,150 @@ export function perceiveDoubleBondEZ(
   if (Math.abs(cA) < 1e-6 || Math.abs(cB) < 1e-6) return null;
   return cA * cB > 0 ? "Z" : "E";
 }
+
+/**
+ * Compute a deterministic CIP priority signature for a substituent starting at `startIdx`,
+ * exploring shells away from `centerIdx` up to depth 3 (sorted descending atomic numbers per shell).
+ */
+function cipShellSignature(
+  centerIdx: number,
+  startIdx: number,
+  atoms: Atom2DItem[],
+  bonds: Bond2DItem[],
+  maxDepth = 3
+): number[][] {
+  const visited = new Set<number>([centerIdx, startIdx]);
+  let frontier: number[] = [startIdx];
+  const shells: number[][] = [[atoms[startIdx]?.atomic_num ?? 0]];
+
+  for (let d = 0; d < maxDepth; d++) {
+    const next: number[] = [];
+    const nums: number[] = [];
+    for (const cur of frontier) {
+      for (const b of bonds) {
+        const nb = b.i === cur ? b.j : b.j === cur ? b.i : -1;
+        if (nb < 0 || visited.has(nb) || !atoms[nb]) continue;
+        visited.add(nb);
+        next.push(nb);
+        const mult = b.aromatic || b.order === 4 ? 1 : Math.max(1, b.order);
+        for (let k = 0; k < mult; k++) nums.push(atoms[nb].atomic_num);
+      }
+    }
+    if (nums.length === 0) break;
+    nums.sort((a, b) => b - a);
+    shells.push(nums);
+    frontier = next;
+  }
+  return shells;
+}
+
+function compareCipSignatures(a: number[][], b: number[][]): number {
+  const maxLen = Math.max(a.length, b.length);
+  for (let s = 0; s < maxLen; s++) {
+    const sa = a[s] ?? [];
+    const sb = b[s] ?? [];
+    const m = Math.max(sa.length, sb.length);
+    for (let i = 0; i < m; i++) {
+      const diff = (sa[i] ?? 0) - (sb[i] ?? 0);
+      if (diff !== 0) return diff;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Perceive 2D tetrahedral (R)/(S) stereochemistry when explicit wedge/dash bonds
+ * disambiguate a 3- or 4-coordinate chiral center with 4 strictly distinct CIP priorities.
+ * Returns `"R"`, `"S"`, or `null` when undetermined or tied.
+ */
+export function perceiveStereocenterRS(
+  atom: Atom2DItem,
+  atoms: Atom2DItem[],
+  bonds: Bond2DItem[]
+): "R" | "S" | null {
+  if (atom.symbol === "H") return null;
+  const incident: Array<{ otherIdx: number; bond: Bond2DItem; stereoZ: number }> = [];
+  for (const b of bonds) {
+    if (b.i !== atom.index && b.j !== atom.index) continue;
+    if (b.order !== 1 || b.aromatic) return null; // sp2/sp centers are not tetrahedral
+    const otherIdx = b.i === atom.index ? b.j : b.i;
+    if (!atoms[otherIdx]) continue;
+    // Only trust stereo bond parity when the narrow end originates at this center (or either end for simple cases)
+    let stereoZ = 0;
+    if (b.i === atom.index && b.stereo === "wedge") stereoZ = 1;
+    else if (b.i === atom.index && b.stereo === "dash") stereoZ = -1;
+    incident.push({ otherIdx, bond: b, stereoZ });
+  }
+  if (incident.length < 3 || incident.length > 4) return null;
+  if (!incident.some((x) => x.stereoZ !== 0)) return null;
+
+  interface SubEntry {
+    x: number;
+    y: number;
+    z: number;
+    sig: number[][];
+  }
+  const subs: SubEntry[] = incident.map((inc) => {
+    const o = atoms[inc.otherIdx];
+    return {
+      x: o.x2 - atom.x2,
+      y: o.y2 - atom.y2,
+      z: inc.stereoZ,
+      sig: cipShellSignature(atom.index, inc.otherIdx, atoms, bonds),
+    };
+  });
+
+  // Add implicit H at lowest priority opposite the explicit wedge/dash substituent
+  if (subs.length === 3) {
+    if (estimateImplicitH(atom, bonds) !== 1) return null;
+    const avgZ = subs.reduce((acc, s) => acc + s.z, 0);
+    const hz = avgZ > 0 ? -1 : avgZ < 0 ? 1 : 0;
+    if (hz === 0) return null;
+    subs.push({ x: 0, y: 0, z: hz, sig: [[1]] });
+  }
+
+  // Sort descending by CIP priority (highest = index 0, lowest = index 3)
+  subs.sort((a, b) => compareCipSignatures(b.sig, a.sig));
+  for (let i = 0; i < 3; i++) {
+    if (compareCipSignatures(subs[i].sig, subs[i + 1].sig) === 0) return null; // tie => achiral/ambiguous
+  }
+
+  // Signed 3D volume of (v0 - v3), (v1 - v3), (v2 - v3) looking down center -> v3
+  const v = (idx: number) => [subs[idx].x, subs[idx].y, subs[idx].z] as const;
+  const [x0, y0, z0] = v(0);
+  const [x1, y1, z1] = v(1);
+  const [x2, y2, z2] = v(2);
+  const [x3, y3, z3] = v(3);
+
+  const ax = x0 - x3, ay = y0 - y3, az = z0 - z3;
+  const bx = x1 - x3, by = y1 - y3, bz = z1 - z3;
+  const cx = x2 - x3, cy = y2 - y3, cz = z2 - z3;
+  // Cross product a x b dotted with c gives handedness in right-handed (x right, y up, z toward viewer)
+  const det =
+    ax * (by * cz - bz * cy) -
+    ay * (bx * cz - bz * cx) +
+    az * (bx * cy - by * cx);
+  if (Math.abs(det) < 1e-6) return null;
+  // Wait: in right-handed coords where +z points toward viewer and lowest priority (v3) is at -z,
+  // clockwise 1 -> 2 -> 3 gives negative (a x b).z, hence det > 0 corresponds to R when a,b,c relative to v3?
+  // Quick check: 1=(0,1,0), 2=(1,0,0), 3=(-1,0,0), 4=(0,0,-1) => CW 1->2->3 => R.
+  // a=(0,1,1), b=(1,0,1), c=(-1,0,1) => det = 0 - 1*(1 - (-1)) + 1*(0 - 0) = -2 < 0 => R!
+  return det < 0 ? "R" : "S";
+}
+
+/**
+ * Rotate a 2D point around centroid `(cx, cy)` by `angleRad` radians.
+ */
+export function rotatePoint2D(
+  x: number,
+  y: number,
+  cx: number,
+  cy: number,
+  angleRad: number
+): [number, number] {
+  const dx = x - cx;
+  const dy = y - cy;
+  const c = Math.cos(angleRad);
+  const s = Math.sin(angleRad);
+  return [cx + dx * c - dy * s, cy + dx * s + dy * c];
+}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Database, Download, FileSpreadsheet, FileText, FolderDown, PackageCheck, RefreshCw, Save } from "lucide-react";
 import { molApi } from "../services/api";
 import { useStudioStore } from "../store/useStudioStore";
@@ -35,8 +35,24 @@ export const ReportsView: React.FC = () => {
 
   const [syncTargetPath, setSyncTargetPath] = useState("");
   const [syncRecursive, setSyncRecursive] = useState(true);
+  const [syncAutoWatch, setSyncAutoWatch] = useState(false);
+  const [syncLastAt, setSyncLastAt] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncCount, setSyncCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!syncAutoWatch || !syncTargetPath.trim()) return;
+    const timer = window.setInterval(() => {
+      void molApi
+        .reverseSyncCdxml(syncTargetPath.trim(), syncRecursive)
+        .then((res) => {
+          setSyncCount(res.count);
+          setSyncLastAt(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [syncAutoWatch, syncTargetPath, syncRecursive]);
 
   const [xlsxSourceDir, setXlsxSourceDir] = useState("");
   const [xlsxOutPath, setXlsxOutPath] = useState("");
@@ -333,14 +349,26 @@ export const ReportsView: React.FC = () => {
               placeholder="手改 .cdxml 路径或建库总目录绝对路径..."
               className="studio-input w-full mono-num"
             />
-            <label className="flex items-center gap-1.5 h-8 text-[11.5px] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={syncRecursive}
-                onChange={(e) => setSyncRecursive(e.target.checked)}
-              />
-              <span>传入目录时递归扫描全部子文件夹</span>
-            </label>
+            <div className="flex items-center justify-between gap-2 h-8 text-[11.5px]">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={syncRecursive}
+                  onChange={(e) => setSyncRecursive(e.target.checked)}
+                />
+                <span>递归扫描子目录</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer" title="每 5 秒只读检查并自动刷新 info.json / .mol（绝不覆写 .cdxml）">
+                <input
+                  type="checkbox"
+                  checked={syncAutoWatch}
+                  onChange={(e) => setSyncAutoWatch(e.target.checked)}
+                />
+                <span style={{ color: syncAutoWatch ? "#10B981" : undefined }}>
+                  {syncAutoWatch ? "自动监听中 (5s)" : "后台监听"}
+                </span>
+              </label>
+            </div>
             <button
               type="button"
               disabled={syncBusy}
@@ -352,7 +380,7 @@ export const ReportsView: React.FC = () => {
             </button>
             {syncCount !== null && (
               <div className="text-[11px] mono-num" style={{ color: "#10B981" }}>
-                已同步 {syncCount} 个分子档案（原始 .cdxml 字节 0 改动）
+                已同步 {syncCount} 个分子档案{syncLastAt ? ` · ${syncLastAt}` : ""}（原始 .cdxml 字节 0 改动）
               </div>
             )}
           </div>
