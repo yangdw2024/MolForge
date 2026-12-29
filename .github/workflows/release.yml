@@ -256,6 +256,7 @@ jobs:
         if: steps.dl_mac.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
