@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-MolForge Studio v0.17.0 — 8-Repository OPV Ecosystem End-to-End Showcase
+MolForge Studio v0.18.0 — 8-Repository OPV Ecosystem End-to-End Showcase
 =========================================================================
 Reproducible, zero-hardcoding showcase connecting the core MolForge contract
 chain on a genuine PM6:Y6:CF:DIO organic photovoltaic thin-film evaporation
@@ -214,7 +214,7 @@ def build_ecofig_style() -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="MolForge Studio v0.17.0 — 8-Repo OPV Ecosystem Showcase"
+        description="MolForge Studio v0.18.0 — 8-Repo OPV Ecosystem Showcase"
     )
     parser.add_argument("--server", default="http://127.0.0.1:18765", help="molforge-server URL")
     parser.add_argument(

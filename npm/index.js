@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
-export const VERSION = '0.17.0';
+export const VERSION = '0.18.0';
 export const GITHUB_REPO = 'yangdw2024/MolForge';
 export const RELEASE_URL = `https://github.com/${GITHUB_REPO}/releases/tag/v${VERSION}`;
 

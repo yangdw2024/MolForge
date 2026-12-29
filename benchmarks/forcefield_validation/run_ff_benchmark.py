@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-MolForge OPV Force-Field Scientific Verification Benchmark (v0.17.0).
+MolForge OPV Force-Field Scientific Verification Benchmark (v0.18.0).
 
 Benchmarks MolForge's native GAFF2 bond/angle tables, sp2 improper dihedrals,
 and least-squares Ryckaert-Bellemans (RB) dihedral fitter against published

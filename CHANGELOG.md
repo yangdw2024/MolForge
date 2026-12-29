@@ -2,6 +2,18 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.18.0] - 2026-12-28
+
+### Added
+- **AmberTools GAFF2 5-/6-Membered Ring Perception & Aromatic Hydrogen Typing (`opv_forcefield.rs`, `opv_ecosystem.rs`)**: Added bounded ring-size perception (`cc`/`nc` vs. `ca`/`nb`), graph-based aromatic hydrogen typing (`ha`/`h4` even on `.xyz` imports lacking aromatic flags), GAFF2 iodine parameters (`i` for `DIO`), and AmberTools `gaff2.dat` bond/angle constants. On 3 unseen held-out OPV fragments (`2,2'-bithiophene`, `2-methylthiophene`, `1,4-difluorobenzene`) against Sobtop 2026.1.16 (GAFF2), bond $b_0$ MAE dropped to `0.00003 nm`, bond $k_b$ MAPE dropped from `21–25%` to `0.53%`, and equilibrium angle $\theta_0$ MAE dropped from `6.77°` to `0.11°` (max `2.76°`).
+- **Linux GROMACS CI Gate (`gromacs-linux-verification`) & Zero Production `.unwrap()` Gate (`.github/workflows/ci.yml`)**: Automated Ubuntu `gmx grompp -maxwarn 0` + steepest-descent `gmx mdrun` verification on exported `caffeine`, `benzene`, and `thiophene` bundles alongside a hard CI check blocking any production `.unwrap()` in `molforge-core/crates/`.
+
+### Fixed
+- **Zero Production `.unwrap()` Governance Hardening**: Eliminated every production `.unwrap()` across both `molforge-core` (`cdxml.rs`, `commands.rs`, `jobs.rs`, `linter.rs`, `polymer.rs`, `topology.rs`) and `molforge-server` (`main.rs`, `security.rs`, `state.rs`, `routes/*.rs`) — `0` production `.unwrap()` calls remaining.
+- **Repository Hygiene Cleanup**: Untracked legacy Nov-2026 process log dumps (`docs/desktop/{audit_20261119,fix_20261120,upgrade_20261127}`, including 1.76 MB JSON & 50+ `.log` files) and added `.gitignore` guards for `docs/audits/`, `docs/history/`, `*.log`, and `*.pdb`.
+- **MolNova `.gro` Handoff & DIO Geometry (`opv_ecosystem.rs`, `opv_batch.rs`)**: Switched `handoff("molnova")` to export portable `.gro` with box/residue metadata (verified live with MolNova v4.3.5 600 DPI render `EXIT=0`) and refined `DIO` tetrahedral `2.14 Å` C–I geometry.
+- **Release npm dist-tag Handling (`.github/workflows/release.yml`)**: Updated `publish-npm` to use `--tag next` + `npm dist-tag add` for legacy `8.2.0` SemVer compatibility.
+
 ## [v0.17.0] - 2026-12-28
 
 ### Added
