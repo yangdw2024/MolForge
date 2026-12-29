@@ -32,7 +32,7 @@ pub fn handle(
 ) -> HttpResponse {
     match (method, path) {
         (Method::Post, "/api/edit/clean_3d") => {
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let positions = python_worker::clean_3d_via_worker(st.python_exe.as_deref(), &st.bus.mol);
             if !positions.is_empty() {
                 let _ = st.bus.execute(EditCommand::ApplyGeometry { positions });
@@ -44,12 +44,12 @@ pub fn handle(
             }))
         }
         (Method::Post, "/api/edit/undo") => {
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             st.bus.undo();
             json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
         }
         (Method::Post, "/api/edit/redo") => {
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             st.bus.redo();
             json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
         }
@@ -74,7 +74,7 @@ pub fn handle(
                 .unwrap_or([0.0, 0.0, 0.0]);
             let bond_to = body["bond_to"].as_u64().map(|v| v as u32);
             let bond_order = body["bond_order"].as_u64().unwrap_or(1) as u8;
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::AddAtom {
                 z,
                 pos,
@@ -95,7 +95,7 @@ pub fn handle(
                 return err_response(400, "atom_a and atom_b required");
             };
             let order = body["order"].as_u64().unwrap_or(1) as u8;
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::AddBond {
                 a: a as u32,
                 b: b as u32,
@@ -108,7 +108,7 @@ pub fn handle(
 
         (Method::Post, "/api/edit/delete_bond") => {
             let body = parse_json_body!(req);
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let pair = if let Some(bid) = body["bond_id"].as_u64() {
                 st.bus.mol.bond(bid as u32).map(|b| (b.a, b.b))
             } else {
@@ -125,7 +125,7 @@ pub fn handle(
 
         (Method::Post, "/api/edit/cycle_bond_order") => {
             let body = parse_json_body!(req);
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let pair = if let Some(bid) = body["bond_id"].as_u64() {
                 st.bus.mol.bond(bid as u32).map(|b| (b.a, b.b))
             } else {
@@ -151,7 +151,7 @@ pub fn handle(
                 .map(|v| v as u8)
                 .or_else(|| body["symbol"].as_str().and_then(elements::by_symbol).map(|e| e.z))
                 .unwrap_or(6);
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::ChangeElement {
                 id: id as u32,
                 new_z,
@@ -181,7 +181,7 @@ pub fn handle(
                         }
                     })
                 });
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(p2) = pos2 {
                 return match st.bus.execute(EditCommand::MoveAtom2D {
                     id: id as u32,
@@ -237,7 +237,7 @@ pub fn handle(
                         .collect()
                 })
                 .unwrap_or_default();
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::AddRing {
                 size,
                 aromatic,
@@ -257,7 +257,7 @@ pub fn handle(
                 return err_response(400, "order must be 1/2/3/4(aromatic)");
             }
             let pair = if let Some(bid) = body["bond_id"].as_u64() {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.bus.mol.bonds.iter().find(|b| b.id == bid as u32).map(|b| (b.a, b.b))
             } else {
                 let a = body["a"].as_u64().or_else(|| body["atom_a"].as_u64());
@@ -270,7 +270,7 @@ pub fn handle(
             let Some((a, b)) = pair else {
                 return err_response(400, "bond_id or (a, b) required");
             };
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::SetBondOrder { a, b, order }) {
                 Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
                 Err(e) => err_response(400, e.to_string()),
@@ -290,7 +290,7 @@ pub fn handle(
                 return err_response(404, format!("未找到基团/片段: {frag_id}"));
             };
 
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let mut offset = [0.0, 0.0, 0.0];
             let mut attach_target = None;
 
@@ -366,7 +366,7 @@ pub fn handle(
             if ids.is_empty() {
                 return err_response(400, "ids / atom_ids 不能为空（拒绝静默无操作）");
             }
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::DeleteAtoms { ids }) {
                 Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
                 Err(e) => err_response(400, e.to_string()),
@@ -379,7 +379,7 @@ pub fn handle(
                 .as_array()
                 .map(|arr| arr.iter().filter_map(|v| v.as_u64().map(|x| x as usize)).collect())
                 .unwrap_or_default();
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let ids: Vec<u32> = indices
                 .iter()
                 .filter_map(|&idx| st.bus.mol.atoms.get(idx).map(|a| a.id))
@@ -394,7 +394,7 @@ pub fn handle(
             let body = parse_json_body!(req);
             let charge = body["charge"].as_i64().map(|v| v as i32);
             let multiplicity = body["multiplicity"].as_u64().map(|v| v as u32);
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::SetChargeSpin {
                 charge,
                 multiplicity,
@@ -415,7 +415,7 @@ pub fn handle(
             if !(-4..=4).contains(&charge) {
                 return err_response(400, "charge out of range [-4, 4]");
             }
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::SetAtomCharge {
                 id: id as u32,
                 charge,
@@ -432,7 +432,7 @@ pub fn handle(
                 .map(molforge_core::model::BondStereo::from_str_loose)
                 .unwrap_or(molforge_core::model::BondStereo::None);
             let pair = if let Some(bid) = body["bond_id"].as_u64() {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.bus.mol.bond(bid as u32).map(|b| (b.a, b.b))
             } else {
                 body["a"].as_u64().or_else(|| body["atom_a"].as_u64())
@@ -442,7 +442,7 @@ pub fn handle(
             let Some((a, b)) = pair else {
                 return err_response(400, "bond_id or (a, b) required");
             };
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::SetBondStereo { a, b, stereo }) {
                 Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
                 Err(e) => err_response(400, e.to_string()),
@@ -460,7 +460,7 @@ pub fn handle(
                 .filter(|s| !s.is_empty());
             let attachment_point = body["attachment_point"].as_u64().map(|v| v as u8);
             let lock_2d = body["lock_2d"].as_bool().unwrap_or(false);
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::SetAtomProps2D {
                 id: id as u32,
                 label_override,
@@ -490,7 +490,7 @@ pub fn handle(
             if moves.is_empty() {
                 return err_response(400, "moves array required");
             }
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::MoveAtoms2D { moves }) {
                 Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
                 Err(e) => err_response(400, e.to_string()),
@@ -507,7 +507,7 @@ pub fn handle(
             let angle_rad = body["angle_rad"].as_f64().unwrap_or(0.0);
             let length = body["length"].as_u64().unwrap_or(6).clamp(1, 64) as usize;
             let bond_len = body["bond_len"].as_f64().unwrap_or(1.50);
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::AddChain {
                 start_atom,
                 origin,
@@ -534,7 +534,7 @@ pub fn handle(
             if ids.is_empty() {
                 return err_response(400, "atom_ids required");
             }
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::DuplicateSelection { ids, offset_2d }) {
                 Ok(_) => json_response(200, &json!({ "ok": true, "document": st.doc_summary() })),
                 Err(e) => err_response(400, e.to_string()),
@@ -544,7 +544,7 @@ pub fn handle(
         (Method::Post, "/api/edit/annotation") => {
             let body = parse_json_body!(req);
             let action = body["action"].as_str().unwrap_or("add");
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match action {
                 "delete" => {
                     let Some(id) = body["id"].as_u64().map(|v| v as u32) else {
@@ -584,7 +584,7 @@ pub fn handle(
                 .as_str()
                 .map(molforge_core::model::StylePreset2D::from_str_loose)
                 .unwrap_or_default();
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match st.bus.execute(EditCommand::SetStyle2D { style }) {
                 Ok(_) => json_response(200, &json!({ "ok": true, "style_2d": style.as_str(), "metrics": style.metrics(), "document": st.doc_summary() })),
                 Err(e) => err_response(400, e.to_string()),

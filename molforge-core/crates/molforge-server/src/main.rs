@@ -69,7 +69,7 @@ fn main() {
 
 fn handle_request(req: &mut Request, state: &Arc<Mutex<AppState>>) -> HttpResponse {
     let (bound_port, expected_token) = {
-        let st = state.lock().unwrap();
+        let st = state.lock().unwrap_or_else(|e| e.into_inner());
         (st.bound_port, st.auth_token.clone())
     };
 

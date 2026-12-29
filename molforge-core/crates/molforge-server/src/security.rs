@@ -79,11 +79,15 @@ pub fn cors_headers(allowed_origin: Option<&str>) -> Vec<Header> {
         if let Ok(h) = Header::from_bytes("Access-Control-Allow-Origin", origin.as_bytes()) {
             headers.push(h);
         }
-        headers.push(Header::from_bytes("Vary", "Origin").unwrap());
-        headers.push(Header::from_bytes("Access-Control-Allow-Methods", "GET, POST, OPTIONS").unwrap());
-        headers.push(
-            Header::from_bytes("Access-Control-Allow-Headers", "Content-Type, Authorization").unwrap(),
-        );
+        if let Ok(h) = Header::from_bytes("Vary", "Origin") {
+            headers.push(h);
+        }
+        if let Ok(h) = Header::from_bytes("Access-Control-Allow-Methods", "GET, POST, OPTIONS") {
+            headers.push(h);
+        }
+        if let Ok(h) = Header::from_bytes("Access-Control-Allow-Headers", "Content-Type, Authorization") {
+            headers.push(h);
+        }
     }
     headers
 }

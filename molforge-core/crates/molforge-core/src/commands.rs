@@ -561,20 +561,22 @@ impl CommandBus {
                 }
 
                 if let Some(tid) = attach_to {
-                    // Connect to closest ring atom (index 3 or opposite side, or index n/2)
-                    let closest = added_atoms
-                        .iter()
-                        .min_by(|u, v| {
-                            let target = self.mol.atom(tid).unwrap().pos;
-                            let du = dist2(u.pos, target);
-                            let dv = dist2(v.pos, target);
-                            du.partial_cmp(&dv).unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                        .unwrap()
-                        .id;
-                    let link = self.mol.alloc_bond(tid, closest, 1, false);
-                    self.mol.bonds.push(link.clone());
-                    added_bonds.push(link);
+                    if let Some(target_atom) = self.mol.atom(tid) {
+                        let target = target_atom.pos;
+                        if let Some(closest) = added_atoms
+                            .iter()
+                            .min_by(|u, v| {
+                                let du = dist2(u.pos, target);
+                                let dv = dist2(v.pos, target);
+                                du.partial_cmp(&dv).unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                            .map(|a| a.id)
+                        {
+                            let link = self.mol.alloc_bond(tid, closest, 1, false);
+                            self.mol.bonds.push(link.clone());
+                            added_bonds.push(link);
+                        }
+                    }
                 }
 
                 self.push_record(UndoRecord {

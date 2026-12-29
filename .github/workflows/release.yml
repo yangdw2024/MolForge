@@ -285,7 +285,9 @@ jobs:
             exit 0
           fi
           npm pack --dry-run
-          npm publish --access public 2>&1 | tee npm_out.log || grep -qi "cannot publish over the previously published" npm_out.log
+          PKG_VER=$(node -p "require('./package.json').version")
+          npm publish --access public --tag next 2>&1 | tee npm_out.log || grep -qi "cannot publish over the previously published" npm_out.log
+          npm dist-tag add "@yangdw2024/molforge@${PKG_VER}" latest || true
 
   publish-pypi:
     needs: [build-server]

@@ -144,12 +144,12 @@ fn find_head_tail(mol: &Molecule) -> Result<(AtomId, AtomId)> {
     let min_x = heavy
         .iter()
         .min_by(|a, b| a.pos2[0].partial_cmp(&b.pos2[0]).unwrap_or(std::cmp::Ordering::Equal))
-        .unwrap()
+        .ok_or_else(|| CoreError::InvalidOp("单体至少需要 2 个重原子".into()))?
         .id;
     let max_x = heavy
         .iter()
         .max_by(|a, b| a.pos2[0].partial_cmp(&b.pos2[0]).unwrap_or(std::cmp::Ordering::Equal))
-        .unwrap()
+        .ok_or_else(|| CoreError::InvalidOp("单体至少需要 2 个重原子".into()))?
         .id;
     if min_x == max_x {
         return Err(CoreError::InvalidOp("无法自动推断 Head/Tail 连接点，请在原子属性中标记".into()));

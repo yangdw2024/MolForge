@@ -32,7 +32,7 @@ pub fn handle(
 ) -> HttpResponse {
     match (method, path) {
         (Method::Get, "/api/engines/status") => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let list = engines::probe_all(&st.engine_paths, st.python_exe.as_deref());
             json_response(
                 200,
@@ -44,13 +44,13 @@ pub fn handle(
         }
         (Method::Get, "/api/jobs") => {
             let jobs = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.jobs.clone()
             };
             json_response(200, &json!({ "jobs": jobs.list() }))
         }
         (Method::Get, "/api/preferences") => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             json_response(200, &mask_preferences(&st.preferences))
         }
         (Method::Post, "/api/preferences") => {
@@ -92,7 +92,7 @@ pub fn handle(
                     }
                 }
             }
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             if let (Some(dst), Some(src)) = (st.preferences.as_object_mut(), body.as_object()) {
                 for (k, v) in src {
                     if k == "ai_api_key" {
@@ -113,7 +113,7 @@ pub fn handle(
             let label = body["label"].as_str().unwrap_or("Background Job").to_string();
             let params = body["params"].clone();
             let (mol, jobs, doc_name, rev, paths, py_exe) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 (
                     st.bus.mol.clone(),
                     st.jobs.clone(),
@@ -256,7 +256,7 @@ pub fn handle(
                 .or_else(|| body["path"].as_str())
                 .unwrap_or("")
                 .trim();
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             if path.is_empty() {
                 st.engine_paths.overrides.remove(engine);
             } else {
@@ -285,7 +285,7 @@ pub fn handle(
                 .or_else(|| body["id"].as_str())
                 .unwrap_or("");
             let jobs = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.jobs.clone()
             };
             match jobs.cancel(id) {
@@ -307,7 +307,7 @@ pub fn handle(
                     }
                 }
             }
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let items = st.hub.list_resources(
                 &st.engine_paths,
                 st.python_exe.as_deref(),
@@ -317,7 +317,7 @@ pub fn handle(
             json_response(200, &json!({ "ok": true, "items": items }))
         }
         (Method::Get, "/api/hub/capabilities") => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let eng = engines::probe_all(&st.engine_paths, st.python_exe.as_deref());
             let caps = st.hub.capabilities(&eng);
             json_response(200, &json!({ "ok": true, "capabilities": caps }))
@@ -327,7 +327,7 @@ pub fn handle(
             let Some(id) = body["id"].as_str() else {
                 return err_response(400, "id is required");
             };
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let favorite = st.hub.toggle_favorite(id);
             json_response(200, &json!({ "ok": true, "id": id, "favorite": favorite }))
         }
@@ -336,7 +336,7 @@ pub fn handle(
             let Some(id) = body["id"].as_str() else {
                 return err_response(400, "id is required");
             };
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let pinned = st.hub.toggle_pin(id);
             json_response(200, &json!({ "ok": true, "id": id, "pinned": pinned }))
         }
@@ -345,7 +345,7 @@ pub fn handle(
             let Some(id) = body["id"].as_str() else {
                 return err_response(400, "id is required");
             };
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let ok = st.hub.install_resource(id);
             json_response(200, &json!({ "ok": ok, "id": id }))
         }
@@ -354,7 +354,7 @@ pub fn handle(
             let Some(id) = body["id"].as_str() else {
                 return err_response(400, "id is required");
             };
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let impact = st
                 .hub
                 .uninstall_impact(id, &st.engine_paths, st.python_exe.as_deref());
@@ -374,7 +374,7 @@ pub fn handle(
                 .unwrap_or_default();
             match skills::parse_skill_md(markdown, source, caps, false) {
                 Ok(pkg) => {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     st.hub.skills.retain(|s| s.id != pkg.id);
                     st.hub.skills.push(pkg.clone());
                     json_response(200, &json!({ "ok": true, "skill": pkg }))
@@ -386,7 +386,7 @@ pub fn handle(
             json_response(200, &json!({ "ok": true, "workflows": workflow::builtin_workflows() }))
         }
         (Method::Get, "/api/workflows/runs") => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             json_response(200, &json!({ "ok": true, "runs": st.workflow_runs }))
         }
         (Method::Post, "/api/workflows/run") => {
@@ -401,7 +401,7 @@ pub fn handle(
                 return err_response(404, format!("unknown workflow '{wf_id}'"));
             };
             let run = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 workflow::execute_workflow(
                     &spec,
                     &st.bus.mol,
@@ -414,7 +414,7 @@ pub fn handle(
             };
             match run {
                 Ok(r) => {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     st.workflow_runs.insert(0, r.clone());
                     if st.workflow_runs.len() > 50 {
                         st.workflow_runs.truncate(50);
@@ -432,7 +432,7 @@ pub fn handle(
             }
 
             let (doc_summary, prefs, mol_clone) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 (st.doc_summary(), st.preferences.clone(), st.bus.mol.clone())
             };
 
@@ -502,7 +502,7 @@ pub fn handle(
 
                 if let Some(pname) = built_preset {
                     if let Some(new_mol) = presets::build_preset(pname) {
-                        let mut st = state.lock().unwrap();
+                        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                         st.bus = CommandBus::new(new_mol);
                         document_replaced = true;
                         reply_parts.push(format!("已按您的显式指令加载并构建 **{pname}** 分子结构（文档已替换，可撤销历史已清空）。"));
@@ -568,7 +568,7 @@ pub fn handle(
             }
 
             let latest_summary = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.doc_summary()
             };
 
@@ -597,7 +597,7 @@ pub fn handle(
             let body = parse_json_body!(req);
             let req_prov: provenance::ProvenanceExportRequest =
                 serde_json::from_value(body).unwrap_or_default();
-            let mol = state.lock().unwrap().bus.mol.clone();
+            let mol = state.lock().unwrap_or_else(|e| e.into_inner()).bus.mol.clone();
             match provenance::export_provenance_bundle(&mol, &req_prov) {
                 Ok(res) => json_response(200, &json!(res)),
                 Err(e) => err_response(400, e.to_string()),
@@ -611,7 +611,7 @@ pub fn handle(
         }
         (Method::Get, "/api/engines/diagnose") => {
             let (paths, py) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 (st.engine_paths.clone(), st.python_exe.clone())
             };
             let diagnostics = engines::diagnose_engines(&paths, py.as_deref());
@@ -621,7 +621,7 @@ pub fn handle(
             let body = parse_json_body!(req);
             let eng_id = body["engine_id"].as_str().unwrap_or("");
             let (paths, py) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 (st.engine_paths.clone(), st.python_exe.clone())
             };
             match engines::verify_single_engine(eng_id, &paths, py.as_deref()) {
@@ -632,7 +632,7 @@ pub fn handle(
         (Method::Post, "/api/ai/plan_workflow") => {
             let body = parse_json_body!(req);
             let query = body["query"].as_str().unwrap_or("");
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let proposal = workflow::plan_workflow_from_intent(
                 query,
                 &st.hub,

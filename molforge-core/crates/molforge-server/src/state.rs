@@ -83,15 +83,23 @@ impl AppState {
 pub fn json_response(status: u16, body: &Value) -> Response<std::io::Cursor<Vec<u8>>> {
     let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
     let mut resp = Response::from_data(bytes).with_status_code(StatusCode(status));
-    resp.add_header(Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap());
-    resp.add_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
+    if let Ok(h) = Header::from_bytes("Content-Type", "application/json; charset=utf-8") {
+        resp.add_header(h);
+    }
+    if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
+        resp.add_header(h);
+    }
     resp
 }
 
 pub fn bin_response(status: u16, bytes: Vec<u8>) -> Response<std::io::Cursor<Vec<u8>>> {
     let mut resp = Response::from_data(bytes).with_status_code(StatusCode(status));
-    resp.add_header(Header::from_bytes("Content-Type", "application/octet-stream").unwrap());
-    resp.add_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
+    if let Ok(h) = Header::from_bytes("Content-Type", "application/octet-stream") {
+        resp.add_header(h);
+    }
+    if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
+        resp.add_header(h);
+    }
     resp
 }
 

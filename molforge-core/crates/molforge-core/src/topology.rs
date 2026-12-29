@@ -610,16 +610,19 @@ pub fn compute_torsions(mol: &Molecule) -> Result<TorsionAnalysisResult> {
             .copied()
             .filter(|&(_, a)| a.abs() <= 90.0)
             .collect();
-        let chosen = if !acute.is_empty() {
-            *acute
+        let chosen_opt = if !acute.is_empty() {
+            acute
                 .iter()
                 .min_by(|a, b| a.1.abs().partial_cmp(&b.1.abs()).unwrap_or(std::cmp::Ordering::Equal))
-                .unwrap()
+                .copied()
         } else {
-            *paths
+            paths
                 .iter()
                 .min_by(|a, b| a.1.abs().partial_cmp(&b.1.abs()).unwrap_or(std::cmp::Ordering::Equal))
-                .unwrap()
+                .copied()
+        };
+        let Some(chosen) = chosen_opt else {
+            continue;
         };
 
         let blen = dist3(mol.atoms[c_idx].pos, mol.atoms[w_idx].pos);

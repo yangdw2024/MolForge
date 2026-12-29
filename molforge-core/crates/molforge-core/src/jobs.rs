@@ -57,7 +57,7 @@ impl JobQueue {
     }
 
     pub fn list(&self) -> Vec<StudioJob> {
-        let guard = self.inner.lock().unwrap();
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut items: Vec<StudioJob> = guard.values().map(|e| e.info.clone()).collect();
         items.sort_by(|a, b| b.job_id.cmp(&a.job_id));
         items
@@ -94,7 +94,7 @@ impl JobQueue {
             error: String::new(),
         };
         {
-            let mut guard = self.inner.lock().unwrap();
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             guard.insert(
                 job_id.clone(),
                 JobEntry {
@@ -108,7 +108,7 @@ impl JobQueue {
         let id_bg = job_id.clone();
         std::thread::spawn(move || {
             {
-                let mut guard = inner.lock().unwrap();
+                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(entry) = guard.get_mut(&id_bg) {
                     if entry.cancel_flag.load(Ordering::Relaxed) {
                         entry.info.status = JobStatus::Cancelled;
@@ -123,7 +123,7 @@ impl JobQueue {
             }
 
             let res = work(cancel_flag.clone());
-            let mut guard = inner.lock().unwrap();
+            let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(entry) = guard.get_mut(&id_bg) {
                 entry.info.finished_at = Some(now_secs());
                 if cancel_flag.load(Ordering::Relaxed) {
@@ -150,7 +150,7 @@ impl JobQueue {
     }
 
     pub fn cancel(&self, id: &str) -> Option<StudioJob> {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = guard.get_mut(id) {
             entry.cancel_flag.store(true, Ordering::Relaxed);
             if entry.info.status == JobStatus::Pending {

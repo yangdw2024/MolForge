@@ -276,7 +276,10 @@ pub fn lint_molecule(mol: &Molecule, allowlist: &[String]) -> LintReport {
                 // If both heteroatoms point to the SAME side of the benzene ring centroid axis -> cis!
                 let cx: f64 = b6.iter().filter_map(|id| mol.atom(*id).map(|a| a.pos2[0])).sum::<f64>() / 6.0;
                 let cy: f64 = b6.iter().filter_map(|id| mol.atom(*id).map(|a| a.pos2[1])).sum::<f64>() / 6.0;
-                let (pa, pb) = (mol.atom(*ha).unwrap().pos2, mol.atom(*hb).unwrap().pos2);
+                let (Some(atom_a), Some(atom_b)) = (mol.atom(*ha), mol.atom(*hb)) else {
+                    continue;
+                };
+                let (pa, pb) = (atom_a.pos2, atom_b.pos2);
                 let dot = (pa[0] - cx) * (pb[0] - cx) + (pa[1] - cy) * (pb[1] - cy);
                 // Also check graph-topological distance between the two heteroatom-adjacent carbons:
                 // In trans-BDT, the two fused edges are separated by 2 single-carbon gaps (1,2 and 4,5).

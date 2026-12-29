@@ -53,7 +53,7 @@ pub fn handle(
         ),
         (Method::Post, "/api/qc/tight_binding") => {
             let mol = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.bus.mol.clone()
             };
             match qc::run_tight_binding(&mol) {
@@ -94,7 +94,7 @@ pub fn handle(
                 .unwrap_or("gaussian");
             let method = body["method"].as_str().unwrap_or("B3LYP");
             let basis = body["basis"].as_str().unwrap_or("6-31G(d)");
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let (charge, mult, _) = summary::resolve_spin_state(&st.bus.mol);
             let content = match engine.to_ascii_lowercase().as_str() {
                 "orca" => io::write_orca_inp(&st.bus.mol, method, basis, charge, mult, true),
@@ -118,14 +118,14 @@ pub fn handle(
                 .as_bool()
                 .unwrap_or_else(|| body["mode"].as_str() == Some("opt"));
             let (mol, charge, mult) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 let (c, m, _) = summary::resolve_spin_state(&st.bus.mol);
                 (st.bus.mol.clone(), c, m as usize)
             };
             match qc::run_calchem(&mol, &method, &basis, charge, mult, optimize) {
                 Ok(res) => {
                     if let Some(new_pos) = &res.optimized_positions {
-                        let mut st = state.lock().unwrap();
+                        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                         let _ = st.bus.execute(EditCommand::ApplyGeometry {
                             positions: new_pos.clone(),
                         });
@@ -194,7 +194,7 @@ pub fn handle(
                 .or_else(|| body["apply_geometry"].as_bool())
                 .unwrap_or(true);
             let (mol, charge, mult, paths) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 let (c, m, _) = summary::resolve_spin_state(&st.bus.mol);
                 (st.bus.mol.clone(), c, m, st.engine_paths.clone())
             };
@@ -209,7 +209,7 @@ pub fn handle(
                                 .zip(opt_mol.atoms.iter())
                                 .map(|(orig, opt_a)| (orig.id, opt_a.pos))
                                 .collect();
-                            let mut st = state.lock().unwrap();
+                            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                             let _ = st.bus.execute(EditCommand::ApplyGeometry { positions: pairs });
                         }
                     }
@@ -268,7 +268,7 @@ pub fn handle(
             let optimize = body["optimize"].as_bool().unwrap_or(false);
             let workdir = body["workdir"].as_str().map(|s| s.to_string());
             let (mol, paths) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 (st.bus.mol.clone(), st.engine_paths.clone())
             };
             // 真实 spawn 外部引擎（带 600s 超时护栏），绝不返回假 completed
@@ -338,7 +338,7 @@ pub fn handle(
             let npt_mdp = engines::generate_gromacs_mdp("npt", 50000, dt, temp_k);
             let md_mdp = engines::generate_gromacs_mdp("npt", nsteps, dt, temp_k);
             let gmx_path = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 engines::find_engine_path("gromacs", &st.engine_paths)
                     .map(|p| p.display().to_string())
             };
@@ -368,7 +368,7 @@ pub fn handle(
             let analysis_id = body["analysis_id"].as_str().unwrap_or("CORE-01");
             let input_file = body["input_file"].as_str();
             let (mol, paths) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 (st.bus.mol.clone(), st.engine_paths.clone())
             };
             match dispatch_analysis(&mol, analysis_id, input_file, &paths) {
@@ -381,7 +381,7 @@ pub fn handle(
             let analysis_id = body["analysis_id"].as_str().unwrap_or("WFN-01");
             let input_file = body["input_file"].as_str();
             let (mol, paths) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 (st.bus.mol.clone(), st.engine_paths.clone())
             };
             match engines::run_multiwfn_native(&mol, analysis_id, input_file, &paths) {
@@ -393,7 +393,7 @@ pub fn handle(
             let body = parse_json_body!(req);
             let apply = body["apply"].as_bool().unwrap_or(false);
             let mol_snap = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.bus.mol.clone()
             };
             match topology::compute_core_first_orientation(&mol_snap) {
@@ -405,7 +405,7 @@ pub fn handle(
                             .enumerate()
                             .filter_map(|(i, a)| ori.aligned_positions.get(i).map(|&p| (a.id, p)))
                             .collect();
-                        let mut st = state.lock().unwrap();
+                        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                         let _ = st.bus.execute(EditCommand::ApplyGeometry { positions });
                         for (i, a) in st.bus.mol.atoms.iter_mut().enumerate() {
                             if let Some(&p) = ori.aligned_positions.get(i) {
@@ -539,7 +539,7 @@ pub fn handle(
             )
         }
         (Method::Post, "/api/chemistry/validate") => {
-            let mut mol = state.lock().unwrap().bus.mol.clone();
+            let mut mol = state.lock().unwrap_or_else(|e| e.into_inner()).bus.mol.clone();
             let validation = chemistry::validate_chemistry(&mol);
             let aromaticity = chemistry::perceive_aromaticity(&mut mol);
             let stereocenters = chemistry::perceive_stereocenters(&mol);
@@ -556,7 +556,7 @@ pub fn handle(
             )
         }
         (Method::Get, "/api/qc/mlip/status") => {
-            let paths = state.lock().unwrap().engine_paths.clone();
+            let paths = state.lock().unwrap_or_else(|e| e.into_inner()).engine_paths.clone();
             let py = python_worker::discover_python();
             let caps = indigo_mlip::probe_mlip_capabilities(py.as_deref(), &paths);
             json_response(200, &caps)
@@ -568,7 +568,7 @@ pub fn handle(
             let max_steps = body["max_steps"].as_u64().unwrap_or(200).clamp(1, 5000) as usize;
             let apply_geometry = body["apply_geometry"].as_bool().unwrap_or(true);
             let (mol, charge, mult, paths) = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 let (c, m, _) = summary::resolve_spin_state(&st.bus.mol);
                 (st.bus.mol.clone(), c, m, st.engine_paths.clone())
             };
@@ -591,7 +591,7 @@ pub fn handle(
                             .zip(res.positions.iter())
                             .map(|(a, &pos)| (a.id, pos))
                             .collect();
-                        let mut st = state.lock().unwrap();
+                        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                         let _ = st.bus.execute(EditCommand::ApplyGeometry { positions: pairs });
                     }
                     json_response(200, &json!(res))
@@ -657,7 +657,7 @@ pub fn handle(
                 .as_array()
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
                 .unwrap_or_default();
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let report = molforge_core::linter::lint_molecule(&st.bus.mol, &allowlist);
             json_response(200, &json!(report))
         }
@@ -665,7 +665,7 @@ pub fn handle(
             let body = parse_json_body!(req);
             let max_passes = body["max_passes"].as_u64().unwrap_or(5).clamp(1, 10) as usize;
             let apply = body["apply"].as_bool().unwrap_or(true);
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let res = molforge_core::layout2d::declash_aliphatic_only_2d(&st.bus.mol, max_passes);
             if apply && res.moved_atoms > 0 {
                 let _ = st.bus.execute(EditCommand::ApplyPositions2D {
@@ -688,7 +688,7 @@ pub fn handle(
             )
         }
         (Method::Post, "/api/edit/align_conformation_locks") => {
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let res = molforge_core::layout2d::align_conformation_locks_2d(&st.bus.mol);
             if res.flips_applied > 0 {
                 let _ = st.bus.execute(EditCommand::ApplyPositions2D {
@@ -709,7 +709,7 @@ pub fn handle(
         (Method::Post, "/api/edit/lint_fix") => {
             let body = parse_json_body!(req);
             let action = body["action"].as_str().unwrap_or("");
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match action {
                 "declash_aliphatic" => {
                     let res = molforge_core::layout2d::declash_aliphatic_only_2d(&st.bus.mol, 6);
@@ -743,7 +743,7 @@ pub fn handle(
             }
         }
         (Method::Get, "/api/polymer/monomer_slots") => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             json_response(200, &st.monomer_slots_json())
         }
         (Method::Post, "/api/polymer/stash_monomer") => {
@@ -755,14 +755,14 @@ pub fn handle(
                 _ => return err_response(400, "slot must be 'A' or 'B'"),
             };
             if body["clear"].as_bool().unwrap_or(false) {
-                let mut st = state.lock().unwrap();
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.monomer_slots[slot_idx] = None;
                 return json_response(200, &st.monomer_slots_json());
             }
             let smiles_opt = body["smiles"].as_str().map(str::trim).filter(|s| !s.is_empty());
             let custom_name = body["name"].as_str().map(str::trim).filter(|s| !s.is_empty());
             let mol = if let Some(smi) = smiles_opt {
-                let py = state.lock().unwrap().python_exe.clone();
+                let py = state.lock().unwrap_or_else(|e| e.into_inner()).python_exe.clone();
                 let mut built = match python_worker::build_smiles_optional(py.as_deref(), smi) {
                     Ok(m) => m,
                     Err(e) => return err_response(400, e.to_string()),
@@ -774,7 +774,7 @@ pub fn handle(
                 }
                 built
             } else {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 let mut snap = st.bus.mol.clone();
                 if snap.atoms.is_empty() {
                     return err_response(400, "当前画布为空，无法捕获单体");
@@ -784,7 +784,7 @@ pub fn handle(
                 }
                 snap
             };
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             st.monomer_slots[slot_idx] = Some(mol);
             json_response(200, &st.monomer_slots_json())
         }
@@ -804,7 +804,7 @@ pub fn handle(
                 .filter(|s| !s.is_empty());
             let built_inline_b = if ratio_b > 0 {
                 if let Some(smi) = inline_b_smiles {
-                    let py = state.lock().unwrap().python_exe.clone();
+                    let py = state.lock().unwrap_or_else(|e| e.into_inner()).python_exe.clone();
                     match python_worker::build_smiles_optional(py.as_deref(), smi) {
                         Ok(mut m) => {
                             m.name = body["monomer_b_name"]
@@ -824,7 +824,7 @@ pub fn handle(
                 None
             };
 
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(ref b_mol) = built_inline_b {
                 st.monomer_slots[1] = Some(b_mol.clone());
             }
@@ -865,7 +865,7 @@ pub fn handle(
             let (Some(a), Some(b)) = (body["atom_a"].as_u64(), body["atom_b"].as_u64()) else {
                 return err_response(400, "atom_a and atom_b required");
             };
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             match molforge_core::polymer::swap_regioisomer_atoms(&st.bus.mol, a as u32, b as u32) {
                 Ok(alt) => {
                     st.bus.replace_document(alt);
@@ -886,7 +886,7 @@ pub fn handle(
                 Ok(p) => p,
                 Err(e) => return err_response(400, e),
             };
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             match molforge_core::ssot_export::export_ssot_folder(&st.bus.mol, &out_path, role, source_note, svg) {
                 Ok(res) => json_response(200, &json!({ "ok": true, "result": res })),
                 Err(e) => err_response(500, e.to_string()),
@@ -971,7 +971,7 @@ pub fn handle(
                 }
                 molforge_core::ssot_export::build_dedup_xlsx(&headers, &rows, img_col)
             } else {
-                let mol = state.lock().unwrap().bus.mol.clone();
+                let mol = state.lock().unwrap_or_else(|e| e.into_inner()).bus.mol.clone();
                 let lint = molforge_core::linter::lint_molecule(&mol, &[]);
                 let headers = vec![
                     "Name".into(),
@@ -1572,7 +1572,7 @@ pub fn handle(
                 vacuum_gap,
             ) {
                 Ok((boxed, report)) => {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     st.bus.replace_document(boxed);
                     json_response(
                         200,

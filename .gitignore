@@ -28,9 +28,13 @@ tools/
 build/
 desktop/resources/
 desktop/test-artifacts/
-docs/desktop/fix_20261120/backup/
-docs/desktop/fix_20261120/probe/output.txt
-docs/desktop/upgrade_20261127/probe/
+docs/desktop/audit_*/
+docs/desktop/fix_*/
+docs/desktop/upgrade_*/
+docs/audits/
+docs/history/
+*.log
+*.pdb
 *.tsbuildinfo
 
 # 大二进制、安装包与量化波函数大文件

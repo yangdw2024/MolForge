@@ -32,7 +32,7 @@ pub fn handle(
 ) -> HttpResponse {
     match (method, path) {
         (Method::Get, "/api/health") => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             json_response(
                 200,
                 &json!({
@@ -46,18 +46,18 @@ pub fn handle(
             )
         }
         (Method::Get, "/api/document") => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             json_response(200, &json!(st.doc_summary()))
         }
         (Method::Get, "/api/document/binary") => {
             let bytes = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 binary::encode_molf_v1(&st.bus.mol)
             };
             bin_response(200, bytes)
         }
         (Method::Get, "/api/atoms") => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let mol = &st.bus.mol;
             let limit = 5000usize;
             let truncated = mol.atoms.len() > limit;
@@ -218,7 +218,7 @@ pub fn handle(
         (Method::Post, "/api/library/inspect_smiles") => {
             let body = parse_json_body!(req);
             let items: Vec<Value> = body["items"].as_array().cloned().unwrap_or_default();
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let inspected = python_worker::inspect_smiles_batch_via_worker(st.python_exe.as_deref(), &items);
             json_response(200, &json!({ "ok": true, "items": inspected }))
         }
@@ -235,7 +235,7 @@ pub fn handle(
             let Some(mol) = presets::build_preset(name) else {
                 return err_response(404, format!("unknown preset '{name}'"));
             };
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             st.bus.replace_document(mol);
             json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
         }
@@ -246,12 +246,12 @@ pub fn handle(
                 return err_response(400, "smiles is required");
             }
             let py = {
-                let st = state.lock().unwrap();
+                let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.python_exe.clone()
             };
             match python_worker::build_smiles_optional(py.as_deref(), smiles) {
                 Ok(mol) => {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     st.bus.replace_document(mol);
                     json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
                 }
@@ -292,7 +292,7 @@ pub fn handle(
             let t0 = std::time::Instant::now();
             match io::open_by_extension(file_path, &content_bytes) {
                 Ok(mol) => {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     st.bus.replace_document(mol);
                     json_response(
                         200,
@@ -310,7 +310,7 @@ pub fn handle(
             let body = parse_json_body!(req);
             let fmt = body["format"].as_str().unwrap_or("xyz").to_ascii_lowercase();
             let out_path = body["path"].as_str();
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let (charge, mult, _) = summary::resolve_spin_state(&st.bus.mol);
             let content = match fmt.as_str() {
                 "xyz" => io::write_xyz(&st.bus.mol),
@@ -353,7 +353,7 @@ pub fn handle(
             )
         }
         (Method::Post, "/api/project/export_mforge_bytes") => {
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             match io::export_mforge_bytes(&st.bus.mol) {
                 Ok(bytes) => {
                     let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -377,7 +377,7 @@ pub fn handle(
                     if let Some(sp) = body["source_path"].as_str() {
                         mol.source_path = Some(sp.to_string());
                     }
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     st.bus.replace_document(mol);
                     json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
                 }
@@ -393,7 +393,7 @@ pub fn handle(
                 Ok(sp) => sp,
                 Err(e) => return err_response(400, e),
             };
-            let st = state.lock().unwrap();
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
             match io::export_mforge_bytes(&st.bus.mol) {
                 Ok(bytes) => match std::fs::write(&safe_path, bytes) {
                     Ok(_) => json_response(200, &json!({ "ok": true, "path": safe_path.to_string_lossy() })),
@@ -417,7 +417,7 @@ pub fn handle(
             }) {
                 Ok(mut mol) => {
                     mol.source_path = Some(safe_path.to_string_lossy().to_string());
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     st.bus.replace_document(mol);
                     json_response(200, &json!({ "ok": true, "document": st.doc_summary() }))
                 }
