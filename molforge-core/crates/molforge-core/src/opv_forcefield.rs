@@ -410,6 +410,19 @@ pub fn gaff2_env_type(
     atom: &Atom,
     nbr_elems_and_orders: &[(u8, u8, bool)],
 ) -> (&'static str, f64, f64) {
+    gaff2_env_type_with_ring(atom, nbr_elems_and_orders, false, false, false, false)
+}
+
+/// Extended GAFF2 atom typing incorporating 5-/6-membered ring perception and sp2 neighbor context
+/// (matching AmberTools `gaff2.dat` / Sobtop GAFF2 LJ sigma/epsilon in nm and kJ/mol).
+pub fn gaff2_env_type_with_ring(
+    atom: &Atom,
+    nbr_elems_and_orders: &[(u8, u8, bool)],
+    in_ring5: bool,
+    in_ring6: bool,
+    nbr_is_sp2_carbon: bool,
+    nbr_has_hetero: bool,
+) -> (&'static str, f64, f64) {
     let has_double_o = nbr_elems_and_orders
         .iter()
         .any(|&(z, order, _)| z == 8 && order >= 2);
@@ -424,53 +437,62 @@ pub fn gaff2_env_type(
 
     match atom.z {
         1 => {
-            if has_arom_nbr {
-                ("ha", 0.25996, 0.06276)
+            if has_arom_nbr || nbr_is_sp2_carbon {
+                if nbr_has_hetero {
+                    ("h4", 0.25364, 0.06736)
+                } else {
+                    ("ha", 0.26255, 0.06736)
+                }
             } else {
-                ("hc", 0.26495, 0.06569)
+                ("hc", 0.26002, 0.08703)
             }
         }
         6 => {
             if has_triple_n || (deg == 2 && nbr_elems_and_orders.iter().any(|&(z, _, _)| z == 7)) {
-                ("c1", 0.33997, 0.87864)
+                ("c1", 0.34790, 0.66777)
             } else if has_double_o
                 || (deg == 3 && nbr_elems_and_orders.iter().any(|&(z, _, _)| z == 8))
             {
-                ("c", 0.33997, 0.35982)
+                ("c", 0.33152, 0.41338)
+            } else if in_ring5 && !in_ring6 && (atom.aromatic || has_double_or_arom || deg == 3) {
+                ("cc", 0.33152, 0.41338)
             } else if atom.aromatic || has_double_or_arom || deg == 3 {
-                ("ca", 0.33997, 0.35982)
+                ("ca", 0.33152, 0.41338)
             } else {
-                ("c3", 0.33997, 0.45773)
+                ("c3", 0.33977, 0.45104)
             }
         }
         7 => {
             if nbr_elems_and_orders.iter().any(|&(_, order, _)| order >= 3) || deg == 1 {
-                ("n1", 0.32500, 0.71128)
+                ("n1", 0.32735, 0.45940)
+            } else if in_ring5 && (atom.aromatic || has_double_or_arom || deg == 2) {
+                ("nc", 0.33842, 0.39371)
             } else if atom.aromatic || has_double_or_arom || deg == 2 {
-                ("nb", 0.32500, 0.71128)
+                ("nb", 0.33842, 0.39371)
             } else {
                 ("n3", 0.32500, 0.71128)
             }
         }
         8 => {
             if nbr_elems_and_orders.iter().any(|&(_, order, _)| order >= 2) || deg == 1 {
-                ("o", 0.29599, 0.87864)
+                ("o", 0.30481, 0.61212)
             } else {
                 ("os", 0.30000, 0.71128)
             }
         }
-        9 => ("f", 0.31181, 0.25522),
+        9 => ("f", 0.30342, 0.34811),
         14 => ("si", 0.38264, 1.25520),
-        16 => ("ss", 0.35636, 1.04600),
+        16 => ("ss", 0.35324, 1.18156),
         17 => ("cl", 0.34709, 1.10876),
         34 => ("se", 0.37800, 1.21750),
         35 => ("br", 0.35455, 1.33888),
+        53 => ("i", 0.38309, 1.67360),
         _ => ("cx", 0.34000, 0.45000),
     }
 }
 
-/// Lookup GAFF2-typed harmonic bond parameters `(b0_nm, kb_kj_mol_nm2)` for OPV conjugated,
-/// heterocyclic, carbonyl, cyano, halogen, and aliphatic bonds, falling back to geometry-derived `b0`.
+/// Lookup AmberTools GAFF2 (`gaff2.dat`) harmonic bond parameters `(b0_nm, kb_kj_mol_nm2)` for OPV
+/// conjugated, 5-/6-membered heterocyclic, carbonyl, cyano, halogen, and aliphatic bonds.
 pub fn gaff2_bond_params(
     t1: &str,
     t2: &str,
@@ -480,30 +502,37 @@ pub fn gaff2_bond_params(
 ) -> (f64, f64) {
     let (a, b) = if t1 <= t2 { (t1, t2) } else { (t2, t1) };
     match (a, b) {
-        ("ca", "ca") => (0.1398, 392_459.2),
-        ("ca", "cc") | ("ca", "cd") | ("cc", "cd") => (0.1408, 376_560.0),
-        ("ca", "ha") | ("cc", "ha") | ("cd", "ha") => (0.1086, 289_365.4),
-        ("ca", "ss") | ("cc", "ss") | ("cd", "ss") => (0.1738, 224_262.4),
-        ("ca", "nb") | ("ca", "nc") | ("ca", "na") | ("cc", "nb") => (0.1342, 404_174.4),
-        ("c", "o") => (0.1218, 542_246.4),
-        ("c", "ca") | ("c", "cc") | ("c", "cd") => (0.1487, 292_545.3),
-        ("c", "c3") | ("ca", "c3") | ("cc", "c3") => (0.1513, 268_612.8),
-        ("c1", "n1") => (0.1157, 795_800.0),
-        ("c1", "ca") | ("c1", "cc") | ("c1", "cd") => (0.1436, 338_904.0),
-        ("ca", "f") | ("cc", "f") => (0.1344, 304_595.2),
-        ("ca", "cl") | ("cc", "cl") => (0.1739, 217_568.0),
-        ("ca", "br") | ("cc", "br") => (0.1895, 190_790.4),
-        ("ca", "os") | ("c", "os") => (0.1370, 311_289.6),
-        ("c3", "os") => (0.1432, 252_295.2),
-        ("c3", "c3") => (0.1535, 253_634.1),
-        ("c3", "hc") => (0.1097, 281_081.1),
-        ("c3", "ss") => (0.1820, 194_974.4),
-        ("nb", "ss") | ("nc", "ss") => (0.1635, 255_224.0),
+        ("ca", "ca") => (0.13986, 296_436.4),
+        ("cc", "cc") | ("cd", "cd") | ("cc", "cd") => (0.14274, 269_466.3),
+        ("ca", "cc") | ("ca", "cd") => (0.14080, 285_000.0),
+        ("ca", "ha") => (0.10860, 301_825.4),
+        ("cc", "ha") | ("cd", "ha") => (0.10838, 304_695.6),
+        ("ca", "h4") | ("cc", "h4") | ("cd", "h4") => (0.10809, 308_544.9),
+        ("ca", "ss") | ("cc", "ss") | ("cd", "ss") => (0.17538, 193_853.1),
+        ("ca", "nb") | ("ca", "nc") | ("ca", "na") | ("cc", "nb") | ("cc", "nc") => {
+            (0.13852, 276_135.6)
+        }
+        ("c", "o") => (0.12190, 494_214.1),
+        ("c", "ca") | ("c", "cc") | ("c", "cd") => (0.14687, 235_793.5),
+        ("c", "c3") => (0.15270, 196_522.5),
+        ("ca", "c3") | ("cc", "c3") => (0.15130, 215_000.0),
+        ("c1", "n1") => (0.11643, 622_604.3),
+        ("c1", "ca") | ("c1", "cc") | ("c1", "cd") => (0.14318, 265_608.7),
+        ("ca", "f") | ("cc", "f") => (0.13502, 280_696.2),
+        ("ca", "cl") | ("cc", "cl") => (0.17390, 217_568.0),
+        ("ca", "br") | ("cc", "br") => (0.18950, 190_790.4),
+        ("ca", "os") | ("c", "os") => (0.13700, 265_000.0),
+        ("c3", "os") => (0.14320, 230_000.0),
+        ("c3", "c3") => (0.15350, 253_634.1),
+        ("c3", "hc") => (0.10962, 288_905.2),
+        ("c3", "ss") => (0.18200, 194_974.4),
+        ("c3", "i") => (0.21440, 165_000.0),
+        ("nb", "ss") | ("nc", "ss") => (0.16701, 267_273.9),
         _ => {
             let kb = if order >= 3 {
-                720_000.0
+                620_000.0
             } else if order == 2 || aromatic {
-                385_000.0
+                295_000.0
             } else {
                 260_000.0
             };
@@ -512,26 +541,47 @@ pub fn gaff2_bond_params(
     }
 }
 
-/// Lookup GAFF2-typed harmonic angle parameters `(theta0_deg, ktheta_kj_mol_rad2)` for OPV
-/// aromatic rings, 5-membered heterocycles (thiophene/benzothiadiazole), carbonyls, and alkyl chains.
+/// Lookup AmberTools GAFF2 (`gaff2.dat`) harmonic angle parameters `(theta0_deg, ktheta_kj_mol_rad2)`
+/// for OPV 6-membered rings, 5-membered heterocycles (thiophene/benzothiadiazole), carbonyls, nitriles,
+/// and alkyl side chains.
 pub fn gaff2_angle_params(t1: &str, tc: &str, t3: &str, fallback_theta_deg: f64) -> (f64, f64) {
     let (a, c) = if t1 <= t3 { (t1, t3) } else { (t3, t1) };
     match (a, tc, c) {
-        ("ca", "ca", "ca") => (120.00, 562.33),
-        ("ca", "ca", "ha") | ("cc", "cc", "ha") => (120.00, 405.85),
-        ("ca", "ca", "ss") | ("cc", "cc", "ss") | ("cd", "cc", "ss") => (111.50, 540.00),
-        ("ca", "ss", "ca") | ("cc", "ss", "cc") | ("ca", "ss", "cc") => (92.10, 620.00),
-        ("nb", "ss", "nb") | ("nc", "ss", "nc") => (101.20, 610.00),
-        ("ca", "nb", "ca") | ("ca", "nb", "ss") => (106.50, 575.00),
-        ("ca", "ca", "f") | ("ca", "ca", "cl") => (118.80, 550.00),
-        ("ca", "ca", "c") | ("ca", "ca", "c3") => (120.00, 535.55),
-        ("ca", "c", "o") | ("cc", "c", "o") => (122.00, 580.74),
-        ("ca", "c", "ca") | ("ca", "c", "c3") => (118.00, 530.00),
-        ("ca", "c1", "n1") | ("cc", "c1", "n1") => (180.00, 480.00),
+        // 6-membered aromatic rings & substituents
+        ("ca", "ca", "ca") => (120.02, 532.79),
+        ("ca", "ca", "ha") | ("ca", "ca", "h4") => (119.88, 375.72),
+        ("ca", "ca", "f") | ("ca", "ca", "cl") => (118.96, 674.04),
+        ("ca", "ca", "c1") | ("cc", "cc", "c1") => (120.25, 525.93),
+        ("ca", "ca", "c") | ("ca", "ca", "c3") => (120.00, 520.00),
+        ("ca", "ca", "nc") | ("ca", "ca", "nb") => (121.87, 564.00),
+        // 5-membered heterocycles (thiophene / BDT / benzothiadiazole)
+        ("cc", "cc", "cc") | ("cc", "cc", "cd") | ("cd", "cc", "cd") => (120.86, 520.24),
+        ("cc", "cc", "ha") | ("cd", "cc", "ha") => (119.71, 369.87),
+        ("cc", "cc", "h4") | ("cd", "cc", "h4") => (126.88, 359.41),
+        ("h4", "cc", "ss") | ("ha", "cc", "ss") | ("h4", "ca", "ss") => (120.15, 352.38),
+        ("ca", "ca", "ss") | ("cc", "cc", "ss") | ("cd", "cc", "ss") => (121.34, 529.95),
+        ("c", "cc", "cc") | ("c", "cd", "cc") => (121.43, 511.45),
+        ("c", "cc", "ss") | ("c", "ca", "ss") => (121.22, 526.26),
+        ("ca", "ss", "ca") | ("cc", "ss", "cc") | ("ca", "ss", "cc") => (90.36, 854.71),
+        ("nb", "ss", "nb") | ("nc", "ss", "nc") => (98.16, 970.35),
+        ("ca", "nb", "ca") | ("ca", "nb", "ss") | ("ca", "nc", "ss") | ("ca", "nc", "ca") => {
+            (106.53, 730.44)
+        }
+        // Carbonyl & nitrile groups
+        ("c3", "c", "o") => (122.90, 639.73),
+        ("ca", "c", "o") | ("cc", "c", "o") | ("cd", "c", "o") => (124.06, 655.72),
+        ("c3", "c", "ca") | ("c3", "c", "cc") | ("ca", "c", "ca") | ("cc", "c", "cc") => {
+            (118.11, 501.16)
+        }
+        ("ca", "c1", "n1") | ("cc", "c1", "n1") => (179.52, 487.85),
+        // Ethers & aliphatic chains
         ("c3", "os", "ca") | ("c3", "os", "c3") => (114.50, 520.00),
+        ("c", "c3", "hc") => (108.95, 365.10),
         ("c3", "c3", "c3") => (110.63, 528.86),
         ("c3", "c3", "hc") => (110.05, 388.28),
-        ("hc", "c3", "hc") => (108.35, 329.70),
+        ("c3", "c3", "i") => (111.20, 490.00),
+        ("hc", "c3", "i") => (108.50, 355.00),
+        ("hc", "c3", "hc") => (107.73, 299.57),
         _ => (fallback_theta_deg, 460.00),
     }
 }
@@ -1075,22 +1125,22 @@ mod tests {
     #[test]
     fn gaff2_bond_and_angle_tables_cover_opv_heterocycles() {
         let (b_cc, k_cc) = gaff2_bond_params("ca", "ca", 2, true, 0.14);
-        assert!((b_cc - 0.1398).abs() < 1e-4 && k_cc > 350_000.0);
+        assert!((b_cc - 0.13986).abs() < 1e-4 && k_cc > 280_000.0);
 
-        let (b_cs, _) = gaff2_bond_params("ss", "ca", 1, true, 0.17);
-        assert!((b_cs - 0.1738).abs() < 1e-4);
+        let (b_cs, _) = gaff2_bond_params("ss", "cc", 1, true, 0.17);
+        assert!((b_cs - 0.17538).abs() < 1e-4);
 
         let (b_cn, k_cn) = gaff2_bond_params("n1", "c1", 3, false, 0.116);
-        assert!((b_cn - 0.1157).abs() < 1e-4 && k_cn > 750_000.0);
+        assert!((b_cn - 0.11643).abs() < 1e-4 && k_cn > 600_000.0);
 
-        let (th_thio, _) = gaff2_angle_params("ca", "ss", "ca", 100.0);
-        assert!((th_thio - 92.10).abs() < 1e-2);
+        let (th_thio, _) = gaff2_angle_params("cc", "ss", "cc", 100.0);
+        assert!((th_thio - 90.36).abs() < 1e-2);
 
-        let (th_btd, _) = gaff2_angle_params("nb", "ss", "nb", 105.0);
-        assert!((th_btd - 101.20).abs() < 1e-2);
+        let (th_btd, _) = gaff2_angle_params("nc", "ss", "nc", 105.0);
+        assert!((th_btd - 98.16).abs() < 1e-2);
 
         let (th_cn, _) = gaff2_angle_params("ca", "c1", "n1", 178.0);
-        assert!((th_cn - 180.0).abs() < 1e-2);
+        assert!((th_cn - 179.52).abs() < 1e-2);
     }
 
     #[test]

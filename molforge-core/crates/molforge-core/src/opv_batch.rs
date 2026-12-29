@@ -249,8 +249,9 @@ pub fn build_opv_solvent_template(id: &str) -> Result<Molecule> {
                 m.push_bond(cid, h1, 1, false);
                 m.push_bond(cid, h2, 1, false);
             }
-            let i1 = m.push_atom(53, [-1.85, 0.75, 0.0], [-1.85, 0.75]);
-            let i2 = m.push_atom(53, [7.0 * 1.26 + 1.85, 0.14, 0.0], [7.0 * 1.26 + 1.85, 0.14]);
+            // Tetrahedral sp3 C-I bond length ~2.14 A along the zigzag alkyl axis
+            let i1 = m.push_atom(53, [-1.75, 1.24, 0.0], [-1.75, 1.24]);
+            let i2 = m.push_atom(53, [7.0 * 1.26 + 1.75, -0.35, 0.0], [7.0 * 1.26 + 1.75, -0.35]);
             m.push_bond(cids[0], i1, 1, false);
             m.push_bond(cids[7], i2, 1, false);
             Ok(m)

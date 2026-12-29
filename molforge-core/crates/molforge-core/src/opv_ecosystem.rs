@@ -14,9 +14,10 @@ use crate::io;
 use crate::linter::{self, LintReport};
 use crate::model::{AtomId, Cell, Molecule};
 use crate::opv_forcefield::{
-    self, gaff2_angle_params, gaff2_bond_params, gaff2_env_type, generate_hpc_submission_files,
-    normalize_atomic_charges, parse_external_itp, write_improper_dihedrals_section,
-    write_pairs_and_dihedrals_section, OpvQcCouplingsV1, OPV_QC_COUPLINGS_SCHEMA,
+    self, gaff2_angle_params, gaff2_bond_params, gaff2_env_type_with_ring,
+    generate_hpc_submission_files, normalize_atomic_charges, parse_external_itp,
+    write_improper_dihedrals_section, write_pairs_and_dihedrals_section, OpvQcCouplingsV1,
+    OPV_QC_COUPLINGS_SCHEMA,
 };
 use crate::provenance::{self, ProvenanceExportRequest};
 use crate::python_worker;
@@ -1220,14 +1221,76 @@ fn build_gromacs_gro_and_itp(
         }
         ext_raw.to_string()
     } else {
-        // Precompute neighbor element/order lists for environment-aware GAFF2 atom typing
-        let mut atom_nbrs: Vec<Vec<(u8, u8, bool)>> = vec![Vec::new(); mol.atoms.len()];
+        // Precompute neighbor element/order lists and 5-/6-membered ring membership for
+        // environment-aware GAFF2 atom typing (works even on .xyz structures lacking aromatic flags).
+        let n_atoms_all = mol.atoms.len();
+        let mut atom_nbrs: Vec<Vec<(u8, u8, bool)>> = vec![Vec::new(); n_atoms_all];
+        let mut adj_all: Vec<Vec<usize>> = vec![Vec::new(); n_atoms_all];
         for b in &mol.bonds {
             if let (Some(&ia), Some(&ib)) = (id_to_global.get(&b.a), id_to_global.get(&b.b)) {
                 atom_nbrs[ia].push((mol.atoms[ib].z, b.order, b.aromatic || mol.atoms[ib].aromatic));
                 atom_nbrs[ib].push((mol.atoms[ia].z, b.order, b.aromatic || mol.atoms[ia].aromatic));
+                adj_all[ia].push(ib);
+                adj_all[ib].push(ia);
             }
         }
+        // Detect 5- and 6-membered rings via bounded simple-cycle DFS from each edge (u, v)
+        let mut in_ring5 = vec![false; n_atoms_all];
+        let mut in_ring6 = vec![false; n_atoms_all];
+        for u in 0..n_atoms_all {
+            if adj_all[u].len() < 2 {
+                continue;
+            }
+            // Check if u lies on a simple cycle of length 5 or 6
+            let mut stack: Vec<(usize, Vec<usize>)> = vec![(u, vec![u])];
+            while let Some((cur, path)) = stack.pop() {
+                if path.len() > 6 {
+                    continue;
+                }
+                for &nxt in &adj_all[cur] {
+                    if nxt == u && path.len() == 5 {
+                        for &node in &path {
+                            in_ring5[node] = true;
+                        }
+                    } else if nxt == u && path.len() == 6 {
+                        for &node in &path {
+                            in_ring6[node] = true;
+                        }
+                    } else if path.len() < 6 && nxt > u && !path.contains(&nxt) {
+                        let mut np = path.clone();
+                        np.push(nxt);
+                        stack.push((nxt, np));
+                    }
+                }
+            }
+        }
+        let is_sp2_carbon: Vec<bool> = (0..n_atoms_all)
+            .map(|i| {
+                mol.atoms[i].z == 6
+                    && (mol.atoms[i].aromatic
+                        || atom_nbrs[i].len() == 3
+                        || atom_nbrs[i].iter().any(|&(_, ord, arom)| ord >= 2 || arom))
+            })
+            .collect();
+        let has_hetero_nbr: Vec<bool> = (0..n_atoms_all)
+            .map(|i| {
+                adj_all[i]
+                    .iter()
+                    .any(|&j| matches!(mol.atoms[j].z, 7 | 8 | 9 | 16 | 17 | 34 | 35 | 53))
+            })
+            .collect();
+        let env_type_of = |idx: usize| -> (&'static str, f64, f64) {
+            let nbr_sp2_c = adj_all[idx].iter().any(|&j| is_sp2_carbon[j]);
+            let nbr_het = adj_all[idx].iter().any(|&j| has_hetero_nbr[j]);
+            gaff2_env_type_with_ring(
+                &mol.atoms[idx],
+                &atom_nbrs[idx],
+                in_ring5[idx],
+                in_ring6[idx],
+                nbr_sp2_c,
+                nbr_het,
+            )
+        };
 
         let mut itp_buf = String::with_capacity(2048 + mol.atoms.len() * 96);
         let has_qc_charges = qc_couplings
@@ -1253,7 +1316,7 @@ fn build_gromacs_gro_and_itp(
         );
         let mut seen_types = std::collections::BTreeSet::new();
         for (idx, a) in mol.atoms.iter().enumerate() {
-            let (tname, sig, eps) = gaff2_env_type(a, &atom_nbrs[idx]);
+            let (tname, sig, eps) = env_type_of(idx);
             if seen_types.insert(tname) {
                 let _ = writeln!(
                     itp_buf,
@@ -1317,7 +1380,7 @@ fn build_gromacs_gro_and_itp(
                 let c = elem_counters.entry(sym).or_insert(0);
                 *c += 1;
                 let aname = format!("{sym}{c}");
-                let (tname, _, _) = gaff2_env_type(a, &atom_nbrs[start + local_i]);
+                let (tname, _, _) = env_type_of(start + local_i);
                 slice_types.push(tname);
                 let _ = writeln!(
                     itp_buf,
@@ -1366,8 +1429,12 @@ fn build_gromacs_gro_and_itp(
                     for j in (i + 1)..nbrs.len() {
                         let ai = nbrs[i];
                         let ak = nbrs[j];
-                        let fallback_theta =
-                            if slice[center - 1].aromatic { 120.0 } else { 109.5 };
+                        let fallback_theta = match slice_types[center - 1] {
+                            "c1" => 180.0,
+                            "ca" | "cc" | "cd" | "c" | "nb" | "nc" => 120.0,
+                            _ if slice[center - 1].aromatic => 120.0,
+                            _ => 109.5,
+                        };
                         let (theta, ktheta) = gaff2_angle_params(
                             slice_types[ai - 1],
                             slice_types[center - 1],
@@ -1843,11 +1910,55 @@ pub fn handoff_to_ecosystem_tool(
 
     match t_low.as_str() {
         "molnova" => {
-            let xyz_rel = format!("{slug}.xyz");
-            let xyz_path = out_dir.join(&xyz_rel);
-            std::fs::write(&xyz_path, io::write_xyz(mol))?;
+            // Export portable GROMACS .gro alongside .xyz and reference .gro in molnova.scene.v1
+            // so MolNova v4.3.5+ renders cleanly with full residue metadata & box coordinates.
+            let gro_rel = format!("{slug}.gro");
+            let gro_path = out_dir.join(&gro_rel);
             let rname = resname_4(&mol.name, "OPV");
-            let scene = build_molnova_scene_v1(&mol.name, &xyz_rel, None, None, &rname);
+            let mut min_p = [f64::INFINITY; 3];
+            let mut max_p = [f64::NEG_INFINITY; 3];
+            for a in &mol.atoms {
+                for k in 0..3 {
+                    min_p[k] = min_p[k].min(a.pos[k]);
+                    max_p[k] = max_p[k].max(a.pos[k]);
+                }
+            }
+            let (lx, ly, lz) = if let Some(ref c) = mol.cell {
+                ((c.a * 0.1).max(2.5), (c.b * 0.1).max(2.5), (c.c * 0.1).max(2.5))
+            } else if !mol.atoms.is_empty() {
+                (
+                    ((max_p[0] - min_p[0]) * 0.1 + 2.0).max(2.6),
+                    ((max_p[1] - min_p[1]) * 0.1 + 2.0).max(2.6),
+                    ((max_p[2] - min_p[2]) * 0.1 + 2.0).max(2.6),
+                )
+            } else {
+                (3.0, 3.0, 3.0)
+            };
+            let mut gro = String::with_capacity(128 + mol.atoms.len() * 48);
+            let _ = writeln!(gro, "MolForge Studio -> MolNova ({})", mol.name);
+            let _ = writeln!(gro, "{:5}", mol.atoms.len());
+            let mut elem_counters: BTreeMap<&'static str, usize> = BTreeMap::new();
+            for (idx, a) in mol.atoms.iter().enumerate() {
+                let sym = elements::symbol_of(a.z);
+                let c = elem_counters.entry(sym).or_insert(0);
+                *c += 1;
+                let aname = format!("{sym}{c}");
+                let _ = writeln!(
+                    gro,
+                    "{:5}{:<5}{:>5}{:5}{:8.3}{:8.3}{:8.3}",
+                    1,
+                    rname,
+                    &aname[..aname.len().min(5)],
+                    (idx + 1) % 100_000,
+                    a.pos[0] * 0.1,
+                    a.pos[1] * 0.1,
+                    a.pos[2] * 0.1
+                );
+            }
+            let _ = writeln!(gro, "   {lx:.5}   {ly:.5}   {lz:.5}");
+            std::fs::write(&gro_path, gro)?;
+
+            let scene = build_molnova_scene_v1(&mol.name, &gro_rel, None, None, &rname);
             let scene_path = out_dir.join(format!("{slug}.molnova.scene.json"));
             std::fs::write(
                 &scene_path,
@@ -1861,7 +1972,7 @@ pub fn handoff_to_ecosystem_tool(
                 }
             }
             let cli_cmd = format!(
-                "molnova render \"{}\" --out \"{}.png\" --dpi 600",
+                "molnova render --scene \"{}\" --render-out \"{}.png\" --dpi 600",
                 scene_path.display(),
                 out_dir.join(&slug).display()
             );
@@ -1949,7 +2060,7 @@ pub fn handoff_to_ecosystem_tool(
                 }
             }
             let cli_cmd = format!(
-                "calchem_cli --task energy --method rks --xc b3lyp --basis def2-SVP --json --write-fchk \"{}\" \"{}\"",
+                "calchem_cli --task charges --method rks --xc b3lyp --basis def2-SVP --json --write-fchk \"{}\" \"{}\"",
                 fchk_p.display(),
                 xyz_p.display()
             );
