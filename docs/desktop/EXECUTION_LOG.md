@@ -2,7 +2,7 @@
 
 ## Phase 1：源码审计与工程建档
 - 确认工作区仓库为 **`yangdw2024/MolForge`**（Apache-2.0），具备 `domain` / `application` / `io` / `workflows` / `ai` / `server/api_bridge.py` 等完整模块化结构，并与 `molforge-next` 共用高吞吐 `MOLF` 二进制协议与 WebGPU WGSL 渲染管线。
-- 创建全套 8 份治理文档于 `E:\YDW\Trae_Chemdraw\docs\desktop\`。
+- 创建全套 8 份治理文档于 `docs/desktop/`。
 
 ## Phase 2：后端增量扩展与 Electron 桌面框架搭建
 - 在 `MolForge/molforge/server/api_bridge.py` 增量开放：`GET /api/fragments`、`GET /api/library/presets`、`GET /api/jobs`、`GET /api/preferences`、`POST /api/edit/insert_fragment`、`POST /api/library/inspect_smiles`、`POST /api/project/save_mforge`、`POST /api/project/open_mforge`、`POST /api/project/export_mforge_bytes`、`POST /api/project/import_mforge_bytes`、`POST /api/qc/parse_log`、`POST /api/jobs/submit`、`POST /api/jobs/cancel`、`POST /api/preferences`。

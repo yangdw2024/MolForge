@@ -5,10 +5,7 @@ description: Diagnose and repair MolForge molecular editing, desktop layout, che
 
 # MolForge maintenance
 
-The project is at E:/YDW/Trae_Chemdraw/MolForge. All generated files, temporary data,
-backups and installations must stay on D/E; C is read-only. The existing Python is
-D:/YDW/Trae_Gromacs/miniconda3/envs/molforge-webengine/python.exe. Use -B and
-configure_runtime() before Qt/settings/temp-file work. Do not install another environment by default.
+The project root is `<repo-root>/` (legacy Python package under `<repo-root>/MolForge/`). Keep generated files, temporary data, backups, and installations in a writable workspace directory outside read-only system locations. Use the project's configured Python interpreter (`$MOLFORGE_PYTHON` or `python` on `PATH`) with `-B` and `configure_runtime()` before Qt/settings/temp-file work. Do not install another environment by default.
 
 Read current docs/ISSUE_MATRIX_20261103.md and the newest dated repair report before
 interpreting old completion claims. Save the current state, test criteria and a hashed
