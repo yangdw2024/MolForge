@@ -26,13 +26,13 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
-const MAX_MCP_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_MCP_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_MCP_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MCP_HEADER_LINES: usize = 32;
 const MAX_MCP_HEADER_LINE_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum McpProtocol {
+pub enum McpProtocol {
     #[default]
     V2024_11_05,
     V2025_06_18,
@@ -46,7 +46,7 @@ impl McpProtocol {
         Self::V2025_11_25,
     ];
 
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::V2024_11_05 => MCP_PROTOCOL_VERSION,
             Self::V2025_06_18 => "2025-06-18",
@@ -54,7 +54,7 @@ impl McpProtocol {
         }
     }
 
-    pub(crate) fn negotiate(requested: Option<&str>) -> Self {
+    pub fn negotiate(requested: Option<&str>) -> Self {
         let Some(date) = requested.filter(|s| s.len() == 10 && s.is_ascii()) else {
             return Self::default();
         };
@@ -65,13 +65,13 @@ impl McpProtocol {
             .unwrap_or_default()
     }
 
-    pub(crate) fn supports_structured_content(self) -> bool {
+    pub fn supports_structured_content(self) -> bool {
         self >= Self::V2025_06_18
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WireFraming {
+pub enum WireFraming {
     Newline,
     ContentLength,
 }
@@ -109,7 +109,7 @@ fn read_line_bounded<R: BufRead>(
     }
 }
 
-pub(crate) fn read_mcp_frame<R: BufRead>(
+pub fn read_mcp_frame<R: BufRead>(
     reader: &mut R,
     max_bytes: usize,
 ) -> io::Result<Option<(WireFraming, Result<String, String>)>> {
@@ -198,7 +198,7 @@ pub(crate) fn read_mcp_frame<R: BufRead>(
     }
 }
 
-pub(crate) fn write_mcp_frame<W: Write>(
+pub fn write_mcp_frame<W: Write>(
     out: &mut W,
     framing: WireFraming,
     payload: &Value,
@@ -216,20 +216,26 @@ pub(crate) fn write_mcp_frame<W: Write>(
     out.flush()
 }
 
-struct McpSession {
+pub struct McpSession {
     mol: Molecule,
     protocol: McpProtocol,
     result_limit_bytes: usize,
 }
 
 impl McpSession {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let mol = build_preset("benzene").unwrap_or_else(|| Molecule::new("untitled"));
         Self {
             mol,
             protocol: McpProtocol::default(),
             result_limit_bytes: mcp_result_limit_bytes(),
         }
+    }
+}
+
+impl Default for McpSession {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -273,7 +279,7 @@ pub fn run_stdio_mcp() {
     }
 }
 
-fn handle_jsonrpc_message(msg: &Value, session: &mut McpSession) -> Option<Value> {
+pub fn handle_jsonrpc_message(msg: &Value, session: &mut McpSession) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
 

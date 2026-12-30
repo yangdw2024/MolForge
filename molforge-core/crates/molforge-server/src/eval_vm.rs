@@ -23,6 +23,7 @@ use molforge_core::summary::{
 use molforge_core::topology::{build_covalent_graph, compute_torsions, perceive_rings};
 use rhai::serde::{from_dynamic, to_dynamic};
 use rhai::{Dynamic, Engine, EvalAltResult, Scope};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -36,41 +37,70 @@ pub const MAX_ARRAY_SIZE: usize = 50_000;
 pub const MAX_MAP_SIZE: usize = 10_000;
 pub const MAX_LOG_LINES: usize = 200;
 
-pub const HOST_FUNCTIONS: &[&str] = &[
-    "atom_count",
-    "bond_count",
-    "mol_name",
-    "mol_info",
-    "list_presets",
-    "load_preset",
-    "formula",
-    "molecular_weight",
-    "geometry_shape",
-    "planarity",
-    "spin_state",
-    "lint",
-    "validate_chemistry",
-    "perceive_aromaticity",
-    "stereocenters",
-    "check_2d_3d_sync",
-    "infer_bonds",
-    "ring_count",
-    "torsions",
-    "declash_2d",
-    "import_xyz",
-    "import_mol",
-    "import_pdb",
-    "import_cdxml",
-    "export_xyz",
-    "export_mol",
-    "export_pdb",
-    "export_mol2",
-    "export_poscar",
-    "export_cdxml",
-    "export_gjf",
-    "export_orca",
-    "export_xtb",
+/// Structured, deterministic single-source-of-truth entry for one Rhai host
+/// function. The frontend "API Catalog", the `--doctor` CLI, the HTTP
+/// `/api/ai/doctor` contract and the security test suite all consume this
+/// exact catalogue, so a host function can never silently drift out of sync
+/// with its documentation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HostFunctionSpec {
+    pub name: &'static str,
+    pub category: &'static str,
+    pub signature: &'static str,
+    pub summary: &'static str,
+    pub mutates: bool,
+}
+
+/// The complete, ordered catalogue of the 33 registered Rhai host functions.
+///
+/// Categories: `inspect` (read-only queries), `build` (load/replace molecule),
+/// `edit` (mutate in place), `geometry` (spatial analysis), `export`
+/// (format serialization) and `qc` (quantum-chemistry input generation).
+pub const HOST_API_CATALOG: &[HostFunctionSpec] = &[
+    HostFunctionSpec { name: "atom_count", category: "inspect", signature: "atom_count() -> int", summary: "Total number of atoms in the active molecule.", mutates: false },
+    HostFunctionSpec { name: "bond_count", category: "inspect", signature: "bond_count() -> int", summary: "Total number of bonds in the active molecule.", mutates: false },
+    HostFunctionSpec { name: "mol_name", category: "inspect", signature: "mol_name() -> string", summary: "Current molecule display name.", mutates: false },
+    HostFunctionSpec { name: "mol_info", category: "inspect", signature: "mol_info() -> map", summary: "Name, formula, weight, atom/bond counts and element list.", mutates: false },
+    HostFunctionSpec { name: "list_presets", category: "inspect", signature: "list_presets() -> array", summary: "List available built-in molecular preset IDs.", mutates: false },
+    HostFunctionSpec { name: "load_preset", category: "build", signature: "load_preset(id: string) -> map", summary: "Replace the active molecule with a built-in preset and return its summary.", mutates: true },
+    HostFunctionSpec { name: "formula", category: "inspect", signature: "formula() -> string", summary: "Molecular formula (Hill-like ordering).", mutates: false },
+    HostFunctionSpec { name: "molecular_weight", category: "inspect", signature: "molecular_weight() -> float", summary: "Molecular weight in g/mol.", mutates: false },
+    HostFunctionSpec { name: "geometry_shape", category: "geometry", signature: "geometry_shape() -> string", summary: "Coarse 3D geometry shape classification.", mutates: false },
+    HostFunctionSpec { name: "planarity", category: "geometry", signature: "planarity() -> map", summary: "Planarity metrics (MPP / RMSD from best-fit plane).", mutates: false },
+    HostFunctionSpec { name: "spin_state", category: "inspect", signature: "spin_state() -> map", summary: "Charge, multiplicity and spin label.", mutates: false },
+    HostFunctionSpec { name: "lint", category: "inspect", signature: "lint() -> map", summary: "Chemistry/style lint report.", mutates: false },
+    HostFunctionSpec { name: "validate_chemistry", category: "inspect", signature: "validate_chemistry() -> map", summary: "Chemical validity report (valences etc.).", mutates: false },
+    HostFunctionSpec { name: "perceive_aromaticity", category: "edit", signature: "perceive_aromaticity() -> map", summary: "Perceive aromatic rings and update the active molecule.", mutates: true },
+    HostFunctionSpec { name: "stereocenters", category: "inspect", signature: "stereocenters() -> array", summary: "List detected stereocenters.", mutates: false },
+    HostFunctionSpec { name: "check_2d_3d_sync", category: "inspect", signature: "check_2d_3d_sync() -> map", summary: "2D/3D geometry consistency report.", mutates: false },
+    HostFunctionSpec { name: "infer_bonds", category: "edit", signature: "infer_bonds() -> int", summary: "Infer bonds from 3D coordinates; returns the new bond count.", mutates: true },
+    HostFunctionSpec { name: "ring_count", category: "inspect", signature: "ring_count() -> int", summary: "Number of rings (SSSR) in the molecule.", mutates: false },
+    HostFunctionSpec { name: "torsions", category: "geometry", signature: "torsions() -> map", summary: "Torsion angles report.", mutates: false },
+    HostFunctionSpec { name: "declash_2d", category: "edit", signature: "declash_2d(max_passes: int) -> map", summary: "Run 2D declash layout and return the layout report.", mutates: true },
+    HostFunctionSpec { name: "import_xyz", category: "build", signature: "import_xyz(text: string, name: string) -> map", summary: "Import a molecule from XYZ text.", mutates: true },
+    HostFunctionSpec { name: "import_mol", category: "build", signature: "import_mol(text: string, name: string) -> map", summary: "Import a molecule from V2000 MOL/SDF text.", mutates: true },
+    HostFunctionSpec { name: "import_pdb", category: "build", signature: "import_pdb(text: string, name: string) -> map", summary: "Import a molecule from PDB text.", mutates: true },
+    HostFunctionSpec { name: "import_cdxml", category: "build", signature: "import_cdxml(xml: string, name: string) -> map", summary: "Import a molecule from CDXML text.", mutates: true },
+    HostFunctionSpec { name: "export_xyz", category: "export", signature: "export_xyz() -> string", summary: "Serialize the molecule as XYZ text.", mutates: false },
+    HostFunctionSpec { name: "export_mol", category: "export", signature: "export_mol() -> string", summary: "Serialize the molecule as V2000 MOL text.", mutates: false },
+    HostFunctionSpec { name: "export_pdb", category: "export", signature: "export_pdb() -> string", summary: "Serialize the molecule as PDB text.", mutates: false },
+    HostFunctionSpec { name: "export_mol2", category: "export", signature: "export_mol2() -> string", summary: "Serialize the molecule as MOL2 text.", mutates: false },
+    HostFunctionSpec { name: "export_poscar", category: "export", signature: "export_poscar() -> string", summary: "Serialize the molecule as POSCAR/VASP text.", mutates: false },
+    HostFunctionSpec { name: "export_cdxml", category: "export", signature: "export_cdxml() -> string", summary: "Serialize the molecule as CDXML text.", mutates: false },
+    HostFunctionSpec { name: "export_gjf", category: "qc", signature: "export_gjf(method: string, basis: string, charge: int, mult: int, optimize: bool) -> string", summary: "Generate a Gaussian input file (.gjf).", mutates: false },
+    HostFunctionSpec { name: "export_orca", category: "qc", signature: "export_orca(method: string, basis: string, charge: int, mult: int, optimize: bool) -> string", summary: "Generate an ORCA input file.", mutates: false },
+    HostFunctionSpec { name: "export_xtb", category: "qc", signature: "export_xtb(method: string, charge: int, mult: int) -> string", summary: "Generate an xTB input file.", mutates: false },
 ];
+
+/// Returns the full structured host-function catalogue (single source of truth).
+pub fn host_api_catalog() -> Vec<HostFunctionSpec> {
+    HOST_API_CATALOG.to_vec()
+}
+
+/// Returns the registered host-function names in catalogue order.
+pub fn host_function_names() -> Vec<&'static str> {
+    HOST_API_CATALOG.iter().map(|spec| spec.name).collect()
+}
 
 #[derive(Debug)]
 pub struct EvalOutcome {
@@ -482,8 +512,8 @@ pub fn eval_mol_script(
                 EvalAltResult::ErrorFunctionNotFound(_, _) => (
                     "EVAL_UNKNOWN_HOST_FN",
                     format!(
-                        "Use only documented host functions (see molforge_doctor -> mcp.code_mode.host_functions): {}.",
-                        HOST_FUNCTIONS.join(", ")
+                        "Use only documented host functions (see molforge_doctor -> code_mode_catalog): {}.",
+                        host_function_names().join(", ")
                     ),
                 ),
                 _ => (
@@ -584,5 +614,55 @@ mod tests {
         assert_eq!(out.value["has_planarity"], true);
         assert_eq!(out.value["has_validation"], true);
         assert_eq!(out.value["has_aromaticity"], true);
+    }
+
+    #[test]
+    fn host_catalog_is_complete_unique_and_well_formed() {
+        let catalog = host_api_catalog();
+        assert_eq!(catalog.len(), 33, "expected exactly 33 host functions");
+
+        let allowed: &[&str] = &["inspect", "build", "edit", "geometry", "export", "qc"];
+        let mut names = std::collections::HashSet::new();
+        for spec in &catalog {
+            assert!(!spec.name.is_empty(), "name must be non-empty");
+            assert!(
+                names.insert(spec.name),
+                "duplicate host function name: {}",
+                spec.name
+            );
+            assert!(
+                allowed.contains(&spec.category),
+                "unexpected category '{}' for {}",
+                spec.category,
+                spec.name
+            );
+            assert!(!spec.signature.is_empty(), "signature must be non-empty for {}", spec.name);
+            assert!(!spec.summary.is_empty(), "summary must be non-empty for {}", spec.name);
+            assert!(
+                spec.signature.starts_with(spec.name),
+                "signature '{}' must start with its function name",
+                spec.signature
+            );
+        }
+
+        // Mutating functions must be flagged, read-only functions must not.
+        let mutating: &[&str] = &[
+            "load_preset",
+            "perceive_aromaticity",
+            "infer_bonds",
+            "declash_2d",
+            "import_xyz",
+            "import_mol",
+            "import_pdb",
+            "import_cdxml",
+        ];
+        for spec in &catalog {
+            let expected = mutating.contains(&spec.name);
+            assert_eq!(
+                spec.mutates, expected,
+                "mutates flag mismatch for {}",
+                spec.name
+            );
+        }
     }
 }

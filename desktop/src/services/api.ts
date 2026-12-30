@@ -41,6 +41,14 @@ import type {
   XlsxExportStats,
 } from "../types/studio";
 
+export interface HostFunctionSpec {
+  name: string;
+  category: string;
+  signature: string;
+  summary: string;
+  mutates: boolean;
+}
+
 export function resolveApiBase(): string {
   if (typeof window === "undefined") return "http://127.0.0.1:18765";
   if (window.location.protocol === "file:" || window.molforgeDesktop?.isElectron) {
@@ -912,6 +920,27 @@ export const molApi = {
       method: "POST",
       body: JSON.stringify({ script, max_operations }),
     }),
+  getAiDoctor: () =>
+    requestJson<{
+      name: string;
+      version: string;
+      build: { git_head: string; target: string; profile: string; rustc: string };
+      mcp: {
+        protocols: string[];
+        framing: string[];
+        code_mode: {
+          tool: string;
+          engine: string;
+          default_max_operations: number;
+          hard_max_operations: number;
+          host_function_count: number;
+          host_functions: string[];
+        };
+      };
+      engines: unknown[];
+      code_mode_catalog?: HostFunctionSpec[];
+    }>("/api/ai/doctor"),
+  // Backwards-compatible alias of `getAiDoctor` (older callers).
   fetchDoctor: () =>
     requestJson<{
       name: string;
@@ -930,6 +959,7 @@ export const molApi = {
         };
       };
       engines: unknown[];
+      code_mode_catalog?: HostFunctionSpec[];
     }>("/api/ai/doctor"),
   computeReorganizationEnergy: (params: {
     carrier?: "hole" | "electron";

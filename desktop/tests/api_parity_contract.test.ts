@@ -4,7 +4,7 @@ import path from "node:path";
 
 function readServerRouteSources(): string {
   const srcDir = path.resolve(__dirname, "../../molforge-core/crates/molforge-server/src");
-  const files: string[] = [path.join(srcDir, "main.rs")];
+  const files: string[] = [path.join(srcDir, "main.rs"), path.join(srcDir, "lib.rs")];
   const routesDir = path.join(srcDir, "routes");
   if (fs.existsSync(routesDir)) {
     for (const entry of fs.readdirSync(routesDir)) {
@@ -74,5 +74,18 @@ describe("API Parity Contract Verification", () => {
     for (const route of criticalRoutes) {
       expect(serverSrc).toContain(`"${route}"`);
     }
+  });
+
+  it("ensures /api/ai/doctor exposes code_mode_catalog in both backend and frontend contracts", () => {
+    const serverSrc = readServerRouteSources();
+
+    // Backend single source of truth serializes the 33-fn catalogue.
+    expect(serverSrc).toContain("code_mode_catalog");
+    expect(serverSrc).toContain("host_api_catalog");
+
+    const apiTsPath = path.resolve(__dirname, "../src/services/api.ts");
+    const apiTsContent = fs.readFileSync(apiTsPath, "utf-8");
+    expect(apiTsContent).toContain("code_mode_catalog");
+    expect(apiTsContent).toContain("HostFunctionSpec");
   });
 });

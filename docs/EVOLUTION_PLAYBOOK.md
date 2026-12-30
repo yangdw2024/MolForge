@@ -73,3 +73,50 @@
 2. **Electron E2E 冒烟闭环**：把 `npm run test:e2e`（Playwright/Electron）纳入门禁，覆盖「启动 → 建分子 → 2D/3D 同步 → 导出」主链路，防止前端回归。
 3. **CalChem/OPV 全链路强化**：完善 `opv.qc_couplings.v1` → `dynamol.run_bundle.v1` → `molnova.scene.v1` 的跨仓契约真实样本闭环与 SHA-256 溯源校验。
 4. **Rhai Code Mode 目录化**：为 33 个宿主函数补齐安全模糊测试（畸形脚本/超深表达式/超长字符串），与 Rust 侧畸形输入套件对齐。
+
+---
+
+## 5. Sprint 2 记录（v0.25.0 → v0.26.0）
+
+### 5.1 诊断（Sprint 起点问题清单）
+
+1. **目录缺乏单一事实源**：33 个 Rhai 宿主函数只有一份 `HOST_FUNCTIONS` 名字列表，与注册代码、文档、前端分散，目录与实现可静默漂移，前端也无法动态发现可用函数。
+2. **沙箱/MCP 护栏缺少对抗回归**：燃料/深度/串长/数组上限、畸形输入抗崩溃、MCP 双帧与协议版本协商没有专门的集成测试套件，只能靠零散的单测覆盖。
+3. **`molforge-server` 仅为二进制 crate**：`host_api_catalog()`、MCP 协议等公共逻辑无法被集成测试进程内调用，只能靠子进程黑盒验证（脆弱、慢、难断言）。
+4. **`sync_versions.py` 只读不写**：版本升级需手工改 5 份清单 + `Cargo.lock` + `package-lock.json`，易漏改。
+
+### 5.2 变更
+
+1. **单一事实源目录（eval_vm.rs）**：新增 `HostFunctionSpec { name, category, signature, summary, mutates }`、`HOST_API_CATALOG`（33 项）、`host_api_catalog()`、`host_function_names()`，删除 `HOST_FUNCTIONS` 常量；错误提示改指向 `code_mode_catalog`。
+2. **无破坏性暴露（lib.rs 的 `doctor_report()`）**：在保留全部既有字段的前提下追加顶层 `code_mode_catalog`（`host_api_catalog()` 序列化结果），同时覆盖 `--doctor` CLI 与 `GET /api/ai/doctor` HTTP。
+3. **库/二进制分层**：新增 `src/lib.rs`（pub `doctor_report` / `eval_vm` / `mcp` / `routes` / `security` / `state` / `cli`），`main.rs` 收窄为薄二进制壳；MCP 帧协议/会话/协议枚举提升为 pub 供集成测试进程内调用；顺手修复 lib 化后暴露的 `clippy::result_unit_err`（`validate_origin` 错误类型 `()`→`&'static str`）与 `clippy::new_without_default`（`McpSession` 补 `Default`）。
+4. **对抗安全回归（tests/eval_mcp_security_v026.rs，15 测）**：目录完整性 + 引擎可解析性、燃料/深度/串长/数组上限、语法诊断含 `line`、畸形输入（未知 preset / 非法导入 / 非法元素符号 / NaN/Inf 坐标 / 空分子 / 越界数值钳制）、MCP 双帧 + 三版本协商 + 未知方法拒绝 + 非法 JSON-RPC（`-32700` 子进程验证）、HTTP `/api/ai/doctor` 契约。
+5. **前端闭环（desktop）**：`api.ts` 增 `HostFunctionSpec` 与 `getAiDoctor()`（`code_mode_catalog?`，保留 `fetchDoctor` 别名）；`CodeModeConsole.tsx` 挂载异步拉取目录、可折叠 "API Catalog" 面板（关键词/分类筛选 + 点击插入模板）、`Ctrl+Enter`/`Cmd+Enter` 运行、清空输出；扩充 `code_mode_console.test.tsx`（5 测）与 `api_parity_contract.test.ts`（3 测）。
+6. **版本同步器升级**：`sync_versions.py` 支持可写（5 清单 + `Cargo.lock` + `package-lock.json`），统一至 `0.26.0`，并追加 CHANGELOG、更新 README/README_ZH。
+
+### 5.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.26.0）** |
+| Rust 全量测试 | `cargo test --workspace` | **全绿（95 tests，含 15 个新安全测试）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **26/26 通过** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 458.75 kB（无 >500 kB 告警）** |
+
+### 5.4 学到的工程模式
+
+1. **目录即文档、序列化即暴露**：`HOST_API_CATALOG` 是唯一事实源，`doctor_report()` 只做序列化，前端/测试/CLI 共用一份，杜绝"文档与注册漂移"。
+2. **库/二进制分层使集成测试白盒化**：MCP 帧协议与沙箱护栏改为进程内断言（快、确定、可精确断言），仅保留 1 个 `-32700` 子进程端到端冒烟。
+3. **护栏测试必须用真实触发器**：Rhai 无 `mut` 关键字、无字符串 `*` 重复算子——先探测真实错误码再写断言，避免把"语法错误"误判成"深度/长度上限"。
+4. **lib 化是 clippy 激活的预期成本**：公共 API 化会激活二进制 crate 时代被隐藏的 `result_unit_err` / `new_without_default`，应一次性收口而非用 allow 掩盖。
+
+### 5.5 下一阶段候选里程碑（v0.27.0 高杠杆项）
+
+1. **3D WebGPU 渲染管线性能与真实样本基准**：大体系（数千原子/大轨迹）帧率、显存与数值稳定性可复现基准，替换手工目检。
+2. **Electron E2E 冒烟闭环**：把 `npm run test:e2e` 纳入门禁，覆盖"启动→建分子→2D/3D 同步→导出"主链路。
+3. **CalChem/OPV 跨仓契约真实样本闭环**：`opv.qc_couplings.v1 → dynamol.run_bundle.v1 → molnova.scene.v1` 真实样本 + SHA-256 溯源校验。
+4. **签名驱动的参数化目录表单**：前端依据 `signature` 生成带参数输入的调用表单，替代裸文本模板插入。

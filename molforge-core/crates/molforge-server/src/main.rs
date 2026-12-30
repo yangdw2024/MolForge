@@ -1,59 +1,22 @@
-//! MolForge Studio Native Rust HTTP + Binary `MOLF` Core Server.
+//! MolForge Studio Native Rust HTTP + Binary `MOLF` Core Server (binary entry).
 //!
 //! Runs standalone on `127.0.0.1:18765` (configurable via `MOLFORGE_PORT`)
-//! with ZERO mandatory Python dependency.
+//! with ZERO mandatory Python dependency. All business logic lives in the
+//! `molforge_server` library crate (`src/lib.rs`); this file only owns the
+//! process entry point, CLI flag dispatch and the tiny-http request loop.
 
-#[macro_use]
-mod state;
-mod cli;
-mod eval_vm;
-mod mcp;
-mod routes;
-mod security;
-
-pub mod build_info {
-    include!(concat!(env!("OUT_DIR"), "/build_info.rs"));
-}
-
-use security::{
+use molforge_server::routes;
+use molforge_server::security::{
     constant_time_eq, cors_headers, generate_auth_token, header_value, is_allowed_host,
     validate_origin,
 };
-use state::{err_response, AppState, HttpResponse};
+use molforge_server::state::{err_response, AppState, HttpResponse};
 use std::sync::{Arc, Mutex};
 use tiny_http::{Method, Request, Response, StatusCode};
 
-pub fn doctor_report() -> serde_json::Value {
-    let engines =
-        molforge_core::engines::probe_all(&molforge_core::engines::EnginePaths::default(), None);
-    serde_json::json!({
-        "name": "molforge-studio",
-        "version": env!("CARGO_PKG_VERSION"),
-        "build": {
-            "git_head": build_info::BUILD_GIT_HEAD,
-            "target": build_info::BUILD_TARGET,
-            "profile": build_info::BUILD_PROFILE,
-            "rustc": build_info::BUILD_RUSTC
-        },
-        "mcp": {
-            "protocols": ["2024-11-05", "2025-06-18", "2025-11-25"],
-            "framing": ["newline-jsonrpc", "content-length"],
-            "code_mode": {
-                "tool": "molforge_eval",
-                "engine": "rhai",
-                "default_max_operations": eval_vm::DEFAULT_MAX_OPERATIONS,
-                "hard_max_operations": eval_vm::HARD_MAX_OPERATIONS,
-                "host_function_count": eval_vm::HOST_FUNCTIONS.len(),
-                "host_functions": eval_vm::HOST_FUNCTIONS
-            }
-        },
-        "engines": engines
-    })
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(code) = cli::try_handle_cli(&args) {
+    if let Some(code) = molforge_server::cli::try_handle_cli(&args) {
         std::process::exit(code);
     }
 
@@ -64,7 +27,7 @@ fn main() {
                 return;
             }
             "--doctor" => {
-                let report = doctor_report();
+                let report = molforge_server::doctor_report();
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string())
@@ -72,7 +35,7 @@ fn main() {
                 return;
             }
             "--mcp" => {
-                mcp::run_stdio_mcp();
+                molforge_server::mcp::run_stdio_mcp();
                 return;
             }
             "--help" | "-h" => {
@@ -134,7 +97,7 @@ fn handle_request(req: &mut Request, state: &Arc<Mutex<AppState>>) -> HttpRespon
 
     let allowed_origin = match validate_origin(header_value(req, "Origin"), bound_port) {
         Ok(orig) => orig,
-        Err(()) => return err_response(403, "forbidden origin"),
+        Err(msg) => return err_response(403, msg),
     };
 
     if *req.method() == Method::Options {

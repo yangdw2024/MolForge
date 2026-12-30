@@ -2,6 +2,14 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.26.0 (2026-12-30)
+
+- **Rhai Code Mode 33-Function Single-Source Catalogue**: Introduced `HostFunctionSpec { name, category, signature, summary, mutates }` and `host_api_catalog()` in `eval_vm.rs` as the single source of truth for all 33 registered Rhai host functions, and exposed the serialized `code_mode_catalog` field (non-destructively, alongside the existing `host_functions`) in both `GET /api/ai/doctor` and `molforge-server --doctor`.
+- **Zero-Panic Sandbox / MCP Security Regression Suite**: Added `tests/eval_mcp_security_v026.rs` covering the 33-entry catalogue completeness & engine resolvability, Rhai resource guards (operation fuel, expression/call depth, string/array length, structured syntax diagnostics), malformed host-function inputs (unknown preset, invalid imports, illegal element symbols, NaN/Inf coordinates, empty molecules, out-of-range numeric clamping), MCP dual framing + protocol negotiation + unknown-method rejection, and the HTTP `/api/ai/doctor` contract.
+- **Testable Library Crate**: Split `molforge-server` into a `lib.rs` (public `doctor_report`, `eval_vm`, `mcp` API) plus a thin `main.rs` binary shell, so the catalogue, sandbox and MCP wire protocol are directly exercisable by integration tests.
+- **Interactive Code Mode Catalog (Desktop)**: Added a live, collapsible "API Catalog" panel to `CodeModeConsole` that loads `code_mode_catalog` from `/api/ai/doctor` (graceful offline degradation), supports keyword/category filtering and click-to-insert call templates, plus `Ctrl+Enter`/`Cmd+Enter` run and a clear-output button; typed `getAiDoctor()` (with `HostFunctionSpec[]`) in `api.ts`.
+- **Version Synchronizer Upgrade**: Extended `scripts/ci/sync_versions.py` to actually write a target version across the 5 manifests plus `Cargo.lock` and `package-lock.json` (previously check-only).
+
 ## v0.25.0 (2026-12-30)
 
 - **Repository Governance Cleanup**: Removed 5 stale root-level PyQt6/PyInstaller launcher artifacts (`build_portable_exe.bat`, `molforge_bridge.spec`, `molforge_standalone.spec`, `run_molforge.bat`, `start_molforge_silent.vbs`), refreshed README/Tutorial legacy pointers to the current Rust + Electron build, and generalized `.gitignore` scratch-dir guards (`_audit_*/`, `_repair_*/`, `_smoke_*/`).

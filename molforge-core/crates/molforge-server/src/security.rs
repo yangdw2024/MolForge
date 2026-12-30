@@ -55,7 +55,7 @@ pub fn is_allowed_host(host: Option<&str>, bound_port: u16) -> bool {
     false
 }
 
-pub fn validate_origin(origin: Option<&str>, bound_port: u16) -> Result<Option<String>, ()> {
+pub fn validate_origin(origin: Option<&str>, bound_port: u16) -> Result<Option<String>, &'static str> {
     let Some(raw) = origin else {
         return Ok(None);
     };
@@ -69,7 +69,7 @@ pub fn validate_origin(origin: Option<&str>, bound_port: u16) -> Result<Option<S
     if allowed.iter().any(|a| lower == *a) {
         Ok(Some(raw.to_string()))
     } else {
-        Err(())
+        Err("forbidden origin")
     }
 }
 

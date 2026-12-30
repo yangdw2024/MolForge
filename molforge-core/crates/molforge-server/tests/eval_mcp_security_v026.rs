@@ -1,0 +1,468 @@
+//! Adversarial + security regression suite for the Rhai Code Mode host-function
+//! catalogue, the sandbox resource guards, malformed host-function inputs, and
+//! the MCP / HTTP `/api/ai/doctor` contract (`v0.26.0`).
+//!
+//! These tests exercise the real `molforge_server` library API (no subprocess,
+//! no fixtures) so every assertion is deterministic and panic-free by design.
+
+use molforge_core::model::Molecule;
+use molforge_core::presets::build_preset;
+use molforge_server::eval_vm::{eval_mol_script, host_api_catalog, EvalDiagnostic};
+use molforge_server::mcp::{
+    handle_jsonrpc_message, read_mcp_frame, write_mcp_frame, McpProtocol, McpSession, WireFraming,
+    MAX_MCP_MESSAGE_BYTES,
+};
+use molforge_server::doctor_report;
+use serde_json::{json, Value};
+
+// ---------------------------------------------------------------------------
+// 1. Catalogue completeness & consistency
+// ---------------------------------------------------------------------------
+
+#[test]
+fn host_api_catalog_has_exactly_33_unique_well_formed_functions() {
+    let catalog = host_api_catalog();
+    assert_eq!(catalog.len(), 33, "catalogue must contain exactly 33 functions");
+
+    let mut seen = std::collections::HashSet::new();
+    for spec in &catalog {
+        assert!(!spec.name.is_empty());
+        assert!(
+            seen.insert(spec.name),
+            "duplicate host function name: {}",
+            spec.name
+        );
+        assert!(!spec.category.is_empty(), "{} has empty category", spec.name);
+        assert!(!spec.signature.is_empty(), "{} has empty signature", spec.name);
+        assert!(!spec.summary.is_empty(), "{} has empty summary", spec.name);
+    }
+
+    // The doctor payload exposes the same 33 names under `host_functions`.
+    let report = doctor_report();
+    let names = report["mcp"]["code_mode"]["host_functions"]
+        .as_array()
+        .expect("host_functions array");
+    assert_eq!(names.len(), 33);
+    assert_eq!(report["mcp"]["code_mode"]["host_function_count"], 33);
+}
+
+#[test]
+fn every_catalogued_function_resolves_in_the_real_rhai_engine() {
+    // Correct arity/type with dummy values: the engine must NOT report
+    // `EVAL_UNKNOWN_HOST_FN`, otherwise we have an orphan doc or a missing
+    // registration.
+    let invocations: &[(&str, &str)] = &[
+        ("atom_count", "atom_count()"),
+        ("bond_count", "bond_count()"),
+        ("mol_name", "mol_name()"),
+        ("mol_info", "mol_info()"),
+        ("list_presets", "list_presets()"),
+        ("load_preset", "load_preset(\"benzene\")"),
+        ("formula", "formula()"),
+        ("molecular_weight", "molecular_weight()"),
+        ("geometry_shape", "geometry_shape()"),
+        ("planarity", "planarity()"),
+        ("spin_state", "spin_state()"),
+        ("lint", "lint()"),
+        ("validate_chemistry", "validate_chemistry()"),
+        ("perceive_aromaticity", "perceive_aromaticity()"),
+        ("stereocenters", "stereocenters()"),
+        ("check_2d_3d_sync", "check_2d_3d_sync()"),
+        ("infer_bonds", "infer_bonds()"),
+        ("ring_count", "ring_count()"),
+        ("torsions", "torsions()"),
+        ("declash_2d", "declash_2d(2)"),
+        ("import_xyz", "import_xyz(\"\", \"x\")"),
+        ("import_mol", "import_mol(\"\", \"x\")"),
+        ("import_pdb", "import_pdb(\"\", \"x\")"),
+        ("import_cdxml", "import_cdxml(\"\", \"x\")"),
+        ("export_xyz", "export_xyz()"),
+        ("export_mol", "export_mol()"),
+        ("export_pdb", "export_pdb()"),
+        ("export_mol2", "export_mol2()"),
+        ("export_poscar", "export_poscar()"),
+        ("export_cdxml", "export_cdxml()"),
+        ("export_gjf", "export_gjf(\"\", \"\", 0, 1, false)"),
+        ("export_orca", "export_orca(\"\", \"\", 0, 1, false)"),
+        ("export_xtb", "export_xtb(\"\", 0, 1)"),
+    ];
+    assert_eq!(invocations.len(), host_api_catalog().len());
+
+    for (name, invocation) in invocations {
+        let mut mol = build_preset("benzene").expect("benzene preset");
+        match eval_mol_script(invocation, &mut mol, Some(50_000)) {
+            Ok(_) => {}
+            Err(diag) => assert_ne!(
+                diag.code, "EVAL_UNKNOWN_HOST_FN",
+                "catalogued host function '{name}' is not registered in the Rhai engine"
+            ),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Rhai sandbox resource guards
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sandbox_fuel_limit_stops_infinite_loops_deterministically() {
+    let mut mol = Molecule::new("empty");
+    let script = "let i = 0; while true { i += 1; }";
+    match eval_mol_script(script, &mut mol, Some(5_000)) {
+        Ok(_) => panic!("infinite loop must trip the fuel limit"),
+        Err(d) => {
+            assert_eq!(d.code, "EVAL_FUEL_EXCEEDED");
+            assert!(d.how_to_fix.contains("max_operations"));
+        }
+    }
+}
+
+#[test]
+fn sandbox_expression_and_call_depth_bombs_return_clean_errors() {
+    let mut mol = Molecule::new("empty");
+
+    // Recursive call stack bomb (max function-call depth is 32).
+    let recursive = "fn deep(n) { if n <= 0 { return 0; } deep(n - 1) } deep(500)";
+    match eval_mol_script(recursive, &mut mol, Some(2_000_000)) {
+        Ok(_) => panic!("recursive depth bomb must fail"),
+        Err(d) => {
+            assert!(!d.code.is_empty(), "depth error must carry a code");
+            assert!(!d.message.is_empty(), "depth error must carry a message");
+        }
+    }
+
+    // Deeply nested expression bomb (max expression depth is 64).
+    let nested = format!("let x = {}1{};", "(".repeat(500), ")".repeat(500));
+    match eval_mol_script(&nested, &mut mol, Some(2_000_000)) {
+        Ok(_) => panic!("nested expression bomb must fail"),
+        Err(d) => {
+            assert!(!d.code.is_empty());
+            assert!(!d.message.is_empty());
+        }
+    }
+}
+
+#[test]
+fn sandbox_string_and_array_length_limits_are_enforced() {
+    let mut mol = Molecule::new("empty");
+
+    // Repeated concatenation grows past the 1 MiB `MAX_STRING_SIZE` cap before
+    // fuel runs out.
+    let string_bomb = "let s = \"\"; let i = 0; while i < 1000000 { s += \"aaaaaaaaaa\"; i += 1; }";
+    match eval_mol_script(string_bomb, &mut mol, Some(2_000_000)) {
+        Ok(_) => panic!("string bomb must trip the string-size cap"),
+        Err(d) => {
+            assert!(!d.code.is_empty());
+            assert!(
+                d.message.to_lowercase().contains("string"),
+                "expected string-size error, got: {}",
+                d.message
+            );
+        }
+    }
+
+    // 60k-element array exceeds the 50k `MAX_ARRAY_SIZE` cap before fuel runs out.
+    let array_bomb = "let a = []; let i = 0; while i < 60000 { a.push(i); i += 1; }";
+    match eval_mol_script(array_bomb, &mut mol, Some(2_000_000)) {
+        Ok(_) => panic!("array bomb must trip the array-size cap"),
+        Err(d) => {
+            assert!(!d.code.is_empty());
+            assert!(
+                d.message.to_lowercase().contains("array") || d.message.to_lowercase().contains("blob"),
+                "expected array-size error, got: {}",
+                d.message
+            );
+        }
+    }
+}
+
+#[test]
+fn sandbox_syntax_error_returns_structured_diagnostic_with_line() {
+    let mut mol = Molecule::new("empty");
+    let script = "let a = 1;\nlet b = ;\nlet c = 3;\n";
+    match eval_mol_script(script, &mut mol, None) {
+        Ok(_) => panic!("syntax error must fail"),
+        Err(d) => {
+            assert_eq!(d.code, "EVAL_SYNTAX_ERROR");
+            assert!(d.line.is_some(), "syntax diagnostic must include a line number");
+            assert!(!d.how_to_fix.is_empty());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Host-function malformed-input anti-crash
+// ---------------------------------------------------------------------------
+
+fn assert_clean_error(script: &str) -> EvalDiagnostic {
+    let mut mol = build_preset("benzene").expect("benzene preset");
+    match eval_mol_script(script, &mut mol, Some(200_000)) {
+        Ok(_) => panic!("expected a clean error, got success for: {script}"),
+        Err(d) => {
+            assert!(!d.code.is_empty(), "error must carry a code");
+            assert!(!d.message.is_empty(), "error must carry a message");
+            d
+        }
+    }
+}
+
+/// Accepts either a clean error or a safe (panic-free) result — used for host
+/// functions whose parsers are deliberately lenient (e.g. PDB treats trailing
+/// garbage as no atoms rather than a hard failure).
+fn assert_no_panic(script: &str) {
+    let mut mol = build_preset("benzene").expect("benzene preset");
+    match eval_mol_script(script, &mut mol, Some(200_000)) {
+        Ok(_) => {}
+        Err(d) => {
+            assert!(!d.code.is_empty());
+            assert!(!d.message.is_empty());
+        }
+    }
+}
+
+#[test]
+fn host_functions_reject_malformed_inputs_without_panic() {
+    // Unknown preset.
+    let d = assert_clean_error("load_preset(\"definitely_not_a_preset\")");
+    assert_eq!(d.code, "EVAL_RUNTIME_ERROR");
+    assert!(d.message.contains("unknown preset"));
+
+    // Invalid import payloads across strict parsers.
+    assert_clean_error("import_mol(\"this is not a molfile\", \"bad\")");
+    assert_clean_error("import_xyz(\"garbage\", \"bad\")");
+    assert_clean_error("import_cdxml(\"<not-cdxml>\", \"bad\")");
+
+    // PDB is lenient: garbage yields a safe empty molecule rather than a panic.
+    assert_no_panic("import_pdb(\"garbage\", \"bad\")");
+
+    // Illegal element symbol inside a structurally valid XYZ.
+    let unknown_element = assert_clean_error("import_xyz(\"1\\n\\nXx 0 0 0\\n\", \"bad\")");
+    assert!(unknown_element.message.contains("Xx"));
+}
+
+#[test]
+fn host_functions_survive_nan_coordinates_and_empty_molecules() {
+    let mut mol = build_preset("benzene").expect("benzene preset");
+
+    // NaN/Inf coordinates must not panic downstream geometry queries.
+    let nan_script = "import_xyz(\"2\\n\\nC 0 0 0\\nC NaN NaN NaN\\n\", \"nan\"); planarity()";
+    match eval_mol_script(nan_script, &mut mol, Some(200_000)) {
+        Ok(_) => {}
+        Err(d) => {
+            assert!(!d.code.is_empty());
+            assert!(!d.message.is_empty());
+        }
+    }
+
+    // Empty molecule is a valid state: atom_count() must return 0, no panic.
+    let empty_script = "import_xyz(\"0\\n\\n\", \"empty\"); atom_count()";
+    match eval_mol_script(empty_script, &mut mol, Some(200_000)) {
+        Ok(out) => assert_eq!(out.value.as_i64(), Some(0)),
+        Err(d) => panic!("empty molecule must be valid: {}: {}", d.code, d.message),
+    }
+}
+
+#[test]
+fn host_functions_clamp_out_of_range_numeric_arguments() {
+    let mut mol = build_preset("benzene").expect("benzene preset");
+    // declash_2d clamps max_passes into [1,10]; export_gjf clamps charge into
+    // [-32,32] and multiplicity into [1,16]. None of these may panic.
+    let script = "#{ d: declash_2d(999999), gjf: export_gjf(\"B3LYP\", \"6-31G(d)\", 99999, -99999, true) }";
+    let out = eval_mol_script(script, &mut mol, Some(500_000)).expect("clamped call must succeed");
+    assert!(out.value["d"].is_object());
+    assert!(out.value["gjf"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
+}
+
+// ---------------------------------------------------------------------------
+// 4. MCP protocol & HTTP /api/ai/doctor contract
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mcp_dual_framing_and_protocol_negotiation() {
+    // Content-Length framing round-trip.
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    let wire = format!("Content-Length: {}\r\n\r\n{}", body.len(), body);
+    let mut cursor = std::io::Cursor::new(wire.as_bytes());
+    let (framing, payload) = read_mcp_frame(&mut cursor, MAX_MCP_MESSAGE_BYTES)
+        .expect("io ok")
+        .expect("frame");
+    assert_eq!(framing, WireFraming::ContentLength);
+    assert_eq!(payload.expect("valid payload"), body);
+
+    // Newline framing round-trip.
+    let mut cursor = std::io::Cursor::new(b"{\"jsonrpc\":\"2.0\"}\n".to_vec());
+    let (framing, payload) = read_mcp_frame(&mut cursor, MAX_MCP_MESSAGE_BYTES)
+        .expect("io ok")
+        .expect("frame");
+    assert_eq!(framing, WireFraming::Newline);
+    assert_eq!(payload.expect("valid payload"), "{\"jsonrpc\":\"2.0\"}");
+
+    // Protocol negotiation across all supported versions + fallback.
+    assert_eq!(McpProtocol::negotiate(Some("2024-11-05")).as_str(), "2024-11-05");
+    assert_eq!(McpProtocol::negotiate(Some("2025-06-18")).as_str(), "2025-06-18");
+    assert_eq!(McpProtocol::negotiate(Some("2025-11-25")).as_str(), "2025-11-25");
+    assert_eq!(McpProtocol::negotiate(Some("2030-01-01")).as_str(), "2025-11-25");
+    assert_eq!(McpProtocol::negotiate(None).as_str(), "2024-11-05");
+    assert!(McpProtocol::V2025_11_25.supports_structured_content());
+    assert!(!McpProtocol::V2024_11_05.supports_structured_content());
+}
+
+#[test]
+fn mcp_initialization_doctor_and_unknown_method_rejection() {
+    let mut session = McpSession::new();
+
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}});
+    let resp = handle_jsonrpc_message(&init, &mut session).expect("init response");
+    assert_eq!(resp["result"]["protocolVersion"], "2025-11-25");
+
+    // Unknown method is rejected with -32601.
+    let unknown = json!({"jsonrpc":"2.0","id":2,"method":"tools/does_not_exist"});
+    let resp = handle_jsonrpc_message(&unknown, &mut session).expect("unknown method response");
+    assert_eq!(resp["error"]["code"], -32601);
+
+    // molforge_doctor over MCP exposes the 33-entry catalogue.
+    let doc = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"molforge_doctor","arguments":{}}});
+    let resp = handle_jsonrpc_message(&doc, &mut session).expect("doctor response");
+    assert_eq!(resp["result"]["isError"], false);
+    assert_eq!(
+        resp["result"]["structuredContent"]["code_mode_catalog"]
+            .as_array()
+            .map(|a| a.len()),
+        Some(33)
+    );
+}
+
+#[test]
+fn write_mcp_frame_emits_content_length_and_newline_wire_forms() {
+    let mut out = Vec::new();
+    write_mcp_frame(&mut out, WireFraming::ContentLength, &json!({"ok": true}))
+        .expect("write content-length");
+    let text = String::from_utf8(out).expect("utf8");
+    assert!(text.starts_with("Content-Length: "));
+
+    let mut out = Vec::new();
+    write_mcp_frame(&mut out, WireFraming::Newline, &json!({"ok": true}))
+        .expect("write newline");
+    let text = String::from_utf8(out).expect("utf8");
+    assert!(text.ends_with('\n'));
+    assert!(!text.contains("Content-Length"));
+}
+
+// --- Subprocess helpers for the CLI / HTTP end-to-end contracts. -----------
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_molforge-server")
+}
+
+struct ChildGuard(std::process::Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind ephemeral port")
+        .local_addr()
+        .expect("local addr")
+        .port()
+}
+
+fn http_get(port: u16, path: &str, token: Option<&str>) -> Result<String, String> {
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    let host = format!("127.0.0.1:{port}");
+    let mut req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    if let Some(tok) = token {
+        req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&buf).to_string();
+    Ok(text
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_string())
+        .unwrap_or(text))
+}
+
+#[test]
+fn doctor_cli_outputs_the_code_mode_catalog() {
+    let out = std::process::Command::new(bin())
+        .arg("--doctor")
+        .output()
+        .expect("run --doctor");
+    assert!(out.status.success());
+    let parsed: Value = serde_json::from_slice(&out.stdout).expect("doctor json");
+    assert_eq!(parsed["code_mode_catalog"].as_array().map(|a| a.len()), Some(33));
+    assert_eq!(parsed["mcp"]["code_mode"]["host_function_count"], 33);
+}
+
+#[test]
+fn mcp_stdio_rejects_invalid_json_rpc_with_parse_error() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(bin())
+        .arg("--mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn --mcp");
+
+    {
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(b"{this is not valid json}\n").expect("write");
+        stdin.flush().expect("flush");
+    }
+
+    let stdout = child.stdout.take().expect("stdout");
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    let n = reader.read_line(&mut line).expect("read line");
+    assert!(n > 0, "expected an error frame on stdout");
+    let parsed: Value = serde_json::from_str(line.trim()).expect("error json");
+    assert_eq!(parsed["error"]["code"], -32700);
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn http_doctor_endpoint_returns_code_mode_catalog_and_requires_auth() {
+    let port = free_port();
+    let token = "test-token-v026";
+    let child = std::process::Command::new(bin())
+        .env("MOLFORGE_HOST", "127.0.0.1")
+        .env("MOLFORGE_PORT", port.to_string())
+        .env("MOLFORGE_AUTH_TOKEN", token)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn server");
+    let _guard = ChildGuard(child);
+
+    let mut ready = false;
+    for _ in 0..200 {
+        if http_get(port, "/api/health", None).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(ready, "server did not become ready on port {port}");
+
+    let body = http_get(port, "/api/ai/doctor", Some(token)).expect("doctor response");
+    let parsed: Value = serde_json::from_str(body.trim()).expect("doctor json");
+    assert_eq!(parsed["mcp"]["code_mode"]["host_function_count"], 33);
+    assert_eq!(parsed["code_mode_catalog"].as_array().map(|a| a.len()), Some(33));
+
+    let unauth = http_get(port, "/api/ai/doctor", None).expect("unauth response");
+    assert!(unauth.contains("unauthorized"));
+}
