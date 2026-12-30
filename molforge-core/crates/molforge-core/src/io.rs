@@ -18,6 +18,11 @@ pub fn infer_bonds_spatial(mol: &mut Molecule) {
     const CELL_SIZE: f64 = 2.8;
     let mut grid: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::with_capacity(mol.atoms.len());
     for (idx, a) in mol.atoms.iter().enumerate() {
+        // Skip non-finite coordinates (NaN/±inf): they cannot form a meaningful
+        // bond and would otherwise collapse onto one cell or saturate i32 casts.
+        if !a.pos.iter().all(|v| v.is_finite()) {
+            continue;
+        }
         let key = (
             (a.pos[0] / CELL_SIZE).floor() as i32,
             (a.pos[1] / CELL_SIZE).floor() as i32,
@@ -28,6 +33,9 @@ pub fn infer_bonds_spatial(mol: &mut Molecule) {
 
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     for (idx, a) in mol.atoms.iter().enumerate() {
+        if !a.pos.iter().all(|v| v.is_finite()) {
+            continue;
+        }
         let gx = (a.pos[0] / CELL_SIZE).floor() as i32;
         let gy = (a.pos[1] / CELL_SIZE).floor() as i32;
         let gz = (a.pos[2] / CELL_SIZE).floor() as i32;
@@ -36,7 +44,14 @@ pub fn infer_bonds_spatial(mol: &mut Molecule) {
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    if let Some(bucket) = grid.get(&(gx + dx, gy + dy, gz + dz)) {
+                    // saturating_add guards finite-but-huge coordinates whose
+                    // f64->i32 cast saturates at i32::MAX (would overflow `gx + 1`).
+                    let key = (
+                        gx.saturating_add(dx),
+                        gy.saturating_add(dy),
+                        gz.saturating_add(dz),
+                    );
+                    if let Some(bucket) = grid.get(&key) {
                         for &jdx in bucket {
                             if jdx <= idx {
                                 continue;

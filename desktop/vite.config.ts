@@ -28,6 +28,32 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     target: "es2022",
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) {
+            return undefined;
+          }
+          // React runtime & state layer (react, react-dom/client, scheduler, react-is, zustand).
+          if (
+            id.includes("/react/") ||
+            id.includes("/react-dom/") ||
+            id.includes("/scheduler/") ||
+            id.includes("/react-is/") ||
+            id.includes("/zustand/")
+          ) {
+            return "react-vendor";
+          }
+          if (id.includes("/katex/")) {
+            return "katex";
+          }
+          if (id.includes("/lucide-react/")) {
+            return "lucide-react";
+          }
+          return undefined;
+        },
+      },
+    },
   },
   test: {
     environment: "jsdom",

@@ -2,9 +2,9 @@
 MolForge/
 _legacy_archive/
 _build_tmp/
-_audit_20261116/
-_repair_20261116/
-_smoke_20261116/
+_audit_*/
+_repair_*/
+_smoke_*/
 _archive_scratch_releases/
 _release_staging/
 MolForge_v8/

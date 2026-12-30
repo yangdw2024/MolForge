@@ -2,6 +2,13 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.25.0 (2026-12-30)
+
+- **Repository Governance Cleanup**: Removed 5 stale root-level PyQt6/PyInstaller launcher artifacts (`build_portable_exe.bat`, `molforge_bridge.spec`, `molforge_standalone.spec`, `run_molforge.bat`, `start_molforge_silent.vbs`), refreshed README/Tutorial legacy pointers to the current Rust + Electron build, and generalized `.gitignore` scratch-dir guards (`_audit_*/`, `_repair_*/`, `_smoke_*/`).
+- **Frontend Production Bundle Code-Splitting**: Added `manualChunks` (`react-vendor`, `katex`, `lucide-react`) to `desktop/vite.config.ts`, cutting the main renderer chunk from ~990 kB to ~455 kB and eliminating the Vite >500 kB single-chunk warning.
+- **Malformed-Input Security Suite**: Added `molforge-core/tests/security_malformed_inputs.rs` covering NaN/±inf XYZ coordinates, oversized/truncated lines, out-of-range & self-loop bonds, empty documents, corrupted/truncated/malicious-magic `.mforge` archives, and malformed CDXML/MOL/PDB — all with zero panics. Fixed a real integer-overflow panic in `infer_bonds_spatial` for ±inf coordinates.
+- **Append-Only Engineering Evolution Playbook**: Added `docs/EVOLUTION_PLAYBOOK.md` recording the `v0.19.0 → v0.25.0` trajectory, architecture red lines, Sprint 1 gate results, and `v0.26.0` candidate milestones.
+
 ## v0.24.0 (2026-12-29)
 
 - **In-App Code Mode Drawer (`AiCopilotLayer.tsx`)**: Mounted `CodeModeConsole` directly inside the MolForge AI Copilot floating window via a `AI 对话 / Code Mode` switcher, wired to `useStudioStore.refreshScene()` so Rhai script mutations immediately update the live 2D/3D viewport.

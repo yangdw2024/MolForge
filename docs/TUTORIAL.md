@@ -59,7 +59,7 @@ cd desktop
 npm ci
 npm start
 ```
-Windows 下也可直接运行根目录 `start_molforge_silent.vbs` 静默无黑框启动（已编译产物存在时）。
+Windows 下也可运行已打包的 `MolForge Studio` 桌面安装包/便携版（无黑框、零 Python 依赖）；源码开发模式用上面的 `npm start` 即可。
 
 ---
 

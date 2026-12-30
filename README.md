@@ -11,7 +11,7 @@
 
 [English](./README.md) · [简体中文](./README_ZH.md) · [Software Manual (说明书)](./docs/TUTORIAL.md) · [Validation Report](./docs/VALIDATION.md) · [Third-Party Attribution](./docs/THIRD_PARTY_ATTRIBUTION.md) · [Changelog](./CHANGELOG.md)
 
-MolForge Studio (`v0.24.0`) is a lightweight desktop workbench focused on the practical front-half and ecosystem orchestration of computational chemistry & organic photovoltaics (OPV): drawing 2D molecules (`OscBold` ChemDraw-parity `.cdxml` with live `(E)/(Z)` badges), inspecting synchronized 3D geometries via WebGPU, batch-ingesting `osc-papers-daily` `opv.molecule.v1` JSONL libraries, constructing 3D $\pi$-$\pi$ dimers & multi-component evaporation slabs (`CF`/`CB`/`o-XY`/`CN`/`DIO` + `3dc`), running QC-coupled force-field parameterization (`opv.qc_couplings.v1`, 6-term RB dihedral fitting, `.itp` charge/dihedral refinement, external Sobtop/OpenFF `.itp` import, live `CalChem` CLI), exposing 18 native dual-framing stdio MCP tools (including pure-Rust Rhai Code Mode `molforge_eval` and `molforge_doctor`), exporting zero-drive-path `dynamol.run_bundle.v1` + HPC Slurm/PBS/LSF packages, and handing off cleanly to `DynaMol`, `GROMACS-Studio`, `WaveCraft`, and `MolNova`.
+MolForge Studio (`v0.25.0`) is a lightweight desktop workbench focused on the practical front-half and ecosystem orchestration of computational chemistry & organic photovoltaics (OPV): drawing 2D molecules (`OscBold` ChemDraw-parity `.cdxml` with live `(E)/(Z)` badges), inspecting synchronized 3D geometries via WebGPU, batch-ingesting `osc-papers-daily` `opv.molecule.v1` JSONL libraries, constructing 3D $\pi$-$\pi$ dimers & multi-component evaporation slabs (`CF`/`CB`/`o-XY`/`CN`/`DIO` + `3dc`), running QC-coupled force-field parameterization (`opv.qc_couplings.v1`, 6-term RB dihedral fitting, `.itp` charge/dihedral refinement, external Sobtop/OpenFF `.itp` import, live `CalChem` CLI), exposing 18 native dual-framing stdio MCP tools (including pure-Rust Rhai Code Mode `molforge_eval` and `molforge_doctor`), exporting zero-drive-path `dynamol.run_bundle.v1` + HPC Slurm/PBS/LSF packages, and handing off cleanly to `DynaMol`, `GROMACS-Studio`, `WaveCraft`, and `MolNova`.
 
 > **Versioning Note:** Starting with `0.9.0`, all crates (`molforge-core`, `molforge-server`), desktop builds, and CLI wrappers follow unified pre-1.0 SemVer. Earlier experimental tags (`v7.4.3`, `v8.1.0`, `v8.2.0`) remain archived in Git history.
 
@@ -71,7 +71,7 @@ Every feature listed below is implemented in this repository and can be traced d
   - **GROMACS Starter Templates**: Generates starter `minim.mdp`, `nvt.mdp`, `npt.mdp`, `md.mdp`, and `run_gmx.sh` via `/api/md/generate_gromacs` (`molforge-core/crates/molforge-server/src/routes/analysis.rs`).
 - **Local Job Queue & Workflow Provenance**: Sequential/background task tracking and reproducible workflow runs (`molforge-core/crates/molforge-core/src/{jobs.rs,workflow.rs,hub.rs}`, `desktop/src/views/{JobsView.tsx,HubView.tsx,AnalysisView.tsx}`).
 
-> **Legacy v7.4.3 Branch**: The earlier PyQt6 implementation (`run_molforge.bat`) is preserved on branch [`legacy-v7`](https://github.com/yangdw2024/MolForge/tree/legacy-v7) and tag `v7.4.3`.
+> **Legacy v7.4.3 Branch**: The earlier PyQt6 implementation is preserved on branch [`legacy-v7`](https://github.com/yangdw2024/MolForge/tree/legacy-v7) and tag `v7.4.3`. The current `v0.x` line is a clean-room rebuild on a pure-Rust core + Electron/React desktop.
 
 ---
 
@@ -87,7 +87,7 @@ Every feature listed below is implemented in this repository and can be traced d
 
 ## Quick Start
 
-- **Windows Desktop Binaries (`v0.10.3`)**: Download `MolForge-Studio-0.10.3-win-x64-setup.exe` or `MolForge-Studio-0.10.3-win-x64-portable.exe` from [GitHub Releases](https://github.com/yangdw2024/MolForge/releases/tag/v0.10.3).
+- **Windows Desktop Binaries (`v0.25.0`)**: Download `MolForge-Studio-0.25.0-win-x64-setup.exe` or `MolForge-Studio-0.25.0-win-x64-portable.exe` from [GitHub Releases](https://github.com/yangdw2024/MolForge/releases/tag/v0.25.0).
 - **PyPI Launcher (`molforge-studio`)**:
   ```bash
   pip install -U molforge-studio
@@ -120,10 +120,10 @@ npm run pack:win
 
 ## 中文简介
 
-**MolForge Studio (`v0.10.3`)** 是一款轻量级分子结构准备、三维检查与本地计算引擎调度工作台（**Electron 35 + React 19 + WebGPU + 纯 Rust 内核**）。
+**MolForge Studio (`v0.25.0`)** 是一款轻量级分子结构准备、三维检查与本地计算引擎调度工作台（**Electron 35 + React 19 + WebGPU + 纯 Rust 内核**）。
 
 - **明确边界**：MolForge 聚焦于「2D 草绘 / 3D 构型检查 / 格式转换 / 输入文件生成与本地 CLI 工具调度」；若需要原生 Rust/CUDA 量子化学求解引擎请使用 [CalChem](https://github.com/yangdw2024/CalChem)，需要高性能三维波函数/等值面渲染请使用 [WaveCraft](https://github.com/yangdw2024/WaveCraft)，需要完整 GROMACS 动力学全流程请使用 [GROMACS-GUI](https://github.com/yangdw2024/GROMACS-GUI)。
-- 原 PyQt6 `v7.4.3` 代码（含 `run_molforge.bat`）已完整归档于 `legacy-v7` 分支与 `v7.4.3` 标签。
+- 原 PyQt6 `v7.4.3` 代码已完整归档于 `legacy-v7` 分支与 `v7.4.3` 标签；当前主线为 Electron + React + Rust 内核重建。
 
 ---
 
