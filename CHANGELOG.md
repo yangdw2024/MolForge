@@ -2,6 +2,17 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.21.0 (2026-12-29)
+
+- **Single-Binary Headless CLI (`molforge-server`)**: Added `--eval <script> [--input <file>]`, `--eval-file <path>`, `--inspect <file>` (formula, MW, rings, spin state, chemistry validation, lint JSON), and `--convert <in> <out>` supporting `.xyz`, `.mol`, `.sdf`, `.pdb`, `.mol2`, `.poscar`, `.cdxml`, `.gjf`, `.inp`, `.xtb`, and `.mforge`.
+- **Binary CLI Smoke Tests**: Added `cli_smoke_v021.rs` covering `--version`, `--doctor`, `--eval`, `--inspect`, and `--convert` XYZ -> MOL -> CDXML round-trips.
+
+## v0.20.0 (2026-12-29)
+
+- **Zero-Panic Ratchet = 0**: Removed the last 4 legacy `.expect()` calls in production Rust code (`elements.rs`, `workflow.rs`, `main.rs`, `state.rs`) and tightened `[P2-ZERO-PROD-UNWRAP]` allowlist to `0`.
+- **33-Function Rhai Code Mode**: Expanded `molforge_eval` from 9 to 33 deterministic host functions (discovery, chemistry/topology, multi-format import/export, QC input generation) and exposed `host_functions` in `--doctor`.
+- **Golden Round-Trip Suite**: Added `roundtrip_golden_v020.rs` verifying periodic table integrity, all built-in presets, 5-format round-trips, QC exporters, and panic-free workflow routing.
+
 ## [v0.19.0] - 2026-12-30
 
 ### Added
