@@ -266,7 +266,7 @@ const CUBE_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
   [0, 1, 1], // 7
 ];
 
-function extractMarchingTetrahedra(
+export function extractMarchingTetrahedra(
   cube: GaussianCubeData,
   isovalue: number,
   opacity: number,
@@ -274,6 +274,9 @@ function extractMarchingTetrahedra(
   name: string
 ): SurfaceMeshData {
   const [nx, ny, nz] = cube.dims;
+  if (nx <= 0 || ny <= 0 || nz <= 0 || !Number.isFinite(isovalue)) {
+    return { name, vertices: new Float32Array(0), vertexCount: 0, worldPoints: new Float32Array(0) };
+  }
   const totalPts = nx * ny * nz;
   // Adaptive stride prevents GPU buffer blowup on huge >1.5M grids while keeping full detail below
   const stride = totalPts > 1_500_000 ? 2 : 1;
@@ -301,7 +304,7 @@ function extractMarchingTetrahedra(
     const gy = -(vals[idx(i, jp, k)] - vals[idx(i, jm, k)]);
     const gz = -(vals[idx(i, j, kp)] - vals[idx(i, j, km)]);
     const l = Math.hypot(gx, gy, gz);
-    return l > 1e-12 ? [gx / l, gy / l, gz / l] : [0, 0, 1];
+    return Number.isFinite(l) && l > 1e-12 ? [gx / l, gy / l, gz / l] : [0, 0, 1];
   };
 
   const outVerts: number[] = [];
@@ -323,11 +326,21 @@ function extractMarchingTetrahedra(
     const nxv = cornerN[a][0] + (cornerN[b][0] - cornerN[a][0]) * tt;
     const nyv = cornerN[a][1] + (cornerN[b][1] - cornerN[a][1]) * tt;
     const nzv = cornerN[a][2] + (cornerN[b][2] - cornerN[a][2]) * tt;
-    const nl = Math.hypot(nxv, nyv, nzv) || 1;
+    const nl = Math.hypot(nxv, nyv, nzv);
+    const nx = Number.isFinite(nl) && nl > 1e-12 ? nxv / nl : 0;
+    const ny = Number.isFinite(nl) && nl > 1e-12 ? nyv / nl : 0;
+    const nz = Number.isFinite(nl) && nl > 1e-12 ? nzv / nl : 1;
     const pos: [number, number, number] = [px, py, pz];
     const [r, g, bCol] = colorFn(pos, isovalue);
-    outVerts.push(px, py, pz, nxv / nl, nyv / nl, nzv / nl, r, g, bCol, opacity);
-    outWorld.push(px, py, pz);
+    const sx = Number.isFinite(px) ? px : 0;
+    const sy = Number.isFinite(py) ? py : 0;
+    const sz = Number.isFinite(pz) ? pz : 0;
+    const sr = Number.isFinite(r) ? r : 0.5;
+    const sg = Number.isFinite(g) ? g : 0.5;
+    const sb = Number.isFinite(bCol) ? bCol : 0.5;
+    const so = Number.isFinite(opacity) ? opacity : 1;
+    outVerts.push(sx, sy, sz, nx, ny, nz, sr, sg, sb, so);
+    outWorld.push(sx, sy, sz);
   };
 
   const pushTri = (
@@ -348,17 +361,22 @@ function extractMarchingTetrahedra(
       for (let k = 0; k + stride < nz; k += stride) {
         let below = 0;
         let above = 0;
+        let hasNonFinite = false;
         for (let c = 0; c < 8; c++) {
           const [oi, oj, ok] = CUBE_OFFSETS[c];
           const ii = i + oi * stride;
           const jj = j + oj * stride;
           const kk = k + ok * stride;
           const v = vals[idx(ii, jj, kk)];
+          if (!Number.isFinite(v)) {
+            hasNonFinite = true;
+            break;
+          }
           cornerV[c] = v;
           if (v < isovalue) below++;
           else above++;
         }
-        if (below === 0 || above === 0) continue;
+        if (hasNonFinite || below === 0 || above === 0) continue;
 
         for (let c = 0; c < 8; c++) {
           const [oi, oj, ok] = CUBE_OFFSETS[c];

@@ -100,6 +100,39 @@ fn cli_bench_reports_structured_timings() {
 }
 
 #[test]
+fn cli_bench_large_system_reports_finite_timings() {
+    let out = Command::new(bin())
+        .args(["--bench", "--iters", "2"])
+        .output()
+        .expect("run --bench");
+    assert!(out.status.success());
+    let j: Value = serde_json::from_slice(&out.stdout).expect("bench json");
+    assert_eq!(j["ok"], true);
+
+    let large = &j["large_system"];
+    assert_eq!(large["atom_count"], 2000);
+    assert!(large["bond_count"].as_u64().unwrap_or(0) > 0);
+    assert!(large["mforge_bytes"].as_u64().unwrap_or(0) > 0);
+    assert!(large["xyz_bytes"].as_u64().unwrap_or(0) > 0);
+
+    let benches = &j["benchmarks_ms_per_op"];
+    let keys = [
+        "preset_build_caffeine",
+        "cdxml_roundtrip",
+        "lint_molecule",
+        "declash_2d_2pass",
+        "rhai_code_mode_eval",
+        "infer_bonds_spatial_2000",
+        "mforge_binary_export_2000",
+        "xyz_geometry_export_2000",
+    ];
+    for key in keys {
+        let v = benches[key].as_f64().unwrap_or(f64::NAN);
+        assert!(v.is_finite() && v >= 0.0, "{key} must be finite non-negative, got {v}");
+    }
+}
+
+#[test]
 fn cli_screen_directory_generates_json_and_csv_reports() {
     let tmp = std::env::temp_dir().join(format!("molforge_screen_v023_{}", std::process::id()));
     let _ = fs::create_dir_all(&tmp);

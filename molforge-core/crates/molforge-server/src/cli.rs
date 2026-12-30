@@ -8,8 +8,8 @@ use crate::eval_vm;
 use molforge_core::cdxml::{write_cdxml, CdxmlExportOptions};
 use molforge_core::chemistry::validate_chemistry;
 use molforge_core::io::{
-    export_mforge_bytes, open_by_extension, write_gjf, write_mol2, write_mol_v2000,
-    write_orca_inp, write_pdb, write_poscar, write_xtb_input, write_xyz,
+    export_mforge_bytes, infer_bonds_spatial, open_by_extension, write_gjf, write_mol2,
+    write_mol_v2000, write_orca_inp, write_pdb, write_poscar, write_xtb_input, write_xyz,
 };
 use molforge_core::linter::lint_molecule;
 use molforge_core::model::Molecule;
@@ -84,6 +84,20 @@ fn print_json(val: &serde_json::Value) {
         "{}",
         serde_json::to_string_pretty(val).unwrap_or_else(|_| val.to_string())
     );
+}
+
+/// Deterministically build a 2,000+ atom linear carbon-oligomer for large-system
+/// benchmarks. Coordinates encode a zig-zag backbone; bonds are intentionally left
+/// empty so `infer_bonds_spatial` performs real O(N) spatial-hash bond perception.
+fn build_large_system(atom_count: usize) -> Molecule {
+    let mut mol = Molecule::new(format!("large-oligomer-{atom_count}"));
+    for i in 0..atom_count {
+        let x = i as f64 * 1.54;
+        let y = if i % 2 == 0 { 0.0 } else { 0.89 };
+        mol.push_atom(6, [x, y, 0.0], [x, y]);
+    }
+    mol.has_3d = true;
+    mol
 }
 
 /// Inspect CLI arguments; returns `Some(exit_code)` if a one-shot CLI mode was handled.
@@ -501,6 +515,33 @@ pub fn try_handle_cli(args: &[String]) -> Option<i32> {
             }
             let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
 
+            let large_atom_count = 2000usize;
+            let large_mol = build_large_system(large_atom_count);
+            let mut bond_probe = large_mol.clone();
+            infer_bonds_spatial(&mut bond_probe);
+            let inferred_bond_count = bond_probe.bonds.len();
+
+            let t_bonds = std::time::Instant::now();
+            for _ in 0..iters {
+                let mut m = large_mol.clone();
+                infer_bonds_spatial(&mut m);
+            }
+            let bonds_ms = t_bonds.elapsed().as_secs_f64() * 1000.0;
+
+            let t_bin = std::time::Instant::now();
+            let mut mforge_bytes = 0usize;
+            for _ in 0..iters {
+                mforge_bytes = export_mforge_bytes(&large_mol).unwrap_or_default().len();
+            }
+            let bin_ms = t_bin.elapsed().as_secs_f64() * 1000.0;
+
+            let t_xyz = std::time::Instant::now();
+            let mut xyz_bytes = 0usize;
+            for _ in 0..iters {
+                xyz_bytes = write_xyz(&large_mol).len();
+            }
+            let xyz_ms = t_xyz.elapsed().as_secs_f64() * 1000.0;
+
             print_json(&json!({
                 "ok": true,
                 "version": env!("CARGO_PKG_VERSION"),
@@ -510,7 +551,16 @@ pub fn try_handle_cli(args: &[String]) -> Option<i32> {
                     "cdxml_roundtrip": (cdxml_ms / iters as f64 * 1000.0).round() / 1000.0,
                     "lint_molecule": (lint_ms / iters as f64 * 1000.0).round() / 1000.0,
                     "declash_2d_2pass": (declash_ms / iters as f64 * 1000.0).round() / 1000.0,
-                    "rhai_code_mode_eval": (eval_ms / iters as f64 * 1000.0).round() / 1000.0
+                    "rhai_code_mode_eval": (eval_ms / iters as f64 * 1000.0).round() / 1000.0,
+                    "infer_bonds_spatial_2000": (bonds_ms / iters as f64 * 1000.0).round() / 1000.0,
+                    "mforge_binary_export_2000": (bin_ms / iters as f64 * 1000.0).round() / 1000.0,
+                    "xyz_geometry_export_2000": (xyz_ms / iters as f64 * 1000.0).round() / 1000.0
+                },
+                "large_system": {
+                    "atom_count": large_atom_count,
+                    "bond_count": inferred_bond_count,
+                    "mforge_bytes": mforge_bytes,
+                    "xyz_bytes": xyz_bytes
                 }
             }));
             Some(0)

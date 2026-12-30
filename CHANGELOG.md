@@ -2,6 +2,14 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.27.0 (2026-12-30)
+
+- **3D WebGPU 大体系渲染管线加固 (`desktop/src/engine/`)**: 抽取零 GPU 依赖的纯函数实例缓冲打包器与显存预算估算器（`instancePacking.ts`：`packAtomInstances` / `packBondInstances` / `computeBoundingSphere` / `estimateSceneVramBytes` / `sanitizeFinite`），`WebGPUMolEngine` 生产管线改为复用这些纯函数，写入 GPU `Float32Array` 前对非有限坐标做安全净化、计算包围球时过滤非有限坐标（防单个 NaN/±Inf 坐标污染视口），并在 HUD 遥测中展示实算显存字节数。
+- **Cube 等值面退化网格防护 (`cubeIsosurface.ts`)**: `extractMarchingTetrahedra` 对空网格/非有限 isovalue 早退、对含非有限体素值的立方体跳过、法向与顶点/颜色做有限性与单位化回退，确保常数场、超范围 isovalue、NaN 体素值下零崩溃且输出全有限顶点与单位法向。
+- **确定性 5k 原子基准套件 (`desktop/tests/webgpu_engine_bench.test.ts`)**: 无真实 GPU 设备即可复现验证 5,000 原子 + 6,000 键大体系的字节对齐/全有限/包围盒精度/显存估算/打包耗时预算，32³ 合成高斯轨道等值面的全有限顶点、单位法向与正负双叶对称性，以及 0 原子、单原子、NaN/±Inf 坐标、常数场、极端 isovalue 等退化边界零崩溃。
+- **Electron E2E Code Mode 断言 (`run-electron-e2e.mjs`)**: AI Copilot HUD 场景补入 `Code Mode` 切换与 `API Catalog` 可见性断言。
+- **Rust 大体系 `--bench` (`molforge-server/src/cli.rs`)**: 新增确定性 2,000 原子线性碳寡聚体大体系基准，实测 `infer_bonds_spatial` 空间成键、`.mforge` 二进制导出与 XYZ 几何导出耗时（`ms/op`）及载荷字节数，输出 JSON 向后兼容，并在 `cli_smoke_v021.rs` 补 `--bench --iters 2` 有限非负断言。
+
 ## v0.26.0 (2026-12-30)
 
 - **Rhai Code Mode 33-Function Single-Source Catalogue**: Introduced `HostFunctionSpec { name, category, signature, summary, mutates }` and `host_api_catalog()` in `eval_vm.rs` as the single source of truth for all 33 registered Rhai host functions, and exposed the serialized `code_mode_catalog` field (non-destructively, alongside the existing `host_functions`) in both `GET /api/ai/doctor` and `molforge-server --doctor`.

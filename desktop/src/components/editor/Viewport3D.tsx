@@ -90,6 +90,7 @@ export const Viewport3D: React.FC<Props> = ({
     fps: 60,
     uploadMs: 0,
     drawMs: 0,
+    vramBytes: 0,
   });
 
   const [viewSize, setViewSize] = useState({ w: 800, h: 600 });
@@ -581,6 +582,9 @@ export const Viewport3D: React.FC<Props> = ({
           <span className="hidden lg:inline truncate max-w-[180px]">{telemetry.gpuName}</span>
           <span className="mono-num" style={{ color: "var(--accent-primary)" }}>
             {telemetry.fps} FPS
+          </span>
+          <span className="mono-num hidden md:inline" style={{ color: "var(--text-muted)" }}>
+            {telemetry.vramBytes > 0 ? `${(telemetry.vramBytes / 1048576).toFixed(1)} MB` : "—"}
           </span>
         </div>
 

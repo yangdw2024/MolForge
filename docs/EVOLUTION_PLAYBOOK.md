@@ -120,3 +120,62 @@
 2. **Electron E2E 冒烟闭环**：把 `npm run test:e2e` 纳入门禁，覆盖"启动→建分子→2D/3D 同步→导出"主链路。
 3. **CalChem/OPV 跨仓契约真实样本闭环**：`opv.qc_couplings.v1 → dynamol.run_bundle.v1 → molnova.scene.v1` 真实样本 + SHA-256 溯源校验。
 4. **签名驱动的参数化目录表单**：前端依据 `signature` 生成带参数输入的调用表单，替代裸文本模板插入。
+
+---
+
+## 6. Sprint 3 记录（v0.26.0 → v0.27.0）
+
+### 6.1 诊断（Sprint 起点问题清单）
+
+1. **3D 渲染数值稳定性缺口**：`WebGPUMolEngine.rebuildBuffers` 直接把 `coords` 写入 GPU `Float32Array`，单个 `NaN/±Inf` 坐标会进入实例缓冲污染整个 3D 视口；`decodeBinaryMolecule` 的包围盒对 `±Inf` 无防护（`boundingRadius` 会变 `Infinity`、`center` 变 `NaN`），破坏相机 fit 与雾效。
+2. **实例打包逻辑内联且不可测**：原子/键实例打包、半径与选中态计算全部内联在 `rebuildBuffers` 里，与 WGSL 布局（32B 原子 / 64B 键）耦合，无法脱离真实 GPU 设备做确定性基准，也没有显存估算。
+3. **Cube 等值面退化网格未收口**：`extractMarchingTetrahedra` 对空网格、常数场、超范围 isovalue、非有限体素值缺少显式防护，`NaN` 体素可能经梯度/插值泄漏为 `NaN` 法向或顶点。
+4. **Rust `--bench` 缺少大体系维度**：现有微基准只覆盖咖啡因量级，无法反映数千原子下 `infer_bonds_spatial` 与序列化的真实耗时。
+
+### 6.2 变更
+
+1. **纯函数缓冲打包模块（`desktop/src/engine/instancePacking.ts`）**：新增 `sanitizeFinite` / `packAtomInstances` / `packBondInstances` / `computeBoundingSphere` / `estimateSceneVramBytes`，作为 32B 原子 / 64B 键实例布局的单一事实源。
+2. **引擎复用纯函数（`WebGPUMolEngine.ts`）**：`rebuildBuffers` 改用 `packAtomInstances` / `packBondInstances`（写入前净化非有限坐标），`setMolecule` 用 `computeBoundingSphere` 重算净化后的包围球并用于相机 fit 与雾效，`estimateSceneVramBytes` 的结果写入 `EngineTelemetry.vramBytes` 并在 HUD 显示显存占用；`GPUBuffer` 替换路径延续「先 `destroy()` 旧缓冲再重建」的不变式。
+3. **等值面数值加固（`cubeIsosurface.ts`）**：`extractMarchingTetrahedra` 导出并对空网格/非有限 isovalue 早退、跳过含非有限体素值的立方体、法向单位化与顶点/颜色有限性回退，保证零崩溃且输出全有限顶点。
+4. **确定性基准套件（`desktop/tests/webgpu_engine_bench.test.ts`，7 测）**：5,000 原子 + 6,000 键大体系（字节对齐/全有限/包围盒精度/显存估算/打包耗时）、32³ 合成高斯轨道等值面（全有限顶点/单位法向/正负双叶对称）、畸形与退化边界（0 原子、单原子、NaN/±Inf、常数场、极端 isovalue、NaN 体素）。
+5. **Electron E2E（`run-electron-e2e.mjs`）**：AI Copilot HUD 场景补入 `Code Mode` 切换与 `API Catalog` 可见性断言。
+6. **Rust 大体系基准（`cli.rs` + `cli_smoke_v021.rs`）**：新增确定性 2,000 原子线性碳寡聚体基准（`infer_bonds_spatial` / `.mforge` 二进制导出 / XYZ 几何导出），输出 `large_system` 段与三项 `ms/op`，保持 JSON 向后兼容；补 `--bench --iters 2` 有限非负冒烟断言。
+
+### 6.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.27.0）** |
+| Rust 全量测试 | `cargo test --workspace` | **全绿（96 tests，含新增大体系基准冒烟）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **33/33 通过（含 7 个新基准/稳定性测试）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 461.30 kB（无 >500 kB 告警）** |
+
+### 6.4 大体系基准数据（`molforge-server --bench --iters 50`，debug profile）
+
+| 指标 | 值 |
+| --- | --- |
+| `atom_count` | 2000 |
+| `bond_count`（`infer_bonds_spatial` 感知） | 1999 |
+| `infer_bonds_spatial_2000` | 8.796 ms/op |
+| `mforge_binary_export_2000` | 24.368 ms/op |
+| `xyz_geometry_export_2000` | 0.621 ms/op |
+| `.mforge` 载荷 | 28405 B |
+| XYZ 载荷 | 86025 B |
+
+### 6.5 学到的工程模式
+
+1. **实例布局单一事实源**：把「原子 8 float=32B、键 16 float=64B」的 WGSL 布局抽成纯函数后，生产管线与基准测试共用同一份代码，0 重复、0 孤儿，并让无 GPU 的确定性基准成为可能。
+2. **净化 vs 过滤按语义分流**：写入 GPU 缓冲用「净化」把非有限坐标替换为有限回退值（保证缓冲全有限）；计算包围球用「过滤」直接跳过非有限坐标（避免把畸形点拉偏盒体），两者目标不同、实现分离。
+3. **等值面退化防御要落到最小单元**：常数场/超范围 iso 天然无穿越面可安全返回空网格；但 `NaN` 体素必须按「立方体」粒度跳过，否则会经梯度与线性插值泄漏成 `NaN` 法向。
+4. **大体系基准用确定性构造而非真实文件**：2,000 原子 zigzag 碳链用公式生成，无需外部样本即可稳定复现空间成键与序列化的 O(N) 行为。
+
+### 6.6 下一阶段候选里程碑（v0.28.0 高杠杆项）
+
+1. **真实大体系帧率与显存基准**：在 WebGPU 下实测数千原子/大轨迹的 fps 与 `GPUBuffer` 显存（`estimateSceneVramBytes` 已就绪），对比 Canvas2D 回退路径。
+2. **Electron E2E 纳入门禁**：把 `npm run test:e2e` 挂进外层门禁，覆盖「启动 → 建分子 → 2D/3D 同步 → Code Mode → 导出」主链路，防前端回归。
+3. **等值面自适应 stride 的保真回归**：对 >1.5M 网格的 stride=2 路径补全顶点/法向保真基准，确认退化抽样不破坏等值面拓扑。
+4. **签名驱动参数化目录表单**：前端依据 `signature` 生成带参数输入的调用表单，替代裸文本模板插入。

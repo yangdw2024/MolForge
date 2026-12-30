@@ -99,6 +99,18 @@ async function run() {
     await win.click('button:has-text("AI")');
     await win.waitForTimeout(350);
     await win.screenshot({ path: path.join(outDir, "scene_04b_split_hud_layers.png") });
+
+    // 4b-extra. Code Mode toggle + API Catalog visibility inside the AI Copilot HUD
+    await win.click('button:has-text("Code Mode")');
+    await win.waitForSelector('[aria-label="Rhai Code Mode Console"]', { timeout: 10000 });
+    await win.click('button:has-text("API Catalog")');
+    await win.waitForSelector('[aria-label="API Catalog Panel"]', { timeout: 10000 });
+    const catalogVisible = await win.isVisible('[aria-label="API Catalog Panel"]');
+    assert(catalogVisible, "API Catalog panel must be visible after toggling Code Mode");
+    await win.screenshot({ path: path.join(outDir, "scene_04c_code_mode_catalog.png") });
+    await win.click('button:has-text("Hide API Catalog")');
+    console.log("[E2E] Scene 04c Code Mode toggle + API Catalog captured");
+
     await win.click('button:has-text("砌块库")');
     await win.click('button:has-text("AI")');
     console.log("[E2E] Scene 04b Split View + Floating HUD Layers captured");

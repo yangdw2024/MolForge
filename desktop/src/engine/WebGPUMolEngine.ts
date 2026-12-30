@@ -2,6 +2,14 @@ import { OrbitCamera, rayPickAtom } from "./camera";
 import { CELL_LINE_WGSL, CYLINDER_WGSL, SPHERE_WGSL, SURFACE_WGSL } from "./shaders";
 import type { SurfaceMeshData } from "./cubeIsosurface";
 import type { BinaryMoleculeData, RepresentationMode } from "../types/studio";
+import {
+  computeBoundingSphere,
+  estimateSceneVramBytes,
+  packAtomInstances,
+  packBondInstances,
+  type BoundingSphere,
+  type GpuMemoryBudget,
+} from "./instancePacking";
 
 export interface EngineTelemetry {
   backend: "WebGPU" | "Canvas2D Fallback";
@@ -9,6 +17,7 @@ export interface EngineTelemetry {
   fps: number;
   uploadMs: number;
   drawMs: number;
+  vramBytes: number;
 }
 
 export class WebGPUMolEngine {
@@ -46,6 +55,8 @@ export class WebGPUMolEngine {
 
   private data: BinaryMoleculeData | null = null;
   private effectiveRadii = new Float32Array(0);
+  private bounds: BoundingSphere | null = null;
+  private vramBudget: GpuMemoryBudget | null = null;
   private mode: RepresentationMode = "ball_stick";
   private atomScale = 1.0;
   private bondScale = 1.0;
@@ -66,6 +77,7 @@ export class WebGPUMolEngine {
     fps: 60,
     uploadMs: 0,
     drawMs: 0,
+    vramBytes: 0,
   };
   private onTelemetry?: (t: EngineTelemetry) => void;
 
@@ -287,8 +299,9 @@ export class WebGPUMolEngine {
   setMolecule(data: BinaryMoleculeData, fitCam = true) {
     this.data = data;
     this.selectedIndices.clear();
+    this.bounds = computeBoundingSphere(data.coords, data.numAtoms, data.boxOrigin, data.cellMatrix);
     if (fitCam) {
-      this.camera.fit(data.center, data.boundingRadius);
+      this.camera.fit(this.bounds.center, this.bounds.radius);
     }
     this.rebuildBuffers();
   }
@@ -383,75 +396,29 @@ export class WebGPUMolEngine {
       this.atomCount = 0;
       this.bondCount = 0;
       this.cellVertCount = 0;
+      this.bounds = null;
+      this.vramBudget = null;
       this.dirty = true;
       return;
     }
     const t0 = performance.now();
-    const { numAtoms, numBonds, coords, atomicNumbers, vdwRadii, atomRgba, bondPairs, hasCell, boxOrigin, cellMatrix } =
-      this.data;
+    const { numAtoms, hasCell, boxOrigin, cellMatrix } = this.data;
 
-    // 1. Pack atom instances (8 floats = 32 bytes per atom)
-    this.effectiveRadii = new Float32Array(numAtoms);
-    const atomData = new Float32Array(numAtoms * 8);
-    const massive = numAtoms > 2500;
-    for (let i = 0; i < numAtoms; i++) {
-      const z = atomicNumbers[i];
-      let r = 0;
-      if (this.showHydrogens || z !== 1) {
-        if (this.mode === "cpk") {
-          r = vdwRadii[i] * this.atomScale;
-        } else if (this.mode === "licorice") {
-          r = 0.16;
-        } else if (this.mode === "stick") {
-          r = 0.165 * this.bondScale;
-        } else if (this.mode === "wireframe") {
-          r = massive ? 0.0 : vdwRadii[i] * 0.04 * this.atomScale;
-        } else {
-          r = vdwRadii[i] * 0.25 * this.atomScale;
-        }
-      }
-      this.effectiveRadii[i] = r;
-      const base = i * 8;
-      atomData[base] = coords[i * 3];
-      atomData[base + 1] = coords[i * 3 + 1];
-      atomData[base + 2] = coords[i * 3 + 2];
-      atomData[base + 3] = r;
-      atomData[base + 4] = atomRgba[i * 4] / 255;
-      atomData[base + 5] = atomRgba[i * 4 + 1] / 255;
-      atomData[base + 6] = atomRgba[i * 4 + 2] / 255;
-      atomData[base + 7] = this.selectedIndices.has(i) ? 2.0 : atomRgba[i * 4 + 3] / 255;
-    }
+    // 1. Pack atom instances (8 floats = 32 bytes per atom) with non-finite coordinate sanitization
+    const { atomData, effectiveRadii } = packAtomInstances(this.data, {
+      mode: this.mode,
+      atomScale: this.atomScale,
+      bondScale: this.bondScale,
+      showHydrogens: this.showHydrogens,
+      selected: this.selectedIndices,
+    });
+    this.effectiveRadii = effectiveRadii;
 
     // 2. Pack bond instances (16 floats = 64 bytes per bond) when visible
-    const showBonds = this.mode !== "cpk" && numBonds > 0;
-    let validBonds = 0;
-    let bondData: Float32Array | null = null;
-    if (showBonds) {
-      bondData = new Float32Array(numBonds * 16);
-      for (let b = 0; b < numBonds; b++) {
-        const i = bondPairs[b * 2];
-        const j = bondPairs[b * 2 + 1];
-        if (!this.showHydrogens && (atomicNumbers[i] === 1 || atomicNumbers[j] === 1)) continue;
-        const base = validBonds * 16;
-        bondData[base] = coords[i * 3];
-        bondData[base + 1] = coords[i * 3 + 1];
-        bondData[base + 2] = coords[i * 3 + 2];
-        bondData[base + 3] = 0;
-        bondData[base + 4] = coords[j * 3];
-        bondData[base + 5] = coords[j * 3 + 1];
-        bondData[base + 6] = coords[j * 3 + 2];
-        bondData[base + 7] = 0;
-        bondData[base + 8] = atomRgba[i * 4] / 255;
-        bondData[base + 9] = atomRgba[i * 4 + 1] / 255;
-        bondData[base + 10] = atomRgba[i * 4 + 2] / 255;
-        bondData[base + 11] = 1;
-        bondData[base + 12] = atomRgba[j * 4] / 255;
-        bondData[base + 13] = atomRgba[j * 4 + 1] / 255;
-        bondData[base + 14] = atomRgba[j * 4 + 2] / 255;
-        bondData[base + 15] = 1;
-        validBonds++;
-      }
-    }
+    const { bondData, validBonds } = packBondInstances(this.data, {
+      mode: this.mode,
+      showHydrogens: this.showHydrogens,
+    });
 
     // 3. Unit cell 12 edges (24 vertices * 3 floats)
     let cellVerts: Float32Array | null = null;
@@ -520,6 +487,14 @@ export class WebGPUMolEngine {
         this.cellVertCount = 0;
       }
     }
+
+    this.vramBudget = estimateSceneVramBytes({
+      atomCount: numAtoms,
+      bondCount: validBonds,
+      cellVertexCount: cellVerts ? 24 : 0,
+      surfaceVertexBytes: this.surfaceEntries.reduce((sum, e) => sum + e.mesh.vertices.byteLength, 0),
+    });
+    this.telemetry.vramBytes = this.vramBudget.totalBytes;
 
     this.telemetry.uploadMs = Number((performance.now() - t0).toFixed(1));
     this.onTelemetry?.({ ...this.telemetry });
@@ -601,7 +576,7 @@ export class WebGPUMolEngine {
     if (!this.device || !this.uniformBuffer) return;
     const view = this.camera.viewMatrix();
     const proj = this.camera.projMatrix(w / Math.max(1, h));
-    const boundR = this.data?.boundingRadius ?? 8.0;
+    const boundR = this.bounds ? this.bounds.radius : this.data?.boundingRadius ?? 8.0;
     const fogNear = Math.max(1.0, this.camera.distance - boundR * 0.2);
     const fogSpan = Math.max(6.0, boundR * 2.3);
     const minAtomPx = (this.mode === "wireframe" ? 0.0 : 1.75) * dpr;
