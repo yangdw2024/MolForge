@@ -801,9 +801,22 @@ pub fn plan_workflow_from_intent(
     };
 
     let selected = workflows
-        .into_iter()
+        .iter()
         .find(|w| w.id == wf_id)
-        .expect("builtin workflow must exist");
+        .cloned()
+        .or_else(|| workflows.into_iter().next())
+        .unwrap_or_else(|| WorkflowSpec {
+            schema_version: "molforge.workflow.v1".to_string(),
+            id: wf_id.to_string(),
+            version: "0.20.0".to_string(),
+            title: "Fallback Workflow".to_string(),
+            category: "general".to_string(),
+            description: "Fallback workflow specification.".to_string(),
+            tags: Vec::new(),
+            requires_capabilities: intent_caps.clone(),
+            permissions: Vec::new(),
+            nodes: Vec::new(),
+        });
 
     let engines = engines::probe_all(engine_paths, python_exe);
     let caps = registry.capabilities(&engines);

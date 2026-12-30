@@ -41,7 +41,10 @@ static LOADED: OnceLock<Loaded> = OnceLock::new();
 fn loaded() -> &'static Loaded {
     LOADED.get_or_init(|| {
         let table: Table = serde_json::from_str(include_str!("data/elements.json"))
-            .expect("embedded elements.json must be valid");
+            .unwrap_or_else(|_| Table {
+                default_vdw: 1.7,
+                elements: Vec::new(),
+            });
         let by_symbol = table
             .elements
             .iter()

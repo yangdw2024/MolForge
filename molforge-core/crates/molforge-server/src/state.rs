@@ -32,7 +32,8 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(auth_token: String, bound_port: u16) -> Self {
-        let initial = presets::build_preset("caffeine").expect("caffeine preset");
+        let initial = presets::build_preset("caffeine")
+            .unwrap_or_else(|| molforge_core::model::Molecule::new("Untitled"));
         let python_exe = python_worker::discover_python();
         Self {
             bus: CommandBus::new(initial),

@@ -374,7 +374,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "molforge_eval",
-            "description": "Code Mode sandbox: execute a deterministic pure-Rust Rhai script against the active molecule with hard operation/memory caps. Host functions: mol_info(), mol_name(), atom_count(), bond_count(), load_preset(id), lint(), declash_2d(passes), export_xyz(), export_cdxml().",
+            "description": "Code Mode sandbox: execute a deterministic pure-Rust Rhai script against the active molecule with hard operation/memory caps. Supports 33 host functions across discovery (list_presets, load_preset, mol_info, formula, molecular_weight, geometry_shape, planarity, spin_state), chemistry/topology (lint, validate_chemistry, perceive_aromaticity, stereocenters, check_2d_3d_sync, infer_bonds, ring_count, torsions, declash_2d), and multi-format I/O (import/export XYZ, MOL, PDB, CDXML, MOL2, POSCAR, Gaussian GJF, ORCA, xTB).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

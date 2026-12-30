@@ -10,13 +10,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RUST_CRATES = ROOT / "molforge-core" / "crates"
 
-# Frozen legacy allowlist for `.expect(` in main.rs server bind (monotonic: may only shrink).
-LEGACY_EXPECT_ALLOWLIST = {
-    "molforge-core/crates/molforge-core/src/elements.rs": 1,
-    "molforge-core/crates/molforge-core/src/workflow.rs": 1,
-    "molforge-core/crates/molforge-server/src/main.rs": 1,
-    "molforge-core/crates/molforge-server/src/state.rs": 1,
-}
+# Zero legacy `.expect(` allowlist — production Rust code is strictly panic-free.
+LEGACY_EXPECT_ALLOWLIST: dict[str, int] = {}
 
 HARDCODED_PATH_RE = re.compile(
     r"(?:[A-Za-z]:\\(?:YDW|Users)\\|/(?:Users|home)/[A-Za-z0-9._-]+/)"

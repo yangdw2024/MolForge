@@ -41,7 +41,9 @@ pub fn doctor_report() -> serde_json::Value {
                 "tool": "molforge_eval",
                 "engine": "rhai",
                 "default_max_operations": eval_vm::DEFAULT_MAX_OPERATIONS,
-                "hard_max_operations": eval_vm::HARD_MAX_OPERATIONS
+                "hard_max_operations": eval_vm::HARD_MAX_OPERATIONS,
+                "host_function_count": eval_vm::HOST_FUNCTIONS.len(),
+                "host_functions": eval_vm::HOST_FUNCTIONS
             }
         },
         "engines": engines
@@ -90,7 +92,13 @@ fn main() {
         _ => (generate_auth_token(), true),
     };
 
-    let server = tiny_http::Server::http(&addr).expect("failed to bind molforge-server");
+    let server = match tiny_http::Server::http(&addr) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("molforge-server failed to bind http://{addr}: {err}");
+            std::process::exit(1);
+        }
+    };
     let state = Arc::new(Mutex::new(AppState::new(auth_token.clone(), port)));
     println!("molforge-server listening on http://{addr}");
     if generated {
