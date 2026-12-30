@@ -242,6 +242,71 @@ pub fn try_handle_cli(args: &[String]) -> Option<i32> {
                 }
             }
         }
+        "--bench" => {
+            let iters: usize = args
+                .windows(2)
+                .find(|w| w[0] == "--iters" || w[0] == "-n")
+                .and_then(|w| w[1].parse::<usize>().ok())
+                .unwrap_or(50)
+                .clamp(5, 5_000);
+
+            let t_preset = std::time::Instant::now();
+            for _ in 0..iters {
+                let _ = build_preset("caffeine");
+            }
+            let preset_ms = t_preset.elapsed().as_secs_f64() * 1000.0;
+
+            let mol = build_preset("caffeine").unwrap_or_else(|| Molecule::new("Untitled"));
+            let cdxml_opts = CdxmlExportOptions {
+                style: mol.style_2d,
+                multipage: true,
+                include_annotations: true,
+            };
+
+            let t_cdxml = std::time::Instant::now();
+            for _ in 0..iters {
+                let xml = write_cdxml(&mol, &cdxml_opts);
+                let _ = molforge_core::cdxml::parse_cdxml(&xml, "caffeine");
+            }
+            let cdxml_ms = t_cdxml.elapsed().as_secs_f64() * 1000.0;
+
+            let t_lint = std::time::Instant::now();
+            for _ in 0..iters {
+                let _ = lint_molecule(&mol, &[]);
+            }
+            let lint_ms = t_lint.elapsed().as_secs_f64() * 1000.0;
+
+            let t_declash = std::time::Instant::now();
+            for _ in 0..iters {
+                let _ = molforge_core::layout2d::declash_aliphatic_only_2d(&mol, 2);
+            }
+            let declash_ms = t_declash.elapsed().as_secs_f64() * 1000.0;
+
+            let t_eval = std::time::Instant::now();
+            for _ in 0..iters {
+                let mut m = mol.clone();
+                let _ = eval_vm::eval_mol_script(
+                    r#"#{ f: formula(), mw: molecular_weight(), r: ring_count() }"#,
+                    &mut m,
+                    Some(50_000),
+                );
+            }
+            let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
+
+            print_json(&json!({
+                "ok": true,
+                "version": env!("CARGO_PKG_VERSION"),
+                "iterations": iters,
+                "benchmarks_ms_per_op": {
+                    "preset_build_caffeine": (preset_ms / iters as f64 * 1000.0).round() / 1000.0,
+                    "cdxml_roundtrip": (cdxml_ms / iters as f64 * 1000.0).round() / 1000.0,
+                    "lint_molecule": (lint_ms / iters as f64 * 1000.0).round() / 1000.0,
+                    "declash_2d_2pass": (declash_ms / iters as f64 * 1000.0).round() / 1000.0,
+                    "rhai_code_mode_eval": (eval_ms / iters as f64 * 1000.0).round() / 1000.0
+                }
+            }));
+            Some(0)
+        }
         _ => None,
     }
 }

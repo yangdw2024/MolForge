@@ -84,3 +84,17 @@ fn cli_eval_inspect_and_convert_roundtrip() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_bench_reports_structured_timings() {
+    let out = Command::new(bin())
+        .args(["--bench", "--iters", "5"])
+        .output()
+        .expect("run --bench");
+    assert!(out.status.success());
+    let j: Value = serde_json::from_slice(&out.stdout).expect("bench json");
+    assert_eq!(j["ok"], true);
+    assert_eq!(j["iterations"], 5);
+    assert!(j["benchmarks_ms_per_op"]["cdxml_roundtrip"].is_number());
+    assert!(j["benchmarks_ms_per_op"]["rhai_code_mode_eval"].is_number());
+}

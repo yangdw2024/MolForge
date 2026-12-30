@@ -641,6 +641,47 @@ pub fn handle(
             );
             json_response(200, &json!({ "ok": true, "proposal": proposal }))
         }
+        (Method::Post, "/api/ai/eval") => {
+            let body = parse_json_body!(req);
+            let script = body["script"].as_str().unwrap_or("");
+            if script.trim().is_empty() {
+                return err_response(400, "missing non-empty 'script' field");
+            }
+            let max_ops = body["max_operations"].as_u64();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut mol = st.bus.mol.clone();
+            match crate::eval_vm::eval_mol_script(script, &mut mol, max_ops) {
+                Ok(out) => {
+                    st.bus.replace_document(mol);
+                    let cur = &st.bus.mol;
+                    json_response(
+                        200,
+                        &json!({
+                            "ok": true,
+                            "value": out.value,
+                            "logs": out.logs,
+                            "operations_cap": out.operations_cap,
+                            "active_molecule": {
+                                "name": cur.name,
+                                "formula": molforge_core::summary::formula(cur),
+                                "atom_count": cur.atoms.len(),
+                                "bond_count": cur.bonds.len()
+                            }
+                        }),
+                    )
+                }
+                Err(diag) => json_response(
+                    422,
+                    &json!({
+                        "ok": false,
+                        "diagnostic": diag.to_json()
+                    }),
+                ),
+            }
+        }
+        (Method::Get, "/api/ai/doctor") => {
+            json_response(200, &crate::doctor_report())
+        }
         _ => err_response(404, format!("unknown endpoint: {path}")),
     }
 }

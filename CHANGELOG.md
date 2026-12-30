@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.22.0 (2026-12-29)
+
+- **Desktop-to-Rust Code Mode & Doctor HTTP API**: Added `POST /api/ai/eval` (running the 33-function Rhai sandbox directly against the live document) and `GET /api/ai/doctor` in `molforge-server`, plus typed `evalCodeMode` / `fetchDoctor` clients in `desktop/src/services/api.ts` verified by `api_parity_contract.test.ts`.
+- **Pure-Rust Micro-Benchmark CLI (`--bench`)**: Added `molforge-server --bench [--iters <N>]` reporting ms/op for preset build, CDXML round-trip, linter, 2D declash, and Rhai Code Mode evaluation in structured JSON, covered by `cli_smoke_v021.rs`.
+
 ## v0.21.0 (2026-12-29)
 
 - **Single-Binary Headless CLI (`molforge-server`)**: Added `--eval <script> [--input <file>]`, `--eval-file <path>`, `--inspect <file>` (formula, MW, rings, spin state, chemistry validation, lint JSON), and `--convert <in> <out>` supporting `.xyz`, `.mol`, `.sdf`, `.pdb`, `.mol2`, `.poscar`, `.cdxml`, `.gjf`, `.inp`, `.xtb`, and `.mforge`.

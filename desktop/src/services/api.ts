@@ -888,6 +888,49 @@ export const molApi = {
         body: JSON.stringify({ query }),
       }
     ),
+  evalCodeMode: (script: string, max_operations?: number) =>
+    requestJson<{
+      ok: boolean;
+      value?: unknown;
+      logs?: string[];
+      operations_cap?: number;
+      active_molecule?: {
+        name: string;
+        formula: string;
+        atom_count: number;
+        bond_count: number;
+      };
+      diagnostic?: {
+        code: string;
+        message: string;
+        line: number | null;
+        column: number | null;
+        how_to_fix: string;
+        logs: string[];
+      };
+    }>("/api/ai/eval", {
+      method: "POST",
+      body: JSON.stringify({ script, max_operations }),
+    }),
+  fetchDoctor: () =>
+    requestJson<{
+      name: string;
+      version: string;
+      build: { git_head: string; target: string; profile: string; rustc: string };
+      mcp: {
+        protocols: string[];
+        framing: string[];
+        code_mode: {
+          tool: string;
+          engine: string;
+          default_max_operations: number;
+          hard_max_operations: number;
+          host_function_count: number;
+          host_functions: string[];
+        };
+      };
+      engines: unknown[];
+    }>("/api/ai/doctor"),
   computeReorganizationEnergy: (params: {
     carrier?: "hole" | "electron";
     e_n_n?: number;

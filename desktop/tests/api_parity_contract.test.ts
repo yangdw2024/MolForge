@@ -56,6 +56,8 @@ describe("API Parity Contract Verification", () => {
 
     const criticalRoutes = [
       "/api/ai/chat",
+      "/api/ai/eval",
+      "/api/ai/doctor",
       "/api/edit/clean_3d",
       "/api/edit/insert_fragment",
       "/api/library/inspect_smiles",
