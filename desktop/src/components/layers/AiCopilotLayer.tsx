@@ -5,6 +5,7 @@ import "katex/dist/katex.min.css";
 import { useStudioStore } from "../../store/useStudioStore";
 import { molApi } from "../../services/api";
 import { FloatingWindow } from "./FloatingWindow";
+import { CodeModeConsole } from "../common/CodeModeConsole";
 
 interface AiCopilotLayerProps {
   isOpen: boolean;
@@ -17,7 +18,9 @@ export const AiCopilotLayer: React.FC<AiCopilotLayerProps> = ({ isOpen, onClose 
   const aiLoading = useStudioStore((s) => s.aiLoading);
   const sendAiPrompt = useStudioStore((s) => s.sendAiPrompt);
   const runTask = useStudioStore((s) => s.runTask);
+  const refreshScene = useStudioStore((s) => s.refreshScene);
 
+  const [mode, setMode] = useState<"chat" | "code">("chat");
   const [input, setInput] = useState("");
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -134,7 +137,44 @@ export const AiCopilotLayer: React.FC<AiCopilotLayerProps> = ({ isOpen, onClose 
         >
           {summary?.spin_label || "Singlet"}
         </span>
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setMode("chat")}
+            className="text-[10.5px] px-2 py-0.5 rounded border cursor-pointer transition-colors"
+            style={{
+              backgroundColor: mode === "chat" ? "var(--accent-primary)" : "var(--bg-panel)",
+              borderColor: mode === "chat" ? "var(--accent-primary)" : "var(--border-subtle)",
+              color: mode === "chat" ? "var(--accent-contrast)" : "var(--text-secondary)",
+            }}
+          >
+            AI 对话
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("code")}
+            className="text-[10.5px] px-2 py-0.5 rounded border cursor-pointer transition-colors"
+            style={{
+              backgroundColor: mode === "code" ? "var(--accent-primary)" : "var(--bg-panel)",
+              borderColor: mode === "code" ? "var(--accent-primary)" : "var(--border-subtle)",
+              color: mode === "code" ? "var(--accent-contrast)" : "var(--text-secondary)",
+            }}
+          >
+            Code Mode
+          </button>
+        </div>
       </div>
+
+      {mode === "code" ? (
+        <div className="flex-1 overflow-y-auto p-3">
+          <CodeModeConsole
+            onDocumentMutated={() => {
+              void refreshScene();
+            }}
+          />
+        </div>
+      ) : (
+        <>
 
       {/* Messages Thread */}
       <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
@@ -319,6 +359,8 @@ export const AiCopilotLayer: React.FC<AiCopilotLayerProps> = ({ isOpen, onClose 
           <CornerDownLeft size={13} />
         </button>
       </div>
+        </>
+      )}
     </FloatingWindow>
   );
 };

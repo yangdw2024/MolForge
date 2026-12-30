@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.24.0 (2026-12-29)
+
+- **In-App Code Mode Drawer (`AiCopilotLayer.tsx`)**: Mounted `CodeModeConsole` directly inside the MolForge AI Copilot floating window via a `AI 对话 / Code Mode` switcher, wired to `useStudioStore.refreshScene()` so Rhai script mutations immediately update the live 2D/3D viewport.
+- **Full Production Bundle & Optimized Binary Verification**: Verified `desktop` production build (`npm run build` for Electron + React 19 Vite) alongside optimized Rust `--profile ci` binary micro-benchmarks.
+
 ## v0.23.0 (2026-12-29)
 
 - **High-Throughput Batch Screening CLI (`--screen`)**: Added `molforge-server --screen <dir> [--out <report.json|report.csv>] [--script <rhai>]` scanning directories of `.xyz`/`.mol`/`.sdf`/`.pdb`/`.mol2`/`.cdxml`/`.gjf`/`.mforge` files into validated JSON or RFC-4180 CSV screening tables (formula, MW, atoms, bonds, rings, geometry, spin state, chemistry validity, lint issue count, and optional per-molecule Rhai projections).
