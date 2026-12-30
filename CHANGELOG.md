@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.23.0 (2026-12-29)
+
+- **High-Throughput Batch Screening CLI (`--screen`)**: Added `molforge-server --screen <dir> [--out <report.json|report.csv>] [--script <rhai>]` scanning directories of `.xyz`/`.mol`/`.sdf`/`.pdb`/`.mol2`/`.cdxml`/`.gjf`/`.mforge` files into validated JSON or RFC-4180 CSV screening tables (formula, MW, atoms, bonds, rings, geometry, spin state, chemistry validity, lint issue count, and optional per-molecule Rhai projections).
+- **Desktop Rhai Code Mode Console (`CodeModeConsole.tsx`)**: Added an interactive React 19 Code Mode console wired to `molApi.evalCodeMode` with 3 built-in scientific recipes, live JSON/log output, and structured diagnostic `how_to_fix` alerts, verified by `desktop/tests/code_mode_console.test.tsx`.
+
 ## v0.22.0 (2026-12-29)
 
 - **Desktop-to-Rust Code Mode & Doctor HTTP API**: Added `POST /api/ai/eval` (running the 33-function Rhai sandbox directly against the live document) and `GET /api/ai/doctor` in `molforge-server`, plus typed `evalCodeMode` / `fetchDoctor` clients in `desktop/src/services/api.ts` verified by `api_parity_contract.test.ts`.

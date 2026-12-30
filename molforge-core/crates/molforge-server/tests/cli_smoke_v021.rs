@@ -98,3 +98,46 @@ fn cli_bench_reports_structured_timings() {
     assert!(j["benchmarks_ms_per_op"]["cdxml_roundtrip"].is_number());
     assert!(j["benchmarks_ms_per_op"]["rhai_code_mode_eval"].is_number());
 }
+
+#[test]
+fn cli_screen_directory_generates_json_and_csv_reports() {
+    let tmp = std::env::temp_dir().join(format!("molforge_screen_v023_{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp);
+    let b_xyz = tmp.join("01_benzene.xyz");
+    let c_xyz = tmp.join("02_caffeine.xyz");
+    let csv_out = tmp.join("screening.csv");
+
+    for (preset, dst) in [("benzene", &b_xyz), ("caffeine", &c_xyz)] {
+        let out = Command::new(bin())
+            .args(["--eval", &format!(r#"load_preset("{preset}"); export_xyz()"#)])
+            .output()
+            .expect("export preset");
+        assert!(out.status.success());
+        let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+        fs::write(dst, v["value"].as_str().expect("xyz")).expect("write xyz");
+    }
+
+    let screen = Command::new(bin())
+        .args([
+            "--screen",
+            tmp.to_str().expect("dir"),
+            "--out",
+            csv_out.to_str().expect("csv"),
+        ])
+        .output()
+        .expect("run --screen");
+    assert!(screen.status.success());
+    let summary: Value = serde_json::from_slice(&screen.stdout).expect("summary json");
+    assert_eq!(summary["ok"], true);
+    assert_eq!(summary["total"], 2);
+    assert_eq!(summary["passed"], 2);
+    assert_eq!(summary["failed"], 0);
+    assert_eq!(summary["format"], "csv");
+
+    let csv_text = fs::read_to_string(&csv_out).expect("read csv");
+    assert!(csv_text.contains("01_benzene.xyz"));
+    assert!(csv_text.contains("02_caffeine.xyz"));
+    assert!(csv_text.contains("C6H6"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
