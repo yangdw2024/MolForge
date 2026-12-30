@@ -11,6 +11,10 @@ calchem = ["molforge-core/calchem"]
 [dependencies]
 base64 = "0.22"
 molforge-core = { path = "../molforge-core" }
+rhai = { version = "1", default-features = false, features = ["std", "serde"] }
 serde.workspace = true
 serde_json.workspace = true
 tiny_http = "0.12"
+
+[lints]
+workspace = true

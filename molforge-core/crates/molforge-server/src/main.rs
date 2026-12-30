@@ -5,9 +5,14 @@
 
 #[macro_use]
 mod state;
+mod eval_vm;
 mod mcp;
 mod routes;
 mod security;
+
+pub mod build_info {
+    include!(concat!(env!("OUT_DIR"), "/build_info.rs"));
+}
 
 use security::{
     constant_time_eq, cors_headers, generate_auth_token, header_value, is_allowed_host,
@@ -17,11 +22,45 @@ use state::{err_response, AppState, HttpResponse};
 use std::sync::{Arc, Mutex};
 use tiny_http::{Method, Request, Response, StatusCode};
 
+pub fn doctor_report() -> serde_json::Value {
+    let engines =
+        molforge_core::engines::probe_all(&molforge_core::engines::EnginePaths::default(), None);
+    serde_json::json!({
+        "name": "molforge-studio",
+        "version": env!("CARGO_PKG_VERSION"),
+        "build": {
+            "git_head": build_info::BUILD_GIT_HEAD,
+            "target": build_info::BUILD_TARGET,
+            "profile": build_info::BUILD_PROFILE,
+            "rustc": build_info::BUILD_RUSTC
+        },
+        "mcp": {
+            "protocols": ["2024-11-05", "2025-06-18", "2025-11-25"],
+            "framing": ["newline-jsonrpc", "content-length"],
+            "code_mode": {
+                "tool": "molforge_eval",
+                "engine": "rhai",
+                "default_max_operations": eval_vm::DEFAULT_MAX_OPERATIONS,
+                "hard_max_operations": eval_vm::HARD_MAX_OPERATIONS
+            }
+        },
+        "engines": engines
+    })
+}
+
 fn main() {
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--version" | "-V" => {
                 println!("molforge-server {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "--doctor" => {
+                let report = doctor_report();
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string())
+                );
                 return;
             }
             "--mcp" => {
@@ -30,7 +69,7 @@ fn main() {
             }
             "--help" | "-h" => {
                 println!(
-                    "molforge-server {} — MolForge Studio Native Rust HTTP & MCP Core Server\n\nFlags:\n  --mcp                Run as a stdio JSON-RPC 2.0 MCP Server (16 OPV/molecular tools)\n  -V, --version        Print version and exit\n  -h, --help           Show this help\n\nEnv:\n  MOLFORGE_HOST        Bind address (default: 127.0.0.1)\n  MOLFORGE_PORT        TCP port (default: 18765)\n  MOLFORGE_AUTH_TOKEN  Bearer token (auto-generated if unset)\n  CALCHEM_BIN          Optional external calchem_cli executable path",
+                    "molforge-server {} — MolForge Studio Native Rust HTTP & MCP Core Server\n\nFlags:\n  --mcp                Run as a stdio JSON-RPC 2.0 MCP Server (dual-framing + Code Mode molforge_eval)\n  --doctor             Print build fingerprint, MCP capabilities, and local engine probes as JSON\n  -V, --version        Print version and exit\n  -h, --help           Show this help\n\nEnv:\n  MOLFORGE_HOST        Bind address (default: 127.0.0.1)\n  MOLFORGE_PORT        TCP port (default: 18765)\n  MOLFORGE_AUTH_TOKEN  Bearer token (auto-generated if unset)\n  MOLFORGE_MCP_RESULT_MB  Max single MCP result payload in MiB (default: 4, max: 16)\n  CALCHEM_BIN          Optional external calchem_cli executable path",
                     env!("CARGO_PKG_VERSION")
                 );
                 return;

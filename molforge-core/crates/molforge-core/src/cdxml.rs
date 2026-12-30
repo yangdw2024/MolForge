@@ -216,7 +216,7 @@ pub fn write_cdxml(mol: &Molecule, opts: &CdxmlExportOptions) -> String {
             }
         })
         .collect();
-    blens.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    blens.sort_by(|a, b| a.total_cmp(b));
     let med_len = if blens.is_empty() {
         DEFAULT_ANGSTROM_PER_BOND
     } else {

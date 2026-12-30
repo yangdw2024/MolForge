@@ -23,29 +23,11 @@ jobs:
           workspaces: molforge-core
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Enforce Zero Production .unwrap() Gate
+      - name: Enforce P2 Architecture, Hygiene & Strict v0.x Version Gates
         working-directory: .
         run: |
-          python3 - <<'PY'
-          import pathlib, sys
-          root = pathlib.Path("molforge-core/crates")
-          hits = []
-          for p in sorted(root.rglob("*.rs")):
-              if "tests" in p.parts:
-                  continue
-              in_test = False
-              for idx, ln in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
-                  if "#[cfg(test)]" in ln:
-                      in_test = True
-                  if not in_test and ".unwrap()" in ln and not ln.strip().startswith("//"):
-                      hits.append(f"{p}:{idx}: {ln.strip()}")
-          if hits:
-              print("ERROR: Production .unwrap() detected:")
-              for h in hits:
-                  print(" ", h)
-              sys.exit(1)
-          print("OK: 0 production .unwrap() calls across molforge-core/crates.")
-          PY
+          python3 scripts/ci/verify_architecture_gates.py
+          python3 scripts/ci/sync_versions.py --check
 
   rust-calchem-feature-check:
     name: Rust Core Optional CalChem Feature Check

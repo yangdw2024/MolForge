@@ -2,6 +2,20 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## [v0.19.0] - 2026-12-30
+
+### Added
+- **Pure-Rust Code Mode MCP (`molforge_eval` via `rhai`) & Build Diagnostics (`--doctor` / `molforge_doctor`)**: Added a deterministic Rhai scripting sandbox (`molforge-server/src/eval_vm.rs`) with hard operation fuel (`500,000` default / `2,000,000` max), expression depth, and string/array caps so AI agents can compose multi-step molecular loading, linting, 2D declashing, and XYZ/CDXML export in a single MCP round-trip with structured `line:col` + `how_to_fix` diagnostics. Added compile-time `build.rs` fingerprinting exposed via `molforge-server --doctor` and MCP `molforge_doctor`.
+- **Production-Hardened MCP `stdio` Transport (`mcp.rs`)**: Added dual wire framing (`Newline` JSON-RPC 2.0 + `Content-Length: N\r\n\r\n` LSP/MCP framing), bounded input reading (`16 MiB` cap) preventing OOM on malformed streams, `McpProtocol` negotiation (`2024-11-05` / `2025-06-18` / `2025-11-25`) with `structuredContent`, and per-result output byte budgeting (`MOLFORGE_MCP_RESULT_MB`, default `4 MiB`, returning actionable `OUTPUT_TOO_LARGE`).
+- **Fast `<2s` P2 Architecture Ratchet Gate & Strict `v0.x` Version Sync (`scripts/ci/verify_architecture_gates.py`, `scripts/ci/sync_versions.py`)**: Enforces zero production panics/unwraps, no broad `#[allow(warnings)]`, NaN-safe float sorting, zero hardcoded local paths, manifest version parity across all 5 packages, and a hard pre-1.0 (`v0.x`) version lock.
+- **Workspace Lints & Fast CI Profile (`molforge-core/Cargo.toml`)**: Enabled `[workspace.lints.rust]` (`warnings = "deny"`), `[workspace.lints.clippy]`, and `[profile.ci]` (`opt-level = 2`, `lto = false`, `codegen-units = 16`).
+
+### Fixed
+- **Eliminated 11 NaN-Unsafe Float Sorts Across `molforge-core`**: Replaced all `partial_cmp(...).unwrap_or(Ordering::Equal)` calls in `cdxml.rs`, `commands.rs`, `layout2d.rs`, `polymer.rs`, `qc.rs`, `summary.rs`, and `topology.rs` with `f64::total_cmp` to prevent Rust 1.81+ strict-weak-ordering panics on NaN inputs.
+
+### Changed
+- Updated `ENGINEERING_RULES.md` to reflect the Rust + Electron/React/WebGPU architecture and strict `v0.x` versioning policy, and refreshed `README_ZH.md` / `README.md` with one-line AI MCP onboarding instructions.
+
 ## [v0.18.0] - 2026-12-28
 
 ### Added

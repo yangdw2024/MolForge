@@ -330,7 +330,7 @@ fn principal_frame(points: &[[f64; 3]]) -> ([f64; 3], [[f64; 3]; 3], [f64; 3]) {
     }
     let (evals, evecs) = jacobi_3x3_eigen(cov);
     let mut order = [0usize, 1, 2];
-    order.sort_by(|&a, &b| evals[b].partial_cmp(&evals[a]).unwrap_or(std::cmp::Ordering::Equal));
+    order.sort_by(|&a, &b| evals[b].total_cmp(&evals[a]));
 
     let e_long = normalize([evecs[0][order[0]], evecs[1][order[0]], evecs[2][order[0]]]);
     let e_mid = normalize([evecs[0][order[1]], evecs[1][order[1]], evecs[2][order[1]]]);
@@ -657,7 +657,7 @@ pub fn compute_torsions(mol: &Molecule) -> Result<TorsionAnalysisResult> {
 
     items.sort_by(|a, b| {
         a.0.cmp(&b.0)
-            .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.1.total_cmp(&b.1))
     });
     let torsions: Vec<TorsionBond> = items.into_iter().map(|x| x.2).collect();
 
@@ -733,7 +733,7 @@ fn solve_kabsch(a_pts: &[[f64; 3]], b_pts: &[[f64; 3]]) -> ([[f64; 3]; 3], [f64;
     let hth = mat3_mul(mat3_transpose(h), h);
     let (evals, v) = jacobi_3x3_eigen(hth);
     let mut order = [0usize, 1, 2];
-    order.sort_by(|&i, &j| evals[j].partial_cmp(&evals[i]).unwrap_or(std::cmp::Ordering::Equal));
+    order.sort_by(|&i, &j| evals[j].total_cmp(&evals[i]));
 
     let v_sorted = [
         [v[0][order[0]], v[0][order[1]], v[0][order[2]]],
@@ -830,7 +830,7 @@ fn trimmed_kabsch(pairs: &[(usize, usize)], ref_mol: &Molecule, tgt_mol: &Molecu
             break;
         }
         let mut order: Vec<usize> = (0..m).collect();
-        order.sort_by(|&i, &j| res[i].partial_cmp(&res[j]).unwrap_or(std::cmp::Ordering::Equal));
+        order.sort_by(|&i, &j| res[i].total_cmp(&res[j]));
         let mut next_keep = vec![false; m];
         for &k in order.iter().take(nkeep) {
             next_keep[k] = true;

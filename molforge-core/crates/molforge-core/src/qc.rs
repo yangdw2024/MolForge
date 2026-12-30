@@ -162,7 +162,7 @@ pub fn run_tight_binding(mol: &Molecule) -> Result<TightBindingResult> {
 
     let (evals, evecs) = jacobi_symmetric_nxn(h);
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&i, &j| evals[i].partial_cmp(&evals[j]).unwrap_or(std::cmp::Ordering::Equal));
+    order.sort_by(|&i, &j| evals[i].total_cmp(&evals[j]));
 
     let n_occ = (n_pi_elec / 2).min(n);
     let mut total_pi = 0.0;

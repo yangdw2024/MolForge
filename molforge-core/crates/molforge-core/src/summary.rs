@@ -127,7 +127,7 @@ pub fn analyze_geometry_shape(mol: &Molecule) -> String {
     }
 
     let mut evals = jacobi_3x3_eigenvalues(cov);
-    evals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    evals.sort_by(|a, b| a.total_cmp(b));
     let rms = [
         evals[0].max(0.0).sqrt(),
         evals[1].max(0.0).sqrt(),

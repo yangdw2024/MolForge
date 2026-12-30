@@ -568,7 +568,7 @@ impl CommandBus {
                             .min_by(|u, v| {
                                 let du = dist2(u.pos, target);
                                 let dv = dist2(v.pos, target);
-                                du.partial_cmp(&dv).unwrap_or(std::cmp::Ordering::Equal)
+                                du.total_cmp(&dv)
                             })
                             .map(|a| a.id)
                         {

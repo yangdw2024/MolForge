@@ -22,37 +22,238 @@ use molforge_core::opv_forcefield::{
 use molforge_core::polymer::{assemble_polymer_2d, plan_copolymer_ratio};
 use molforge_core::presets::build_preset;
 use serde_json::{json, Value};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+const MAX_MCP_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+const DEFAULT_MCP_RESULT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_MCP_HEADER_LINES: usize = 32;
+const MAX_MCP_HEADER_LINE_BYTES: usize = 8 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum McpProtocol {
+    #[default]
+    V2024_11_05,
+    V2025_06_18,
+    V2025_11_25,
+}
+
+impl McpProtocol {
+    const SUPPORTED: [McpProtocol; 3] = [
+        Self::V2024_11_05,
+        Self::V2025_06_18,
+        Self::V2025_11_25,
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::V2024_11_05 => MCP_PROTOCOL_VERSION,
+            Self::V2025_06_18 => "2025-06-18",
+            Self::V2025_11_25 => "2025-11-25",
+        }
+    }
+
+    pub(crate) fn negotiate(requested: Option<&str>) -> Self {
+        let Some(date) = requested.filter(|s| s.len() == 10 && s.is_ascii()) else {
+            return Self::default();
+        };
+        Self::SUPPORTED
+            .into_iter()
+            .rev()
+            .find(|p| p.as_str() <= date)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn supports_structured_content(self) -> bool {
+        self >= Self::V2025_06_18
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WireFraming {
+    Newline,
+    ContentLength,
+}
+
+fn mcp_result_limit_bytes() -> usize {
+    std::env::var("MOLFORGE_MCP_RESULT_MB")
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .filter(|&mb| mb > 0)
+        .map(|mb| mb.saturating_mul(1024 * 1024).min(MAX_MCP_MESSAGE_BYTES))
+        .unwrap_or(DEFAULT_MCP_RESULT_BYTES)
+}
+
+fn read_line_bounded<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> io::Result<Option<Result<String, usize>>> {
+    let mut raw = Vec::new();
+    let limit = (max_bytes as u64).saturating_add(1);
+    let n = reader.take(limit).read_until(b'\n', &mut raw)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if raw.len() > max_bytes {
+        // Drain until newline or EOF so the stream can recover cleanly.
+        if !raw.ends_with(b"\n") {
+            let mut sink = Vec::new();
+            let _ = reader.read_until(b'\n', &mut sink);
+        }
+        return Ok(Some(Err(raw.len())));
+    }
+    match String::from_utf8(raw) {
+        Ok(s) => Ok(Some(Ok(s))),
+        Err(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "invalid UTF-8")),
+    }
+}
+
+pub(crate) fn read_mcp_frame<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> io::Result<Option<(WireFraming, Result<String, String>)>> {
+    loop {
+        let first = match read_line_bounded(reader, max_bytes)? {
+            None => return Ok(None),
+            Some(Err(len)) => {
+                return Ok(Some((
+                    WireFraming::Newline,
+                    Err(format!(
+                        "InputTooLarge: MCP line exceeds {max_bytes}-byte cap (saw >= {len} bytes)"
+                    )),
+                )));
+            }
+            Some(Ok(line)) => line,
+        };
+        let trimmed = first.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((hdr, val)) = trimmed.split_once(':') {
+            let hdr_l = hdr.trim().to_ascii_lowercase();
+            if hdr_l == "content-length" || hdr_l == "content-type" {
+                let mut content_length: Option<usize> = if hdr_l == "content-length" {
+                    val.trim().parse::<usize>().ok()
+                } else {
+                    None
+                };
+                for _ in 0..MAX_MCP_HEADER_LINES {
+                    let hline = match read_line_bounded(reader, MAX_MCP_HEADER_LINE_BYTES)? {
+                        None => return Ok(None),
+                        Some(Err(_)) => {
+                            return Ok(Some((
+                                WireFraming::ContentLength,
+                                Err("Header line exceeds cap".to_string()),
+                            )));
+                        }
+                        Some(Ok(l)) => l,
+                    };
+                    let ht = hline.trim();
+                    if ht.is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = ht.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            content_length = v.trim().parse::<usize>().ok();
+                        }
+                    }
+                }
+                let Some(len) = content_length else {
+                    return Ok(Some((
+                        WireFraming::ContentLength,
+                        Err("Missing or invalid Content-Length header".to_string()),
+                    )));
+                };
+                if len > max_bytes {
+                    let mut remaining = len;
+                    let mut discard = [0u8; 4096];
+                    while remaining > 0 {
+                        let chunk = remaining.min(discard.len());
+                        let got = reader.read(&mut discard[..chunk])?;
+                        if got == 0 {
+                            break;
+                        }
+                        remaining -= got;
+                    }
+                    return Ok(Some((
+                        WireFraming::ContentLength,
+                        Err(format!(
+                            "InputTooLarge: Content-Length {len} exceeds {max_bytes}-byte MCP limit"
+                        )),
+                    )));
+                }
+                let mut body = vec![0u8; len];
+                reader.read_exact(&mut body)?;
+                return match String::from_utf8(body) {
+                    Ok(s) => Ok(Some((WireFraming::ContentLength, Ok(s)))),
+                    Err(_) => Ok(Some((
+                        WireFraming::ContentLength,
+                        Err("Invalid UTF-8 in Content-Length payload".to_string()),
+                    ))),
+                };
+            }
+        }
+        return Ok(Some((WireFraming::Newline, Ok(trimmed.to_string()))));
+    }
+}
+
+pub(crate) fn write_mcp_frame<W: Write>(
+    out: &mut W,
+    framing: WireFraming,
+    payload: &Value,
+) -> io::Result<()> {
+    let body = serde_json::to_string(payload)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    match framing {
+        WireFraming::Newline => {
+            writeln!(out, "{body}")?;
+        }
+        WireFraming::ContentLength => {
+            write!(out, "Content-Length: {}\r\n\r\n{}", body.len(), body)?;
+        }
+    }
+    out.flush()
+}
 
 struct McpSession {
     mol: Molecule,
+    protocol: McpProtocol,
+    result_limit_bytes: usize,
 }
 
 impl McpSession {
     fn new() -> Self {
         let mol = build_preset("benzene").unwrap_or_else(|| Molecule::new("untitled"));
-        Self { mol }
+        Self {
+            mol,
+            protocol: McpProtocol::default(),
+            result_limit_bytes: mcp_result_limit_bytes(),
+        }
     }
 }
 
 pub fn run_stdio_mcp() {
     let stdin = io::stdin();
     let stdout = io::stdout();
+    let mut reader = stdin.lock();
     let mut out = stdout.lock();
     let mut session = McpSession::new();
 
-    for line_res in stdin.lock().lines() {
-        let Ok(line) = line_res else {
-            break;
+    while let Ok(Some((framing, frame_res))) = read_mcp_frame(&mut reader, MAX_MCP_MESSAGE_BYTES) {
+        let text = match frame_res {
+            Ok(s) => s,
+            Err(msg) => {
+                let err_resp = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": -32600, "message": msg }
+                });
+                let _ = write_mcp_frame(&mut out, framing, &err_resp);
+                continue;
+            }
         };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let parsed: Result<Value, _> = serde_json::from_str(trimmed);
+        let parsed: Result<Value, _> = serde_json::from_str(&text);
         let msg = match parsed {
             Ok(v) => v,
             Err(e) => {
@@ -61,15 +262,13 @@ pub fn run_stdio_mcp() {
                     "id": Value::Null,
                     "error": { "code": -32700, "message": format!("Parse error: {e}") }
                 });
-                let _ = writeln!(out, "{err_resp}");
-                let _ = out.flush();
+                let _ = write_mcp_frame(&mut out, framing, &err_resp);
                 continue;
             }
         };
 
         if let Some(resp) = handle_jsonrpc_message(&msg, &mut session) {
-            let _ = writeln!(out, "{resp}");
-            let _ = out.flush();
+            let _ = write_mcp_frame(&mut out, framing, &resp);
         }
     }
 }
@@ -85,16 +284,23 @@ fn handle_jsonrpc_message(msg: &Value, session: &mut McpSession) -> Option<Value
     let id = id.unwrap_or(Value::Null);
 
     let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": MCP_PROTOCOL_VERSION,
-            "capabilities": {
-                "tools": { "listChanged": false }
-            },
-            "serverInfo": {
-                "name": "molforge-studio",
-                "version": env!("CARGO_PKG_VERSION")
-            }
-        })),
+        "initialize" => {
+            let requested = msg
+                .get("params")
+                .and_then(|p| p.get("protocolVersion"))
+                .and_then(Value::as_str);
+            session.protocol = McpProtocol::negotiate(requested);
+            Ok(json!({
+                "protocolVersion": session.protocol.as_str(),
+                "capabilities": {
+                    "tools": { "listChanged": false }
+                },
+                "serverInfo": {
+                    "name": "molforge-studio",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }))
+        }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
         "tools/call" => {
@@ -102,13 +308,42 @@ fn handle_jsonrpc_message(msg: &Value, session: &mut McpSession) -> Option<Value
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             match call_tool(name, &args, session) {
-                Ok(payload) => Ok(json!({
-                    "content": [{
-                        "type": "text",
-                        "text": serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string())
-                    }],
-                    "isError": false
-                })),
+                Ok(payload) => {
+                    let rendered = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| payload.to_string());
+                    if rendered.len() > session.result_limit_bytes {
+                        let err_json = json!({
+                            "code": "OUTPUT_TOO_LARGE",
+                            "result_bytes": rendered.len(),
+                            "limit_bytes": session.result_limit_bytes,
+                            "how_to_fix": "Narrow the query, use molforge_eval to project only needed fields, or raise MOLFORGE_MCP_RESULT_MB (up to 16)."
+                        });
+                        Ok(json!({
+                            "content": [{
+                                "type": "text",
+                                "text": err_json.to_string()
+                            }],
+                            "isError": true
+                        }))
+                    } else if session.protocol.supports_structured_content() {
+                        Ok(json!({
+                            "content": [{
+                                "type": "text",
+                                "text": rendered
+                            }],
+                            "structuredContent": payload,
+                            "isError": false
+                        }))
+                    } else {
+                        Ok(json!({
+                            "content": [{
+                                "type": "text",
+                                "text": rendered
+                            }],
+                            "isError": false
+                        }))
+                    }
+                }
                 Err(err_msg) => Ok(json!({
                     "content": [{
                         "type": "text",
@@ -137,6 +372,27 @@ fn handle_jsonrpc_message(msg: &Value, session: &mut McpSession) -> Option<Value
 
 fn tool_definitions() -> Value {
     json!([
+        {
+            "name": "molforge_eval",
+            "description": "Code Mode sandbox: execute a deterministic pure-Rust Rhai script against the active molecule with hard operation/memory caps. Host functions: mol_info(), mol_name(), atom_count(), bond_count(), load_preset(id), lint(), declash_2d(passes), export_xyz(), export_cdxml().",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "script": { "type": "string", "description": "Rhai script source code to evaluate" },
+                    "max_operations": { "type": "integer", "description": "Optional operation fuel cap (default: 500000, max: 2000000)" }
+                },
+                "required": ["script"]
+            }
+        },
+        {
+            "name": "molforge_doctor",
+            "description": "Return build fingerprint (git HEAD, target, profile, rustc), MCP protocol & Code Mode capabilities, and detected local engine probes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
         {
             "name": "molforge_health",
             "description": "Return MolForge Studio version, supported ecosystem contract schemas, active molecule summary, and detected local computational engines (CalChem, DynaMol, GROMACS, WaveCraft, MolNova).",
@@ -381,6 +637,30 @@ fn mol_formula(mol: &Molecule) -> String {
 
 fn call_tool(name: &str, args: &Value, session: &mut McpSession) -> Result<Value, String> {
     match name {
+        "molforge_eval" => {
+            let script = args
+                .get("script")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| "missing required argument: script".to_string())?;
+            let max_ops = args.get("max_operations").and_then(Value::as_u64);
+            match crate::eval_vm::eval_mol_script(script, &mut session.mol, max_ops) {
+                Ok(out) => Ok(json!({
+                    "ok": true,
+                    "result": out.value,
+                    "logs": out.logs,
+                    "operations_cap": out.operations_cap,
+                    "active_molecule": {
+                        "name": session.mol.name,
+                        "formula": mol_formula(&session.mol),
+                        "atoms": session.mol.atoms.len(),
+                        "bonds": session.mol.bonds.len()
+                    }
+                })),
+                Err(diag) => Err(diag.to_json().to_string()),
+            }
+        }
+        "molforge_doctor" => Ok(crate::doctor_report()),
         "molforge_health" => {
             let engines = probe_all(&EnginePaths::default(), None);
             Ok(json!({
@@ -834,7 +1114,105 @@ mod tests {
         let tools = list_resp["result"]["tools"]
             .as_array()
             .expect("tools array");
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 18);
+    }
+
+    #[test]
+    fn mcp_protocol_negotiation_and_structured_content() {
+        let mut session = McpSession::new();
+        let init_req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25" }
+        });
+        let init_resp = handle_jsonrpc_message(&init_req, &mut session).expect("init response");
+        assert_eq!(init_resp["result"]["protocolVersion"], "2025-11-25");
+
+        let call_req = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "molforge_doctor", "arguments": {} }
+        });
+        let resp = handle_jsonrpc_message(&call_req, &mut session).expect("doctor response");
+        assert_eq!(resp["result"]["isError"], false);
+        assert_eq!(resp["result"]["structuredContent"]["version"], env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn mcp_dual_framing_content_length_and_newline() {
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let wire = format!("Content-Length: {}\r\n\r\n{}", body.len(), body);
+        let mut cursor = std::io::Cursor::new(wire.as_bytes());
+        let (framing, payload) = read_mcp_frame(&mut cursor, MAX_MCP_MESSAGE_BYTES)
+            .expect("io ok")
+            .expect("frame");
+        assert_eq!(framing, WireFraming::ContentLength);
+        assert_eq!(payload.expect("valid payload"), body);
+
+        let mut out = Vec::new();
+        write_mcp_frame(&mut out, WireFraming::ContentLength, &json!({"ok": true}))
+            .expect("write ok");
+        let text = String::from_utf8(out).expect("utf8");
+        assert!(text.starts_with("Content-Length: "));
+    }
+
+    #[test]
+    fn mcp_output_budget_returns_actionable_error() {
+        let mut session = McpSession::new();
+        session.result_limit_bytes = 64;
+        let call_req = json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": { "name": "molforge_doctor", "arguments": {} }
+        });
+        let resp = handle_jsonrpc_message(&call_req, &mut session).expect("resp");
+        assert_eq!(resp["result"]["isError"], true);
+        let text = resp["result"]["content"][0]["text"].as_str().expect("text");
+        assert!(text.contains("OUTPUT_TOO_LARGE"));
+        assert!(text.contains("how_to_fix"));
+    }
+
+    #[test]
+    fn mcp_eval_code_mode_executes_and_enforces_fuel() {
+        let mut session = McpSession::new();
+        let eval_req = json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "molforge_eval",
+                "arguments": {
+                    "script": "load_preset(\"caffeine\"); let n = atom_count(); print(\"atoms=\" + n); n"
+                }
+            }
+        });
+        let resp = handle_jsonrpc_message(&eval_req, &mut session).expect("eval resp");
+        assert_eq!(resp["result"]["isError"], false);
+        let text = resp["result"]["content"][0]["text"].as_str().expect("text");
+        let parsed: Value = serde_json::from_str(text).expect("json");
+        assert_eq!(parsed["result"], 24);
+        assert_eq!(parsed["active_molecule"]["name"], "Caffeine");
+
+        // Enforce operation fuel limit on infinite loop
+        let loop_req = json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "molforge_eval",
+                "arguments": {
+                    "script": "let i = 0; while true { i += 1; }",
+                    "max_operations": 5000
+                }
+            }
+        });
+        let loop_resp = handle_jsonrpc_message(&loop_req, &mut session).expect("loop resp");
+        assert_eq!(loop_resp["result"]["isError"], true);
+        let err_text = loop_resp["result"]["content"][0]["text"].as_str().expect("err");
+        assert!(err_text.contains("EVAL_FUEL_EXCEEDED"));
     }
 
     #[test]

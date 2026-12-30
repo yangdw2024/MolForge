@@ -61,7 +61,7 @@ pub fn median_bond_length_2d(mol: &Molecule) -> f64 {
     if lens.is_empty() {
         return 1.50;
     }
-    lens.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    lens.sort_by(|a, b| a.total_cmp(b));
     lens[lens.len() / 2]
 }
 
