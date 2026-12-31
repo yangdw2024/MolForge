@@ -4,6 +4,7 @@ import {
   CODE_MODE_HISTORY_LIMIT,
   buildParameterizedCall,
   extractTableModel,
+  filterTableRows,
   formatTableCell,
   isMultilineParam,
   loadPersistedHistory,
@@ -11,7 +12,7 @@ import {
   resolveFunctionParams,
   savePersistedHistory,
   serializeHistoryPack,
-  serializeOutputCsv,
+  serializeTableCsv,
   sortTableRows,
   type CodeModeHistoryEntry,
   type TableSortDirection,
@@ -93,6 +94,8 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     column: string;
     direction: TableSortDirection;
   } | null>(null);
+  const [tableFilterText, setTableFilterText] = useState<string>("");
+  const [tablePassedOnly, setTablePassedOnly] = useState<boolean>(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [activeSummary, setActiveSummary] = useState<string>("");
   const [diagnostic, setDiagnostic] = useState<{
@@ -135,14 +138,29 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   }, []);
 
   const outputTable = useMemo(() => extractTableModel(outputValue), [outputValue]);
-  const outputCsv = useMemo(() => serializeOutputCsv(outputValue), [outputValue]);
+  const hasOkColumn = useMemo(
+    () => (outputTable ? outputTable.columns.includes("ok") : false),
+    [outputTable]
+  );
+  const filteredTableRows = useMemo(() => {
+    if (!outputTable) return [];
+    return filterTableRows(
+      outputTable.rows,
+      tableFilterText,
+      hasOkColumn && tablePassedOnly
+    );
+  }, [outputTable, tableFilterText, hasOkColumn, tablePassedOnly]);
   const sortedTableRows = useMemo(() => {
     if (!outputTable) return [];
     if (!sortState || !outputTable.columns.includes(sortState.column)) {
-      return outputTable.rows;
+      return filteredTableRows;
     }
-    return sortTableRows(outputTable.rows, sortState.column, sortState.direction);
-  }, [outputTable, sortState]);
+    return sortTableRows(filteredTableRows, sortState.column, sortState.direction);
+  }, [outputTable, filteredTableRows, sortState]);
+  const outputCsv = useMemo(() => {
+    if (!outputTable) return null;
+    return serializeTableCsv(outputTable.columns, sortedTableRows);
+  }, [outputTable, sortedTableRows]);
 
   const filtered = useMemo(() => {
     if (!catalog) return [];
@@ -186,6 +204,8 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
         setOutputJson("");
         setOutputValue(null);
         setSortState(null);
+        setTableFilterText("");
+        setTablePassedOnly(false);
         setLogs(res.diagnostic.logs ?? []);
         summary = `${res.diagnostic.code}: ${res.diagnostic.message}`;
       } else {
@@ -193,6 +213,8 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
         setOutputJson(JSON.stringify(nextVal, null, 2));
         setOutputValue(nextVal);
         setSortState(null);
+        setTableFilterText("");
+        setTablePassedOnly(false);
         setOutputViewMode(extractTableModel(nextVal) ? "table" : "json");
         setLogs(res.logs ?? []);
         if (res.active_molecule) {
@@ -271,6 +293,8 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     setOutputJson("");
     setOutputValue(null);
     setSortState(null);
+    setTableFilterText("");
+    setTablePassedOnly(false);
     setOutputViewMode("table");
     setLogs([]);
     setDiagnostic(null);
@@ -748,7 +772,11 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                       : "border-slate-700 bg-slate-800/60 text-slate-300 hover:bg-slate-700"
                   }`}
                 >
-                  Table ({outputTable.rows.length})
+                  Table (
+                  {filteredTableRows.length !== outputTable.rows.length
+                    ? `${filteredTableRows.length}/${outputTable.rows.length}`
+                    : outputTable.rows.length}
+                  )
                 </button>
                 <button
                   type="button"
@@ -790,71 +818,122 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
           </div>
 
           {outputTable && outputViewMode === "table" ? (
-            <div className="max-h-56 overflow-auto rounded border border-slate-700/70 bg-slate-950">
-              <table
-                aria-label="Code Mode Output Table"
-                className="w-full border-collapse text-left font-mono text-[11px] text-slate-200"
-              >
-                <thead className="sticky top-0 bg-slate-900/95 text-slate-300">
-                  <tr>
-                    {outputTable.columns.map((col) => {
-                      const active = sortState?.column === col;
-                      const ariaSort = active
-                        ? sortState.direction === "asc"
-                          ? "ascending"
-                          : "descending"
-                        : "none";
-                      return (
-                        <th
-                          key={col}
-                          aria-sort={ariaSort}
-                          className="border-b border-slate-800 px-2 py-1 font-semibold whitespace-nowrap"
-                        >
-                          <button
-                            type="button"
-                            aria-label={`Sort by ${col}`}
-                            onClick={() => handleToggleSort(col)}
-                            className="inline-flex items-center gap-1 hover:text-sky-300"
-                          >
-                            <span>{col}</span>
-                            {active && (
-                              <span aria-hidden="true">
-                                {sortState.direction === "asc" ? "↑" : "↓"}
-                              </span>
-                            )}
-                          </button>
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedTableRows.map((row, rowIdx) => (
-                    <tr
-                      key={rowIdx}
-                      className="border-b border-slate-800/60 last:border-b-0 hover:bg-slate-900/60"
-                    >
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={tableFilterText}
+                  onChange={(e) => setTableFilterText(e.target.value)}
+                  placeholder="Filter rows…"
+                  aria-label="Filter table rows"
+                  className="min-w-0 flex-1 rounded border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                />
+                {hasOkColumn && (
+                  <button
+                    type="button"
+                    aria-label="Filter passed rows only"
+                    aria-pressed={tablePassedOnly}
+                    onClick={() => setTablePassedOnly((prev) => !prev)}
+                    className={`rounded border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap ${
+                      tablePassedOnly
+                        ? "border-emerald-500/80 bg-emerald-950/70 text-emerald-200"
+                        : "border-slate-700 bg-slate-800/60 text-slate-300 hover:bg-slate-700"
+                    }`}
+                  >
+                    Passed Only
+                  </button>
+                )}
+                {(tableFilterText || tablePassedOnly) && (
+                  <button
+                    type="button"
+                    aria-label="Clear table filter"
+                    onClick={() => {
+                      setTableFilterText("");
+                      setTablePassedOnly(false);
+                    }}
+                    className="rounded border border-slate-700 bg-slate-800/60 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+              <div className="max-h-56 overflow-auto rounded border border-slate-700/70 bg-slate-950">
+                <table
+                  aria-label="Code Mode Output Table"
+                  className="w-full border-collapse text-left font-mono text-[11px] text-slate-200"
+                >
+                  <thead className="sticky top-0 bg-slate-900/95 text-slate-300">
+                    <tr>
                       {outputTable.columns.map((col) => {
-                        const raw = row[col];
-                        const cellColor =
-                          col === "ok" && typeof raw === "boolean"
-                            ? raw
-                              ? "text-emerald-300"
-                              : "text-rose-300"
-                            : "text-sky-100";
+                        const active = sortState?.column === col;
+                        const ariaSort = active
+                          ? sortState.direction === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : "none";
                         return (
-                          <td
+                          <th
                             key={col}
-                            className={`px-2 py-1 whitespace-nowrap ${cellColor}`}
+                            aria-sort={ariaSort}
+                            className="border-b border-slate-800 px-2 py-1 font-semibold whitespace-nowrap"
                           >
-                            {formatTableCell(raw)}
-                          </td>
+                            <button
+                              type="button"
+                              aria-label={`Sort by ${col}`}
+                              onClick={() => handleToggleSort(col)}
+                              className="inline-flex items-center gap-1 hover:text-sky-300"
+                            >
+                              <span>{col}</span>
+                              {active && (
+                                <span aria-hidden="true">
+                                  {sortState.direction === "asc" ? "↑" : "↓"}
+                                </span>
+                              )}
+                            </button>
+                          </th>
                         );
                       })}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {sortedTableRows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={outputTable.columns.length}
+                          className="px-2 py-3 text-center text-slate-500"
+                        >
+                          No matching rows.
+                        </td>
+                      </tr>
+                    ) : (
+                      sortedTableRows.map((row, rowIdx) => (
+                        <tr
+                          key={rowIdx}
+                          className="border-b border-slate-800/60 last:border-b-0 hover:bg-slate-900/60"
+                        >
+                          {outputTable.columns.map((col) => {
+                            const raw = row[col];
+                            const cellColor =
+                              col === "ok" && typeof raw === "boolean"
+                                ? raw
+                                  ? "text-emerald-300"
+                                  : "text-rose-300"
+                                : "text-sky-100";
+                            return (
+                              <td
+                                key={col}
+                                className={`px-2 py-1 whitespace-nowrap ${cellColor}`}
+                              >
+                                {formatTableCell(raw)}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
             <pre

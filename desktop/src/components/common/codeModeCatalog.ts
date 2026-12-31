@@ -333,14 +333,48 @@ export function formatTableCell(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/**
+ * Filter table rows by a case-insensitive keyword across all cell values and an
+ * optional `passedOnly` toggle (`row.ok === true`). Never mutates the input array.
+ */
+export function filterTableRows(
+  rows: Record<string, unknown>[],
+  query: string,
+  passedOnly: boolean
+): Record<string, unknown>[] {
+  const q = query.trim().toLowerCase();
+  if (!q && !passedOnly) return rows;
+  return rows.filter((row) => {
+    if (passedOnly && row.ok !== true) return false;
+    if (!q) return true;
+    return Object.values(row).some((val) => {
+      if (val === null || val === undefined) return false;
+      const text =
+        typeof val === "string"
+          ? val
+          : typeof val === "number" || typeof val === "boolean"
+            ? String(val)
+            : JSON.stringify(val);
+      return text.toLowerCase().includes(q);
+    });
+  });
+}
+
+/** Serialize an explicit `(columns, rows)` table slice into RFC-4180 CSV. */
+export function serializeTableCsv(
+  columns: string[],
+  rows: Record<string, unknown>[]
+): string {
+  const lines: string[] = [columns.map((c) => escapeCsvCell(c)).join(",")];
+  for (const row of rows) {
+    lines.push(columns.map((col) => escapeCsvCell(row[col])).join(","));
+  }
+  return `${lines.join("\r\n")}\r\n`;
+}
+
 /** Serialize tabular Code Mode output (`screen_sdf` rows or object array) into RFC-4180 CSV. */
 export function serializeOutputCsv(value: unknown): string | null {
   const table = extractTableModel(value);
   if (!table) return null;
-
-  const lines: string[] = [table.columns.map((c) => escapeCsvCell(c)).join(",")];
-  for (const row of table.rows) {
-    lines.push(table.columns.map((col) => escapeCsvCell(row[col])).join(","));
-  }
-  return `${lines.join("\r\n")}\r\n`;
+  return serializeTableCsv(table.columns, table.rows);
 }

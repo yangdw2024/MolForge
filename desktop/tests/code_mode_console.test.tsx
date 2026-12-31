@@ -11,6 +11,7 @@ import {
   escapeCsvCell,
   extractTableModel,
   extractTabularRows,
+  filterTableRows,
   formatRhaiLiteral,
   formatTableCell,
   isMultilineParam,
@@ -20,6 +21,7 @@ import {
   savePersistedHistory,
   serializeHistoryPack,
   serializeOutputCsv,
+  serializeTableCsv,
   sortTableRows,
 } from "../src/components/common/codeModeCatalog";
 import { molApi, type HostFunctionSpec } from "../src/services/api";
@@ -693,6 +695,101 @@ describe("CodeModeConsole run history", () => {
     expect(screen.queryByLabelText("Output View Mode")).toBeNull();
     expect(screen.queryByLabelText("Code Mode Output Table")).toBeNull();
   });
+
+  it("filters table rows by keyword and Passed Only, and exports the filtered/sorted slice to CSV", async () => {
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const capturedBlobs: Blob[] = [];
+    URL.createObjectURL = vi.fn<(obj: Blob | MediaSource) => string>((obj) => {
+      if (obj instanceof Blob) capturedBlobs.push(obj);
+      return "blob:filtered-csv";
+    });
+    URL.revokeObjectURL = vi.fn<(url: string) => void>(() => undefined);
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    try {
+      vi.spyOn(molApi, "evalCodeMode").mockResolvedValueOnce({
+        ok: true,
+        value: {
+          total_in_payload: 3,
+          processed: 3,
+          passed: 2,
+          failed: 1,
+          truncated: false,
+          rows: [
+            { index: 0, name: "Benzene", ok: true, mw: 78.114 },
+            { index: 1, name: "Water", ok: true, mw: 18.015 },
+            { index: 2, name: "Broken", ok: false, error: "bad header" },
+          ],
+        },
+        logs: [],
+      });
+
+      render(<CodeModeConsole />);
+      await waitFor(() => {
+        expect(screen.getByText(`Code Mode (Rhai · ${CATALOG.length} Host Fns)`)).toBeTruthy();
+      });
+
+      fireEvent.click(screen.getByText("Run Script"));
+      await waitFor(() => {
+        expect(screen.getByLabelText("Code Mode Output Table")).toBeTruthy();
+      });
+
+      const getRowNames = () => {
+        const table = screen.getByLabelText("Code Mode Output Table");
+        return Array.from(table.querySelectorAll("tbody tr")).map(
+          (tr) => tr.querySelectorAll("td")[1]?.textContent ?? ""
+        );
+      };
+
+      // Toggle Passed Only -> hides "Broken" and updates count badge to 2/3.
+      const passedBtn = screen.getByLabelText("Filter passed rows only");
+      fireEvent.click(passedBtn);
+      expect(passedBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByLabelText("Show Table Output").textContent).toContain("2/3");
+      expect(getRowNames()).toEqual(["Benzene", "Water"]);
+
+      // Sort ascending by mw then export CSV -> only the 2 passed rows in sorted order.
+      fireEvent.click(screen.getByLabelText("Sort by mw"));
+      expect(getRowNames()).toEqual(["Water", "Benzene"]);
+      fireEvent.click(screen.getByLabelText("Export Output CSV"));
+      expect(capturedBlobs).toHaveLength(1);
+      const csvText = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(reader.error ?? new Error("Failed to read Blob"));
+        reader.readAsText(capturedBlobs[0]);
+      });
+      expect(csvText).toBe(
+        [
+          "index,name,ok,mw,error",
+          "1,Water,true,18.015,",
+          "0,Benzene,true,78.114,",
+        ].join("\r\n") + "\r\n"
+      );
+
+      // Keyword filter narrows to 1 row, then zero-match shows fallback, then Reset restores all 3.
+      const filterInput = screen.getByLabelText("Filter table rows");
+      fireEvent.change(filterInput, { target: { value: "water" } });
+      expect(screen.getByLabelText("Show Table Output").textContent).toContain("1/3");
+      expect(getRowNames()).toEqual(["Water"]);
+
+      fireEvent.change(filterInput, { target: { value: "nonexistent-mol" } });
+      expect(screen.getByLabelText("Code Mode Output Table").textContent).toContain(
+        "No matching rows."
+      );
+
+      fireEvent.click(screen.getByLabelText("Clear table filter"));
+      expect(screen.getByLabelText("Show Table Output").textContent).toContain("(3)");
+      expect(getRowNames()).toEqual(["Water", "Benzene", "Broken"]);
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      clickSpy.mockRestore();
+    }
+  });
 });
 
 describe("codeModeCatalog persistence & multiline helpers", () => {
@@ -844,5 +941,22 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
     expect(formatTableCell(12)).toBe("12");
     expect(formatTableCell(78.1149)).toBe("78.115");
     expect(formatTableCell({ a: 1 })).toBe('{"a":1}');
+  });
+
+  it("filters table rows case-insensitively with optional passedOnly and serializes explicit slices", () => {
+    const rows = [
+      { id: "m1", name: "Benzene", formula: "C6H6", ok: true },
+      { id: "m2", name: "Water", formula: "H2O", ok: true },
+      { id: "m3", name: "BadWater", ok: false, error: "parse error" },
+    ];
+    expect(filterTableRows(rows, "", false)).toBe(rows);
+    expect(filterTableRows(rows, "WATER", false).map((r) => r.id)).toEqual(["m2", "m3"]);
+    expect(filterTableRows(rows, "", true).map((r) => r.id)).toEqual(["m1", "m2"]);
+    expect(filterTableRows(rows, "water", true).map((r) => r.id)).toEqual(["m2"]);
+    expect(filterTableRows(rows, "parse", false).map((r) => r.id)).toEqual(["m3"]);
+    expect(filterTableRows(rows, "missing", false)).toEqual([]);
+
+    expect(serializeTableCsv(["id", "name"], [])).toBe("id,name\r\n");
+    expect(serializeTableCsv(["id", "name"], [rows[1]])).toBe("id,name\r\nm2,Water\r\n");
   });
 });

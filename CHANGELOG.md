@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.39.0 (2026-12-31)
+
+- **Code Mode 表格行关键字过滤、`Passed Only` 快捷筛选与过滤切片导出 CSV (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增纯函数 `filterTableRows`（全列不区分大小写子串匹配 + 可选 `row.ok === true` 筛选，不修改原数组）与 `serializeTableCsv`（与 `serializeOutputCsv` 共享单一 RFC-4180 序列化实现）；`CodeModeConsole` 表格视图新增过滤输入框、条件 `Passed Only` 切换按钮与 `Reset` 按钮，实时在 `Table (filtered/total)` 徽章展示命中行数，无匹配时展示空态提示，且 `Export CSV` 自动导出当前**已过滤并排序**的命中子集。
+- **筛选与切片导出回归测试 (`desktop/tests/code_mode_console.test.tsx`)**: 新增 `filterTableRows` / `serializeTableCsv` 边界单测及 `CodeModeConsole` 组合筛选（`Passed Only` + 排序 + 关键字 + 重置）并断言导出 CSV Blob 内容的组件测试（前端全量测试 61 → 63，零 `act(...)` 警告）。
+
 ## v0.38.0 (2026-12-31)
 
 - **Code Mode 表格型输出内联预览、列排序与 `Table / JSON` 视图切换 (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增纯函数 `extractTableModel`、`sortTableRows` 与 `formatTableCell`，并与 `serializeOutputCsv` 共享确定性字段并集逻辑；`sortTableRows` 不修改原数组，支持数值、布尔与不区分大小写字符串排序且始终将缺失值（`null`/`undefined`）沉底；`CodeModeConsole` 对 `screen_sdf` `{ rows: [...] }` 或对象数组输出默认展示带点击列头排序（`aria-sort` + `↑`/`↓` 指示、`ok` 布尔态高亮）的紧凑表格预览，并可在 `Table (N)` 与原始 `JSON` 视图之间一键切换（非表格输出自动隐藏切换条并直显 JSON）。

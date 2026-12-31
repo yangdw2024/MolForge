@@ -643,6 +643,45 @@
 2. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs` 并在真机路径回归 `Multi-SDF Screen` 表格排序、JSON/CSV 输出导出与表面遥测 HUD。
 3. **Code Mode 表格行筛选与快速检索**：在 `Table` 视图顶部增加轻量关键字过滤与 `Passed Only` 切换，方便从百条级 `screen_sdf` 结果中即时定位目标分子。
 
+---
+
+## 18. Sprint 15 记录（v0.38.0 → v0.39.0）
+
+- **日期**：2026-12-31
+- **垂直切片目标**：为桌面端 Code Mode 内联表格视图落地**实时关键字行过滤、`Passed Only` 快捷筛选与筛选/排序后切片 CSV 导出**，补齐百条级 `screen_sdf` 批筛结果的端内定位、二次筛除与精简导出闭环。
+- **执行方式**：豆包 CLI 本月付费额度耗尽（`paid_quota_exhausted`），按降级策略由编排总管通过本地代理桥接完成端到端实现与全量八重门禁验证。
+
+### 18.1 核心改动
+
+1. **表格筛选与切片 CSV 序列化纯函数（`desktop/src/components/common/codeModeCatalog.ts`）**
+   - 新增 `filterTableRows(rows, query, passedOnly)`：不修改原数组，支持不区分大小写的全列非空单元格子串检索，并可叠加 `row.ok === true` 过滤。
+   - 新增 `serializeTableCsv(columns, rows)`：直接将给定列头与行切片序列化为 RFC-4180 CRLF CSV，`serializeOutputCsv` 改为委托该函数，确保全量与切片导出共用同一转义与格式逻辑。
+2. **Code Mode 表格过滤条与切片导出联动（`desktop/src/components/common/CodeModeConsole.tsx`）**
+   - 新增 `tableFilterText` 与 `tablePassedOnly` 状态；检测到结果包含 `ok` 列时自动显示 `Passed Only` 切换按钮，并在有激活筛选条件时显示 `Reset` 按钮与 `Table (filtered/total)` 计数标签；筛选无命中时渲染 `No matching rows.` 空态提示。
+   - 重构排序与 CSV 导出管线：`filteredTableRows → sortedTableRows → serializeTableCsv(outputTable.columns, sortedTableRows)`，使 `Export CSV` 自动导出当前所见即所得的筛选并排序结果切片；重新运行脚本或清空输出时自动重置筛选条件。
+3. **测试与文档同步（`desktop/tests/code_mode_console.test.tsx` + 5 处版本清单 + `CHANGELOG.md` / `README.md` / `README_ZH.md`）**
+   - 新增 `filterTableRows` / `serializeTableCsv` 纯函数单测及 `CodeModeConsole` 筛选、排序、切片 CSV `Blob` 内容校验与重置交互测试（前端测试 61 → 63，零 `act(...)` 警告）。
+   - 严格锁定 `v0.x`：`sync_versions.py 0.39.0` 同步五处版本清单及锁文件。
+
+### 18.2 外环八重门禁验收结果
+
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations）
+- `python scripts/ci/sync_versions.py --check`：OK（all 5 manifests == `0.39.0`，strict `v0.x` verified）
+- `cargo test --workspace --jobs 2`：108/108 passed
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 0 errors/warnings、`npm test` 7/7 文件 63/63 通过（0 `act(...)` 警告）、`npm run build` 通过（主 chunk `482.99 kB` / gzip `133.69 kB`）
+
+### 18.3 本轮经验沉淀
+
+1. **所见即所得的切片导出管线**：将 `Export CSV` 直接绑定到 `sortedTableRows`（经过 `filterTableRows → sortTableRows`）而非原始 `result`，科研用户勾选 `Passed Only` 并按 `mw` 排序后即可一键导出干净的达标候选子表。
+2. **jsdom 环境读取 `Blob` 内容优先使用 `FileReader`**：在 jsdom + Node 混合测试环境中，Node 原生 `new Response(jsdomBlob).text()` 会把 jsdom `Blob` 退化为 `"[object Blob]"`，改用 `FileReader.readAsText(blob)` 可稳定校验真实导出的 CRLF CSV 文本。
+
+### 18.4 下一阶段候选里程碑（v0.40.0 高杠杆项）
+
+1. **OPV / DynaMol 产物校验器桌面端联动**：在桌面端 UI 直接调用 `molforge-server --verify-bundle` / 后端 HTTP 校验接口展示 `dynamol.run_bundle.v1` 完整性徽章。
+2. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs` 并在真机路径回归 `Multi-SDF Screen` 表格筛选/排序、切片 CSV 导出与表面遥测 HUD。
+3. **Code Mode `screen_sdf` 表格点击行即刻加载至画布**：在 `Table` 视图中为达标分子行增加一键 `Load` 操作，将批筛命中结构直接送入 3D 视口审阅。
+
 
 
 

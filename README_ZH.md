@@ -2,7 +2,7 @@
 
 **轻量级 AI 辅助分子结构准备、2D/3D 检查、出版级出图与本地计算引擎调度工作台（Electron 35 + React 19 + WebGPU + 纯 Rust 内核）。**
 
-- **本期亮点（`v0.38.0`）**：桌面端 Code Mode 表格型输出新增默认内联表格预览、点击列头确定性排序（数值/布尔/字符串排序且缺失值始终沉底）以及 `Table / JSON` 视图一键切换，补齐表格模型与排序交互回归测试（前端测试 59 → 61）。
+- **本期亮点（`v0.39.0`）**：桌面端 Code Mode 内联表格视图新增实时关键字过滤、`Passed Only` 快捷筛选（`ok` 列存在时自动展示）、`Table (filtered/total)` 计数提示与一键重置，且 `Export CSV` 同步导出当前筛选并排序后的结果切片，补齐筛选与切片导出回归测试（前端测试 61 → 63）。
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 [![Release](https://img.shields.io/github/v/release/yangdw2024/MolForge)](https://github.com/yangdw2024/MolForge/releases)
@@ -14,9 +14,9 @@
 
 ---
 
-## 全功能实测演示（`v0.38.0`）
+## 全功能实测演示（`v0.39.0`）
 
-![MolForge Studio v0.38.0 全功能演示](./docs/assets/molforge_demo_workflow.gif)
+![MolForge Studio v0.39.0 全功能演示](./docs/assets/molforge_demo_workflow.gif)
 
 | 2D/3D 分屏编辑器（纯正冷炭灰 + 钴蓝默认） | 50:50 分栏 + 甘草棒 (`Licorice 0.16 Å`) |
 | :---: | :---: |
@@ -40,7 +40,7 @@
 https://github.com/yangdw2024/MolForge 帮我下载或安装 MolForge Studio，把 molforge-server --mcp 配置成当前 AI 工具的 MCP Server；配置好后先运行 molforge-server --doctor 和 molforge_eval 自检一遍，确认可用后教我怎么用。
 ```
 
-- **跨平台 Releases（`v0.38.0`，零 Python 依赖）**：前往 [GitHub Releases](https://github.com/yangdw2024/MolForge/releases) 下载 Windows / Linux / macOS `molforge-server` 归档与 `SHA256SUMS.txt`；支持 `molforge-server --doctor` 一键输出构建指纹与本地引擎自检，以及内置 `molforge_eval`（纯 Rust Rhai Code Mode 沙箱）的 18 个原生 MCP 工具；运行 `python examples/opv_pm6_y6_demo/run_demo.py` 可 3 分钟复现完整 OPV 闭环（`opv.molecule.v1 → opv.qc_couplings.v1 → dynamol.run_bundle.v1 → verify_provenance.py`）。
+- **跨平台 Releases（`v0.39.0`，零 Python 依赖）**：前往 [GitHub Releases](https://github.com/yangdw2024/MolForge/releases) 下载 Windows / Linux / macOS `molforge-server` 归档与 `SHA256SUMS.txt`；支持 `molforge-server --doctor` 一键输出构建指纹与本地引擎自检，以及内置 `molforge_eval`（纯 Rust Rhai Code Mode 沙箱）的 18 个原生 MCP 工具；运行 `python examples/opv_pm6_y6_demo/run_demo.py` 可 3 分钟复现完整 OPV 闭环（`opv.molecule.v1 → opv.qc_couplings.v1 → dynamol.run_bundle.v1 → verify_provenance.py`）。
 - **PyPI CLI 启动器**：
   ```powershell
   pip install -U molforge-studio
