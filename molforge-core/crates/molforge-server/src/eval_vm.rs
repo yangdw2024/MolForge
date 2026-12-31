@@ -65,7 +65,7 @@ pub struct HostParamSpec {
     pub default_value: &'static str,
 }
 
-/// The complete, ordered catalogue of the 34 registered Rhai host functions.
+/// The complete, ordered catalogue of the 35 registered Rhai host functions.
 ///
 /// Categories: `inspect` (read-only queries), `build` (load/replace molecule),
 /// `edit` (mutate in place), `geometry` (spatial analysis), `export`
@@ -105,6 +105,7 @@ pub const HOST_API_CATALOG: &[HostFunctionSpec] = &[
     HostFunctionSpec { name: "export_orca", category: "qc", signature: "export_orca(method: string, basis: string, charge: int, mult: int, optimize: bool) -> string", summary: "Generate an ORCA input file.", params: &[HostParamSpec { name: "method", param_type: "string", default_value: "B3LYP" }, HostParamSpec { name: "basis", param_type: "string", default_value: "def2-SVP" }, HostParamSpec { name: "charge", param_type: "int", default_value: "0" }, HostParamSpec { name: "mult", param_type: "int", default_value: "1" }, HostParamSpec { name: "optimize", param_type: "bool", default_value: "true" }], return_type: "string", mutates: false },
     HostFunctionSpec { name: "export_xtb", category: "qc", signature: "export_xtb(method: string, charge: int, mult: int) -> string", summary: "Generate an xTB input file.", params: &[HostParamSpec { name: "method", param_type: "string", default_value: "GFN2-xTB" }, HostParamSpec { name: "charge", param_type: "int", default_value: "0" }, HostParamSpec { name: "mult", param_type: "int", default_value: "1" }], return_type: "string", mutates: false },
     HostFunctionSpec { name: "screen_sdf", category: "inspect", signature: "screen_sdf(text: string, max_records: int) -> map", summary: "Split and screen a multi-record SDF payload ($$$$-delimited) without mutating the active molecule.", params: &[HostParamSpec { name: "text", param_type: "string", default_value: "" }, HostParamSpec { name: "max_records", param_type: "int", default_value: "100" }], return_type: "map", mutates: false },
+    HostFunctionSpec { name: "load_sdf_record", category: "build", signature: "load_sdf_record(text: string, index: int) -> bool", summary: "Load a 1-based record from a multi-record SDF payload ($$$$-delimited) into the active molecule.", params: &[HostParamSpec { name: "text", param_type: "string", default_value: "" }, HostParamSpec { name: "index", param_type: "int", default_value: "1" }], return_type: "bool", mutates: true },
 ];
 
 /// Returns the full structured host-function catalogue (single source of truth).
@@ -402,6 +403,26 @@ pub fn eval_mol_script(
     }
     {
         let m = Rc::clone(&shared_mol);
+        engine.register_fn("load_sdf_record", move |text: &str, index: i64| -> bool {
+            if index < 1 {
+                return false;
+            }
+            let Some(zero_idx) = usize::try_from(index - 1).ok() else {
+                return false;
+            };
+            let records = split_sdf_records(text);
+            let Some(record) = records.get(zero_idx) else {
+                return false;
+            };
+            let Ok(parsed) = parse_mol_v2000(record, &format!("sdf_record_{index}")) else {
+                return false;
+            };
+            *m.borrow_mut() = parsed;
+            true
+        });
+    }
+    {
+        let m = Rc::clone(&shared_mol);
         engine.register_fn(
             "import_pdb",
             move |text: &str, name: &str| -> Result<Dynamic, Box<EvalAltResult>> {
@@ -689,7 +710,7 @@ mod tests {
     #[test]
     fn host_catalog_is_complete_unique_and_well_formed() {
         let catalog = host_api_catalog();
-        assert_eq!(catalog.len(), 34, "expected exactly 34 host functions");
+        assert_eq!(catalog.len(), 35, "expected exactly 35 host functions");
 
         let allowed: &[&str] = &["inspect", "build", "edit", "geometry", "export", "qc"];
         let mut names = std::collections::HashSet::new();
@@ -725,6 +746,7 @@ mod tests {
             "import_mol",
             "import_pdb",
             "import_cdxml",
+            "load_sdf_record",
         ];
         for spec in &catalog {
             let expected = mutating.contains(&spec.name);
@@ -734,6 +756,37 @@ mod tests {
                 spec.name
             );
         }
+    }
+
+    #[test]
+    fn load_sdf_record_loads_valid_record_and_rejects_bad_or_oob_without_mutating() {
+        let mut active = build_preset("benzene").expect("benzene preset");
+        let script = r#"
+            let benzene = export_mol();
+            load_preset("water");
+            let water = export_mol();
+            load_preset("caffeine");
+            let payload = benzene + "\n$$$$\n" + water + "\n$$$$\n";
+            let loaded = load_sdf_record(payload, 2);
+            let loaded_formula = formula();
+            let bad = load_sdf_record("not a molfile", 1);
+            let after_bad_formula = formula();
+            let oob = load_sdf_record(payload, 3);
+            let after_oob_formula = formula();
+            let zero = load_sdf_record(payload, 0);
+            #{ loaded: loaded, loaded_formula: loaded_formula, bad: bad,
+               after_bad_formula: after_bad_formula, oob: oob,
+               after_oob_formula: after_oob_formula, zero: zero }
+        "#;
+        let out = eval_mol_script(script, &mut active, None).expect("load script");
+        assert_eq!(out.value["loaded"], true);
+        assert_eq!(out.value["loaded_formula"], "H2O");
+        assert_eq!(out.value["bad"], false);
+        assert_eq!(out.value["after_bad_formula"], "H2O");
+        assert_eq!(out.value["oob"], false);
+        assert_eq!(out.value["after_oob_formula"], "H2O");
+        assert_eq!(out.value["zero"], false);
+        assert_eq!(active.name, "sdf_record_2");
     }
 
     #[test]

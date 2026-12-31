@@ -7,6 +7,7 @@ import {
 import {
   CODE_MODE_HISTORY_SCHEMA,
   CODE_MODE_HISTORY_STORAGE_KEY,
+  buildLoadSdfRecordScript,
   buildParameterizedCall,
   escapeCsvCell,
   extractTableModel,
@@ -84,7 +85,7 @@ function mockDoctor() {
         engine: "rhai",
         default_max_operations: 500000,
         hard_max_operations: 2000000,
-        host_function_count: 34,
+        host_function_count: 35,
         host_functions: ["atom_count", "load_preset", "export_gjf", "screen_sdf"],
       },
     },
@@ -226,6 +227,45 @@ describe("CodeModeConsole", () => {
       );
     });
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads only valid screen_sdf rows and preserves the table output", async () => {
+    const evalSpy = vi.spyOn(molApi, "evalCodeMode");
+    evalSpy.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        rows: [
+          { index: 1, name: "Benzene", ok: true },
+          { index: 2, name: "Water", ok: true },
+          { index: 3, name: "Broken", ok: false },
+        ],
+      },
+      logs: [],
+    });
+    evalSpy.mockResolvedValueOnce({ ok: true, result: true, value: true, logs: [] });
+    const onMutated = vi.fn();
+
+    render(<CodeModeConsole onDocumentMutated={onMutated} />);
+    fireEvent.change(screen.getByLabelText("Rhai Script Input"), {
+      target: { value: "screen_sdf(payload, 50)" },
+    });
+    fireEvent.click(screen.getByText("Run Script"));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Code Mode Output Table")).toBeTruthy();
+      expect(screen.getByLabelText("Load record #2 to canvas")).toBeTruthy();
+    });
+    expect(screen.queryByLabelText("Load record #3 to canvas")).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("Load record #2 to canvas"));
+    await waitFor(() => {
+      expect(evalSpy).toHaveBeenNthCalledWith(2, {
+        script: "load_sdf_record(payload, 2)",
+      });
+      expect(onMutated).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Loaded record #2 (Water) to canvas")).toBeTruthy();
+    });
+    expect(screen.getByLabelText("Code Mode Output Table")).toBeTruthy();
   });
 });
 
@@ -799,9 +839,14 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
     expect(isMultilineParam("import_pdb", "text")).toBe(true);
     expect(isMultilineParam("import_cdxml", "xml")).toBe(true);
     expect(isMultilineParam("screen_sdf", "text")).toBe(true);
+    expect(isMultilineParam("load_sdf_record", "text")).toBe(true);
     expect(isMultilineParam("screen_sdf", "max_records")).toBe(false);
     expect(isMultilineParam("import_xyz", "name")).toBe(false);
     expect(isMultilineParam("export_gjf", "method")).toBe(false);
+    expect(buildLoadSdfRecordScript("let x = 1;\nscreen_sdf(payload, 50);  ", 2)).toBe(
+      "let x = 1;\nload_sdf_record(payload, 2)"
+    );
+    expect(buildLoadSdfRecordScript("screen_sdf(payload, 50)", 0)).toBeNull();
 
     const screenSdfSpec: HostFunctionSpec = {
       name: "screen_sdf",

@@ -3,6 +3,7 @@ import { molApi, type HostFunctionSpec } from "../../services/api";
 import {
   CODE_MODE_HISTORY_LIMIT,
   buildParameterizedCall,
+  buildLoadSdfRecordScript,
   extractTableModel,
   filterTableRows,
   formatTableCell,
@@ -98,6 +99,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   const [tablePassedOnly, setTablePassedOnly] = useState<boolean>(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [activeSummary, setActiveSummary] = useState<string>("");
+  const [lastRunScript, setLastRunScript] = useState<string>("");
   const [diagnostic, setDiagnostic] = useState<{
     code: string;
     message: string;
@@ -138,6 +140,11 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   }, []);
 
   const outputTable = useMemo(() => extractTableModel(outputValue), [outputValue]);
+  const canLoadSdfRows = Boolean(
+    outputTable &&
+      outputTable.columns.includes("index") &&
+      buildLoadSdfRecordScript(lastRunScript, 1) !== null
+  );
   const hasOkColumn = useMemo(
     () => (outputTable ? outputTable.columns.includes("ok") : false),
     [outputTable]
@@ -209,6 +216,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
         setLogs(res.diagnostic.logs ?? []);
         summary = `${res.diagnostic.code}: ${res.diagnostic.message}`;
       } else {
+        setLastRunScript(code);
         const nextVal = res.value ?? null;
         setOutputJson(JSON.stringify(nextVal, null, 2));
         setOutputValue(nextVal);
@@ -299,6 +307,34 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     setLogs([]);
     setDiagnostic(null);
     setActiveSummary("");
+    setLastRunScript("");
+  };
+
+  const loadSdfRow = async (row: Record<string, unknown>) => {
+    if (
+      row.ok !== true ||
+      typeof row.index !== "number" ||
+      !Number.isInteger(row.index) ||
+      row.index < 1
+    ) {
+      return;
+    }
+    const loadScript = buildLoadSdfRecordScript(lastRunScript, row.index);
+    if (!loadScript) return;
+    setRunning(true);
+    try {
+      const res = await molApi.evalCodeMode({ script: loadScript });
+      const loaded = res.ok && (res.result === true || res.value === true);
+      if (loaded) {
+        const rowName = typeof row.name === "string" ? row.name : "";
+        setActiveSummary(
+          `Loaded record #${row.index}${rowName ? ` (${rowName})` : ""} to canvas`
+        );
+        onDocumentMutated?.();
+      }
+    } finally {
+      setRunning(false);
+    }
   };
 
   const handleToggleSort = (column: string) => {
@@ -391,7 +427,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold text-sky-300">
-          Code Mode (Rhai · {catalog ? catalog.length : 34} Host Fns)
+          Code Mode (Rhai · {catalog ? catalog.length : 35} Host Fns)
         </span>
         <div className="flex flex-wrap gap-1">
           {CODE_MODE_RECIPES.map((r) => (
@@ -864,7 +900,17 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                 >
                   <thead className="sticky top-0 bg-slate-900/95 text-slate-300">
                     <tr>
-                      {outputTable.columns.map((col) => {
+                      {[...outputTable.columns, ...(canLoadSdfRows ? ["Action"] : [])].map((col) => {
+                        if (col === "Action") {
+                          return (
+                            <th
+                              key={col}
+                              className="border-b border-slate-800 px-2 py-1 font-semibold whitespace-nowrap"
+                            >
+                              Action
+                            </th>
+                          );
+                        }
                         const active = sortState?.column === col;
                         const ariaSort = active
                           ? sortState.direction === "asc"
@@ -899,7 +945,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                     {sortedTableRows.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={outputTable.columns.length}
+                          colSpan={outputTable.columns.length + (canLoadSdfRows ? 1 : 0)}
                           className="px-2 py-3 text-center text-slate-500"
                         >
                           No matching rows.
@@ -928,6 +974,26 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                               </td>
                             );
                           })}
+                          {canLoadSdfRows && (
+                            <td className="px-2 py-1 whitespace-nowrap text-sky-100">
+                              {row.ok === true &&
+                              typeof row.index === "number" &&
+                              Number.isInteger(row.index) &&
+                              row.index >= 1 ? (
+                                <button
+                                  type="button"
+                                  aria-label={`Load record #${row.index} to canvas`}
+                                  disabled={running}
+                                  onClick={() => void loadSdfRow(row)}
+                                  className="rounded border border-sky-700/70 bg-sky-950/60 px-1.5 py-0.5 text-[10px] text-sky-200 hover:border-sky-400 disabled:opacity-40"
+                                >
+                                  Load
+                                </button>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}

@@ -930,10 +930,18 @@ export const molApi = {
         body: JSON.stringify({ query }),
       }
     ),
-  evalCodeMode: (script: string, max_operations?: number) =>
-    requestJson<{
+  evalCodeMode: (
+    params: string | { script: string; max_operations?: number },
+    max_operations?: number
+  ) => {
+    const request =
+      typeof params === "string"
+        ? { script: params, max_operations }
+        : { script: params.script, max_operations: params.max_operations };
+    return requestJson<{
       ok: boolean;
       value?: unknown;
+      result?: unknown;
       logs?: string[];
       operations_cap?: number;
       active_molecule?: {
@@ -952,8 +960,9 @@ export const molApi = {
       };
     }>("/api/ai/eval", {
       method: "POST",
-      body: JSON.stringify({ script, max_operations }),
-    }),
+      body: JSON.stringify(request),
+    });
+  },
   getAiDoctor: () =>
     requestJson<{
       name: string;

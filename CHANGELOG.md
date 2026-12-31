@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.41.0 (2026-12-31)
+
+- **第 35 个 Rhai 宿主 API `load_sdf_record(text, index) -> bool` (`molforge-core/crates/molforge-server/src/eval_vm.rs`)**: 在单一事实源 `HOST_API_CATALOG` 中新增 `load_sdf_record`（`category: "build"`、`mutates: true`），支持按 1-based 索引从 `$$$$` 分隔的多记录 SDF 载荷中零 panic 解析并载入单个分子至当前活动画布，避免 `screen_sdf` 响应夹带完整 MOL 块导致 MCP 输出预算膨胀；越界索引或损坏记录安全返回 `false` 且不污染当前分子；同步将 CLI `--help`、MCP `molforge_eval`、`lib.rs` 及全链路契约测试从 `34 → 35` 对齐（Rust 全量测试 109 → 110）。
+- **Code Mode 批筛表格一键回载至画布 (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx` + `api.ts`)**: 新增纯函数 `buildLoadSdfRecordScript(script, recordIndex)` 并扩展 `isMultilineParam` 覆盖 `load_sdf_record.text`；当 `CodeModeConsole` 展示 `screen_sdf` 批筛表时，在所有 `ok: true` 命中行自动渲染 **`Load`** 操作按钮，点击即按索引回载至 3D 视口、触发 `onDocumentMutated` 并更新顶部摘要，同时保留当前批筛表便于连续审阅多个命中分子；补齐纯函数与组件回归测试（前端全量测试 66 → 67，零 `act(...)` 警告）。
+
 ## v0.40.0 (2026-12-31)
 
 - **OPV / DynaMol 产物包独立 SHA-256 核验与桌面端完整性徽章 (`desktop/src/components/editor/OpvPipelineModal.tsx`)**: 将 `dynamol.run_bundle.v1` 溯源核验从导出结果区块解耦，在 OPV Pipeline（Tab 3）操作条新增独立 **「核验已有溯源包」** 按钮（空目录拦截并自动 `.trim()`），独立展示 SHA-256 完整性状态徽章、核验目录、`schema_versions` 徽章以及失败时的逐文件篡改/缺失/非法路径诊断，无需重新导出即可直接校验已有本地或 HPC 回传产物目录。

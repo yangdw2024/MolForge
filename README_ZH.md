@@ -2,7 +2,7 @@
 
 **轻量级 AI 辅助分子结构准备、2D/3D 检查、出版级出图与本地计算引擎调度工作台（Electron 35 + React 19 + WebGPU + 纯 Rust 内核）。**
 
-- **本期亮点（`v0.40.0`）**：桌面端 OPV Pipeline（Tab 3）新增独立 **「核验已有溯源包」** 按钮与独立展示的 `dynamol.run_bundle.v1` SHA-256 完整性徽章卡片（无需重新导出即可校验任意本地/HPC 目录、展示 schema 徽章与逐文件篡改/缺失诊断），并补齐 `POST /api/opv/verify-bundle` 实机 HTTP 鉴权与防篡改集成测试及前端组件测试（Rust 108 → 109，前端测试 63 → 66）。
+- **本期亮点（`v0.41.0`）**：Rhai Code Mode / MCP 新增第 35 个宿主函数 `load_sdf_record(text, index) -> bool`（零 panic 按 1-based 索引将多记录 `$$$$` SDF 载荷中的目标分子直接载入活动画布，非法索引或损坏记录 fail-closed 不修改当前分子），桌面端 Code Mode `screen_sdf` 表格视图同步新增达标行一键 **`Load`** 按钮（加载至 3D 视口同时保留当前批筛表），补齐 Rust 单元/全链路 35 函数契约与前端组件测试（Rust 109 → 110，前端测试 66 → 67）。
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 [![Release](https://img.shields.io/github/v/release/yangdw2024/MolForge)](https://github.com/yangdw2024/MolForge/releases)
@@ -14,9 +14,9 @@
 
 ---
 
-## 全功能实测演示（`v0.40.0`）
+## 全功能实测演示（`v0.41.0`）
 
-![MolForge Studio v0.40.0 全功能演示](./docs/assets/molforge_demo_workflow.gif)
+![MolForge Studio v0.41.0 全功能演示](./docs/assets/molforge_demo_workflow.gif)
 
 | 2D/3D 分屏编辑器（纯正冷炭灰 + 钴蓝默认） | 50:50 分栏 + 甘草棒 (`Licorice 0.16 Å`) |
 | :---: | :---: |
@@ -40,7 +40,7 @@
 https://github.com/yangdw2024/MolForge 帮我下载或安装 MolForge Studio，把 molforge-server --mcp 配置成当前 AI 工具的 MCP Server；配置好后先运行 molforge-server --doctor 和 molforge_eval 自检一遍，确认可用后教我怎么用。
 ```
 
-- **跨平台 Releases（`v0.40.0`，零 Python 依赖）**：前往 [GitHub Releases](https://github.com/yangdw2024/MolForge/releases) 下载 Windows / Linux / macOS `molforge-server` 归档与 `SHA256SUMS.txt`；支持 `molforge-server --doctor` 一键输出构建指纹与本地引擎自检，以及内置 `molforge_eval`（纯 Rust Rhai Code Mode 沙箱）的 18 个原生 MCP 工具；运行 `python examples/opv_pm6_y6_demo/run_demo.py` 可 3 分钟复现完整 OPV 闭环（`opv.molecule.v1 → opv.qc_couplings.v1 → dynamol.run_bundle.v1 → verify_provenance.py`）。
+- **跨平台 Releases（`v0.41.0`，零 Python 依赖）**：前往 [GitHub Releases](https://github.com/yangdw2024/MolForge/releases) 下载 Windows / Linux / macOS `molforge-server` 归档与 `SHA256SUMS.txt`；支持 `molforge-server --doctor` 一键输出构建指纹与本地引擎自检，以及内置 `molforge_eval`（纯 Rust Rhai Code Mode 沙箱）的 18 个原生 MCP 工具；运行 `python examples/opv_pm6_y6_demo/run_demo.py` 可 3 分钟复现完整 OPV 闭环（`opv.molecule.v1 → opv.qc_couplings.v1 → dynamol.run_bundle.v1 → verify_provenance.py`）。
 - **PyPI CLI 启动器**：
   ```powershell
   pip install -U molforge-studio

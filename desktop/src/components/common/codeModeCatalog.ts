@@ -100,8 +100,26 @@ export interface CodeModeHistoryEntry {
  * and `screen_sdf` text) so the parameter form renders a `<textarea>` that preserves newlines.
  */
 export function isMultilineParam(fnName: string, paramName: string): boolean {
-  if (fnName === "screen_sdf" && paramName === "text") return true;
+  if (
+    (fnName === "screen_sdf" || fnName === "load_sdf_record") &&
+    paramName === "text"
+  ) {
+    return true;
+  }
   return fnName.startsWith("import_") && (paramName === "text" || paramName === "xml");
+}
+
+/** Replace a trailing screen_sdf call with a one-record load call. */
+export function buildLoadSdfRecordScript(
+  script: string,
+  recordIndex: number
+): string | null {
+  if (!Number.isInteger(recordIndex) || recordIndex < 1) return null;
+  const match = script.match(
+    /screen_sdf\(\s*([^,\n]+?)\s*,\s*[^)\n]+\)\s*;?\s*$/
+  );
+  if (!match || match.index === undefined) return null;
+  return `${script.slice(0, match.index)}load_sdf_record(${match[1].trim()}, ${recordIndex})`;
 }
 
 function sanitizeHistoryEntries(

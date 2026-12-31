@@ -721,6 +721,45 @@
 2. **Code Mode `screen_sdf` 表格行按索引按需回载至 3D 画布**：通过轻量索引重解析（不把完整 MOL 块塞入全量表格响应，避免撑爆 Rhai/MCP 预算）实现批筛命中分子一键送入视口审阅。
 3. **Code Mode 脚本历史导入/导出与内置模板扩展**：新增 OPV 关键描述符/拓扑自检模板，并补齐历史包跨版本 schema 兼容性单测。
 
+---
+
+## 20. Sprint 17 记录（v0.40.0 → v0.41.0）
+
+- **日期**：2026-12-31
+- **垂直切片目标**：新增第 35 个 Rhai 宿主函数 `load_sdf_record(text, index) -> bool`，并在桌面端 Code Mode `screen_sdf` 内联表格视图落地达标行一键 **`Load`** 回载至 3D 画布能力（不向 `screen_sdf` 响应塞入完整 MOL 块，避免撑爆 MCP 输出预算与 CSV 体积）。
+- **执行方式**：编排总管体检定标并派发本机 **`codex-cli`（`gpt-5.6-luna`）** 端到端实现 Rust 宿主 API、全链路 `34 → 35` 契约同步、桌面端纯函数与 UI 交互及单测；随后由编排总管独立完成版本同步、文档校准与全量八重门禁验证。
+
+### 20.1 核心改动
+
+1. **第 35 个 Rhai 宿主 API `load_sdf_record(text, index) -> bool`（`molforge-core/crates/molforge-server/src/eval_vm.rs`）**
+   - 在单一事实源 `HOST_API_CATALOG` 中注册 `load_sdf_record`（`category: "build"`、`mutates: true`）；零 panic 实现先校验 `index >= 1` 并通过 `split_sdf_records` 切片，对目标记录调用 `parse_mol_v2000`，合法时替换当前活动分子并返回 `true`，越界或损坏记录 fail-closed 返回 `false` 且不修改活动分子。
+   - 新增单测 `load_sdf_record_loads_valid_record_and_rejects_bad_or_oob_without_mutating`；同步对齐 `lib.rs`、`main.rs`（`--help`）、`mcp.rs`（`molforge_eval` 描述）、`cli_smoke_v021.rs` 与 `eval_mcp_security_v026.rs`（含 `every_catalogued_function_resolves_in_the_real_rhai_engine`，Rust 全量测试 109 → 110）。
+2. **桌面端批筛表一键回载至 3D 画布（`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx` + `api.ts`）**
+   - 扩展 `isMultilineParam` 支持 `load_sdf_record.text`，新增纯函数 `buildLoadSdfRecordScript(script, recordIndex)` 将尾部 `screen_sdf(payloadExpr, maxExpr)` 确定性改写为 `load_sdf_record(payloadExpr, recordIndex)`。
+   - `CodeModeConsole` 记录 `lastRunScript`，在 `screen_sdf` 表格视图自动渲染 `Action` 列并对所有 `ok: true` 命中行提供 `Load` 按钮，点击后调用 `molApi.evalCodeMode` 载入目标分子、触发 `onDocumentMutated` 并更新顶部摘要，同时保留当前批筛表便于连续审阅多个命中分子。
+3. **前端测试与文档同步（`desktop/tests/code_mode_console.test.tsx` + 5 处版本清单 + `CHANGELOG.md` / `README.md` / `README_ZH.md`）**
+   - 补齐 `buildLoadSdfRecordScript`、`isMultilineParam("load_sdf_record", "text")` 及 `CodeModeConsole` 点击 `Load` 回载组件测试（前端全量测试 66 → 67，零 `act(...)` 警告）。
+   - 严格锁定 `v0.x`：`sync_versions.py 0.41.0` 同步五处版本清单及锁文件。
+
+### 20.2 外环八重门禁验收结果
+
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations）
+- `python scripts/ci/sync_versions.py --check`：OK（all 5 manifests == `0.41.0`，strict `v0.x` verified）
+- `cargo test --workspace --jobs 2`：110/110 passed（35 函数目录全量实机解析通过）
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 0 errors/warnings、`npm test` 8/8 文件 67/67 通过（0 `act(...)` 警告）、`npm run build` 通过（主 chunk `485.00 kB` / gzip `134.31 kB`）
+
+### 20.3 本轮经验沉淀
+
+1. **按索引按需回载兼顾吞吐与交互**：把「批量摘要筛选（`screen_sdf`）」与「按索引加载单条结构（`load_sdf_record`）」拆为正交宿主原语后，百条级批筛结果既不会撑爆 MCP 输出预算或污染 CSV 列，又能在桌面端实现点击行即刻送入 3D 画布审阅。
+2. **加载动作不覆写批筛表状态**：点击行 `Load` 仅更新画布与顶部摘要而不清空当前 `outputValue` / 筛选排序状态，科研人员可在过滤后的候选列表中依次浏览多条命中结构。
+
+### 20.4 下一阶段候选里程碑（v0.42.0 高杠杆项）
+
+1. **主前端 chunk 体积治理（`485.00 kB` 逼近 `500 kB` 红线）**：在 `desktop/vite.config.ts` 或路由/弹窗层对重型面板（如 `OpvPipelineModal`、`AnalysisView`、`CodeModeConsole`）做按需 `React.lazy` 拆包，将主 chunk 从 `485 kB` 降至 `<380 kB`，为后续特性留出长期安全余量。
+2. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs`，在真机路径回归 OPV 独立溯源包核验与 Code Mode `Multi-SDF Screen` 表格 `Load` / 筛选 / 切片 CSV 导出。
+3. **Code Mode OPV 内置脚本模板与历史包兼容性扩展**：新增 OPV 描述符/拓扑自检模板并补齐历史包跨版本 schema 兼容性单测。
+
 
 
 
