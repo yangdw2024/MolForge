@@ -2,6 +2,12 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.31.0 (2026-12-30)
+
+- **Code Mode 历史持久化与版本化 JSON 脚本包 (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增 `CODE_MODE_HISTORY_STORAGE_KEY`、`CODE_MODE_HISTORY_SCHEMA`（`molforge.code_mode_history.v1`）、`loadPersistedHistory` / `savePersistedHistory`（容错损坏 JSON 与隐私/配额异常）以及 `serializeHistoryPack` / `parseHistoryPack`（fail-closed schema 与条目校验）；`CodeModeConsole` 运行历史跨会话自动持久化，并在历史面板新增 `Export JSON` 与 `Import JSON`（支持合并去重与错误告警）。
+- **多行导入参数表单 (`isMultilineParam`)**: 为 `import_xyz` / `import_mol` / `import_pdb` / `import_cdxml` 的 `text`/`xml` 载荷字段渲染多行 `<textarea>`，保留完整换行符并自动生成合法的 `\n` 转义 Rhai 字符串字面量。
+- **前端与 E2E 回归覆盖 (`code_mode_console.test.tsx` + `run-electron-e2e.mjs`)**: 新增 6 项单测与组件测试覆盖多行参数、存储容错、JSON 包往返/防注入、跨卸载持久化与导入交互；`run-electron-e2e.mjs` Scene `04c` 补齐 `Configure export_gjf` 参数表单与实时调用预览断言。
+
 ## v0.30.0 (2026-12-30)
 
 - **物理空间 Cube 等值面法向修复与自适应步长元数据 (`desktop/src/engine/cubeIsosurface.ts`)**: 新增 `ADAPTIVE_STRIDE_VOXEL_THRESHOLD`（`1,500,000` 体素）与 `computeAdaptiveStride(dims)` 纯函数；`extractMarchingTetrahedra` 的中心差分/单侧差分按实际索引跨度归一化（消除网格边界的 2× 梯度阶跃），并用基矩阵 `A = [a0 | a1 | a2]` 的逆转置 `A^{-T}` 把索引空间梯度精确映射到物理笛卡尔空间（正交非等距网格即分量除以轴长，斜交网格同样严格成立，`|det(A)| < 1e-18` 退化时回退到索引空间归一化梯度）；新增可选 `options.stride` 覆盖（钳制为 `>= 1` 有限整数），并在 `SurfaceMeshData` 补齐 `stride` / `triangleCount` / `gridDims`（空网格早退分支亦同步填充）。

@@ -1,8 +1,15 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { molApi, type HostFunctionSpec } from "../../services/api";
 import {
+  CODE_MODE_HISTORY_LIMIT,
   buildParameterizedCall,
+  isMultilineParam,
+  loadPersistedHistory,
+  parseHistoryPack,
   resolveFunctionParams,
+  savePersistedHistory,
+  serializeHistoryPack,
+  type CodeModeHistoryEntry,
 } from "./codeModeCatalog";
 
 export interface CodeModeRecipe {
@@ -41,16 +48,6 @@ let report = lint();
 ];
 
 const CATEGORIES = ["inspect", "build", "edit", "geometry", "export", "qc"] as const;
-
-const HISTORY_LIMIT = 12;
-
-interface HistoryEntry {
-  id: string;
-  script: string;
-  ok: boolean;
-  summary: string;
-  timestamp: number;
-}
 
 /** Derive a click-to-insert call template from a catalogue signature. */
 function functionCallTemplate(spec: HostFunctionSpec): string {
@@ -93,11 +90,13 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   const [filterText, setFilterText] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
 
-  // Parameterized call form (one function configured at a time) + run history.
+  // Parameterized call form (one function configured at a time) + persisted run history.
   const [configured, setConfigured] = useState<HostFunctionSpec | null>(null);
   const [configuredValues, setConfiguredValues] = useState<Record<string, string>>({});
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [history, setHistory] = useState<CodeModeHistoryEntry[]>(() => loadPersistedHistory());
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyImportError, setHistoryImportError] = useState<string | null>(null);
+  const historyFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,14 +130,18 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   }, [catalog, filterText, filterCategory]);
 
   const recordRun = (code: string, ok: boolean, summary: string) => {
-    const entry: HistoryEntry = {
+    const entry: CodeModeHistoryEntry = {
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       script: code,
       ok,
       summary: summary.slice(0, 160),
       timestamp: Date.now(),
     };
-    setHistory((prev) => [entry, ...prev].slice(0, HISTORY_LIMIT));
+    setHistory((prev) => {
+      const next = [entry, ...prev].slice(0, CODE_MODE_HISTORY_LIMIT);
+      savePersistedHistory(next);
+      return next;
+    });
   };
 
   const runScript = async (code: string) => {
@@ -236,7 +239,55 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     setActiveSummary("");
   };
 
-  const clearHistory = () => setHistory([]);
+  const clearHistory = () => {
+    setHistory([]);
+    setHistoryImportError(null);
+    savePersistedHistory([]);
+  };
+
+  const handleExportHistory = () => {
+    if (history.length === 0) return;
+    const blob = new Blob([serializeHistoryPack(history)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "molforge-code-mode-history.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportHistoryFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const raw = await file.text();
+      const parsed = parseHistoryPack(raw, CODE_MODE_HISTORY_LIMIT);
+      if (!parsed.ok) {
+        setHistoryImportError(parsed.error);
+        return;
+      }
+      setHistoryImportError(null);
+      setHistory((prev) => {
+        const seen = new Set<string>();
+        const merged: CodeModeHistoryEntry[] = [];
+        for (const item of [...parsed.entries, ...prev]) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          merged.push(item);
+          if (merged.length >= CODE_MODE_HISTORY_LIMIT) break;
+        }
+        savePersistedHistory(merged);
+        return merged;
+      });
+    } catch {
+      setHistoryImportError("Failed to read selected history JSON file.");
+    }
+  };
 
   return (
     <section
@@ -383,6 +434,17 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                                 }
                                 className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
                               />
+                            ) : isMultilineParam(fn.name, p.name) ? (
+                              <textarea
+                                rows={4}
+                                aria-label={`Parameter ${fn.name} ${p.name}`}
+                                value={configuredValues[p.name] ?? p.default_value}
+                                onChange={(e) =>
+                                  updateParamValue(p.name, e.target.value)
+                                }
+                                placeholder="Paste multiline XYZ / MOL / PDB / CDXML..."
+                                className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
+                              />
                             ) : (
                               <input
                                 type="text"
@@ -484,6 +546,39 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
             aria-label="Run history panel"
             className="flex flex-col gap-1 rounded border border-slate-700/70 bg-slate-950/50 p-2"
           >
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                disabled={history.length === 0}
+                onClick={handleExportHistory}
+                className="rounded border border-slate-600/70 bg-slate-800 px-2 py-0.5 text-[10px] text-sky-200 hover:border-sky-400 disabled:opacity-40"
+              >
+                Export JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => historyFileInputRef.current?.click()}
+                className="rounded border border-slate-600/70 bg-slate-800 px-2 py-0.5 text-[10px] text-emerald-200 hover:border-emerald-400"
+              >
+                Import JSON
+              </button>
+              <input
+                ref={historyFileInputRef}
+                type="file"
+                aria-label="Import History JSON"
+                accept=".json,application/json"
+                onChange={(e) => void handleImportHistoryFile(e)}
+                className="hidden"
+              />
+            </div>
+            {historyImportError && (
+              <div
+                role="alert"
+                className="rounded border border-rose-500/60 bg-rose-950/60 px-2 py-1 text-[10px] text-rose-200"
+              >
+                {historyImportError}
+              </div>
+            )}
             {history.length === 0 ? (
               <span className="text-[11px] text-slate-500">No runs recorded yet.</span>
             ) : (

@@ -321,3 +321,44 @@
 2. **斜交（非正交）网格真实样本测试**：用真实 VASP/Gaussian 斜交 `.cub` 验证 `A^{-T}` 映射在真实数据上的法向精度，补一条端到端样本。
 3. **表面提取性能基准**：对 >1.5M 网格的 `stride=1` vs `stride=2` 提取耗时与显存做确定性对比，指导默认阈值调优。
 
+---
+
+## 10. Sprint 7 记录（v0.30.0 → v0.31.0）
+
+### 10.1 诊断（Sprint 起点问题清单）
+
+1. **Code Mode 运行历史易失**：`CodeModeConsole` 的运行历史仅存内存 `useState`，关闭 AI 浮层或重启桌面端即清空，无法沉淀常用 Rhai 筛选工作流，也缺少脚本包导入导出机制。
+2. **多行分子载荷在单行输入框中丢失换行**：`import_xyz` / `import_mol` / `import_pdb` / `import_cdxml` 的 `text`/`xml` 参数原本渲染为 `<input type="text">`，粘贴多行分子文本会被折叠换行导致解析失败。
+3. **本机豆包 CLI 月度额度耗尽**：本轮调度豆包 CLI 时返回 `paid_quota_exhausted`（`本月额度已用完`），由编排总管按零浪费原则直接接管完成垂直切片与全量 8 项门禁验收。
+
+### 10.2 变更
+
+1. **纯函数持久化与多行规则（`desktop/src/components/common/codeModeCatalog.ts`）**：新增 `CODE_MODE_HISTORY_STORAGE_KEY`、`CODE_MODE_HISTORY_SCHEMA`（`molforge.code_mode_history.v1`）、`CODE_MODE_HISTORY_LIMIT`、`CodeModeHistoryEntry`、`isMultilineParam`、`loadPersistedHistory` / `savePersistedHistory`（容错损坏 JSON 与配额/隐私存储异常）以及 `serializeHistoryPack` / `parseHistoryPack`（fail-closed schema 与条目净化）。
+2. **`CodeModeConsole.tsx` 升级**：复用 `codeModeCatalog.ts` 共享类型与上限；启动自动恢复历史并在运行/清空时同步落盘；对 `import_*` 的 `text`/`xml` 参数渲染 `<textarea rows={4}>` 保留完整换行；在 `History` 面板新增 `Export JSON` 与 `Import JSON`（合并去重 + 错误 `role="alert"` 告警且不破坏既有历史）。
+3. **前端与 E2E 回归（`code_mode_console.test.tsx`、`run-electron-e2e.mjs`）**：新增 6 项单测/组件测试（45 → 51 tests），覆盖多行参数识别、存储异常容错、JSON 包往返与 fail-closed 拒绝、跨卸载持久化、`import_xyz` 多行转义预览及 JSON 导入交互；`run-electron-e2e.mjs` Scene `04c` 增加 `Configure export_gjf` 参数表单与预览断言。
+4. **版本与文档同步**：5 份版本清单 + 锁文件同步至 `0.31.0`（严格 `v0.x`），更新 `CHANGELOG.md`、`README.md`、`README_ZH.md`。
+
+### 10.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.31.0）** |
+| Rust 全量测试 | `cargo test --workspace --jobs 2` | **全绿（100/100 passed）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **51/51 通过（7 test files，含 6 个新测试）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 474.57 kB / gzip 131.20 kB（无 >500 kB 告警）** |
+
+### 10.4 学到的工程模式
+
+1. **导入 JSON 必须 fail-closed 且隔离既有状态**：显式校验版本化 `schema`（`molforge.code_mode_history.v1`）与非空合法条目数组，失败时仅渲染告警而不覆写当前历史与 `localStorage`。
+2. **共享纯函数消除组件测试隔离陷阱**：`localStorage` 持久化上线后，所有 `CodeModeConsole` 测试分组的 `beforeEach` 必须清理 `window.localStorage`，避免前序用例状态泄漏。
+
+### 10.5 下一阶段候选里程碑（v0.32.0 高杠杆项）
+
+1. **斜交（非正交）`.cub` 完整解析与 `A^{-T}` 法向端到端回归**：覆盖三斜/斜交晶胞 `.cub` 文件解析、三线性 ESP 采样与物理空间法向精度。
+2. **Rust `molforge-core` 边界与大体系性能深化**：扩展 `--screen` 高通量批筛对畸形 SDF/XYZ 混合输入的容错与汇总报告。
+3. **Electron E2E 自动化门禁实跑**：补齐参数化表单、历史持久化与表面遥测 HUD 的端到端真机回归。
+

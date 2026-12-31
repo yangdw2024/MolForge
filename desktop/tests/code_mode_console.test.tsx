@@ -5,9 +5,16 @@ import {
   CodeModeConsole,
 } from "../src/components/common/CodeModeConsole";
 import {
+  CODE_MODE_HISTORY_SCHEMA,
+  CODE_MODE_HISTORY_STORAGE_KEY,
   buildParameterizedCall,
   formatRhaiLiteral,
+  isMultilineParam,
+  loadPersistedHistory,
+  parseHistoryPack,
   resolveFunctionParams,
+  savePersistedHistory,
+  serializeHistoryPack,
 } from "../src/components/common/codeModeCatalog";
 import { molApi, type HostFunctionSpec } from "../src/services/api";
 
@@ -42,6 +49,18 @@ const CATALOG: HostFunctionSpec[] = [
     ],
     return_type: "string",
   },
+  {
+    name: "import_xyz",
+    category: "build",
+    signature: "import_xyz(text: string, name: string) -> map",
+    summary: "Import a molecule from XYZ text.",
+    mutates: true,
+    params: [
+      { name: "text", param_type: "string", default_value: "" },
+      { name: "name", param_type: "string", default_value: "Imported" },
+    ],
+    return_type: "map",
+  },
 ];
 
 function mockDoctor() {
@@ -68,6 +87,7 @@ function mockDoctor() {
 
 describe("CodeModeConsole", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     vi.spyOn(molApi, "getAiDoctor").mockResolvedValue(mockDoctor());
   });
 
@@ -272,6 +292,7 @@ describe("codeModeCatalog pure functions", () => {
 
 describe("CodeModeConsole parameterized form", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     vi.spyOn(molApi, "getAiDoctor").mockResolvedValue(mockDoctor());
   });
 
@@ -350,6 +371,7 @@ describe("CodeModeConsole parameterized form", () => {
 
 describe("CodeModeConsole run history", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     vi.spyOn(molApi, "getAiDoctor").mockResolvedValue(mockDoctor());
   });
 
@@ -417,5 +439,146 @@ describe("CodeModeConsole run history", () => {
 
     fireEvent.click(screen.getByText("Clear History"));
     expect(screen.getByText("No runs recorded yet.")).toBeTruthy();
+  });
+
+  it("persists run history in localStorage across unmount and remount", async () => {
+    vi.spyOn(molApi, "evalCodeMode").mockResolvedValueOnce({
+      ok: true,
+      value: { formula: "C8H10N4O2" },
+      logs: [],
+      operations_cap: 500000,
+      active_molecule: {
+        name: "Caffeine",
+        formula: "C8H10N4O2",
+        atom_count: 24,
+        bond_count: 25,
+      },
+    });
+
+    const first = render(<CodeModeConsole />);
+    fireEvent.click(screen.getByText("Run Script"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Code Mode Output").textContent).toContain("C8H10N4O2");
+    });
+    first.unmount();
+
+    render(<CodeModeConsole />);
+    expect(screen.getByLabelText("Toggle run history").textContent).toContain("History (1)");
+    fireEvent.click(screen.getByLabelText("Toggle run history"));
+    expect(screen.getByLabelText("Run history list").textContent).toContain("Caffeine");
+  });
+
+  it("renders a multiline textarea for import_xyz payload and preserves escaped newlines", async () => {
+    render(<CodeModeConsole />);
+    fireEvent.click(screen.getByText("API Catalog"));
+    await waitFor(() => expect(screen.getByText("import_xyz")).toBeTruthy());
+
+    fireEvent.click(screen.getByLabelText("Configure import_xyz"));
+    const payloadField = screen.getByLabelText("Parameter import_xyz text");
+    expect(payloadField.tagName).toBe("TEXTAREA");
+
+    const xyz = "2\nH2\nH 0 0 0\nH 0 0 0.74";
+    fireEvent.change(payloadField, { target: { value: xyz } });
+
+    const preview = screen.getByLabelText("Call preview import_xyz").textContent ?? "";
+    expect(preview).toContain('import_xyz("2\\nH2\\nH 0 0 0\\nH 0 0 0.74", "Imported")');
+  });
+
+  it("imports valid history JSON packs and rejects invalid schema fail-closed", async () => {
+    render(<CodeModeConsole />);
+    fireEvent.click(screen.getByLabelText("Toggle run history"));
+
+    const fileInput = screen.getByLabelText("Import History JSON") as HTMLInputElement;
+    const validPack = serializeHistoryPack([
+      {
+        id: "pack-1",
+        script: 'load_preset("caffeine")',
+        ok: true,
+        summary: "Caffeine (C8H10N4O2)",
+        timestamp: 1700000000000,
+      },
+    ]);
+    const validFile = new File([validPack], "history.json", { type: "application/json" });
+    Object.defineProperty(validFile, "text", {
+      value: async () => validPack,
+    });
+    fireEvent.change(fileInput, { target: { files: [validFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Run history list").children.length).toBe(1);
+    });
+    expect(screen.getByLabelText("Run history list").textContent).toContain("Caffeine");
+
+    const badJson = JSON.stringify({ schema: "wrong.v0", entries: [] });
+    const badFile = new File([badJson], "bad.json", { type: "application/json" });
+    Object.defineProperty(badFile, "text", {
+      value: async () => badJson,
+    });
+    fireEvent.change(fileInput, { target: { files: [badFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(CODE_MODE_HISTORY_SCHEMA);
+    });
+    // Existing valid history remains intact on failed import.
+    expect(screen.getByLabelText("Run history list").children.length).toBe(1);
+  });
+});
+
+describe("codeModeCatalog persistence & multiline helpers", () => {
+  it("identifies multiline molecular import payload parameters", () => {
+    expect(isMultilineParam("import_xyz", "text")).toBe(true);
+    expect(isMultilineParam("import_mol", "text")).toBe(true);
+    expect(isMultilineParam("import_pdb", "text")).toBe(true);
+    expect(isMultilineParam("import_cdxml", "xml")).toBe(true);
+    expect(isMultilineParam("import_xyz", "name")).toBe(false);
+    expect(isMultilineParam("export_gjf", "method")).toBe(false);
+  });
+
+  it("handles corrupt storage JSON and quota errors gracefully", () => {
+    const corruptStore = {
+      getItem: () => "{not valid json",
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(loadPersistedHistory(corruptStore)).toEqual([]);
+    expect(() =>
+      savePersistedHistory(
+        [{ id: "1", script: "atom_count()", ok: true, summary: "12", timestamp: 1 }],
+        corruptStore
+      )
+    ).not.toThrow();
+
+    const mem = new Map<string, string>();
+    const okStore = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+    };
+    savePersistedHistory(
+      [{ id: "a", script: "formula()", ok: true, summary: "C6H6", timestamp: 42 }],
+      okStore
+    );
+    expect(mem.has(CODE_MODE_HISTORY_STORAGE_KEY)).toBe(true);
+    expect(loadPersistedHistory(okStore)).toHaveLength(1);
+  });
+
+  it("round-trips valid history packs and rejects malformed or wrong-schema payloads", () => {
+    const raw = serializeHistoryPack([
+      { id: "h1", script: "ring_count()", ok: true, summary: "1", timestamp: 123 },
+    ]);
+    const ok = parseHistoryPack(raw);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.entries).toHaveLength(1);
+      expect(ok.entries[0].script).toBe("ring_count()");
+    }
+
+    expect(parseHistoryPack("not-json").ok).toBe(false);
+    expect(parseHistoryPack(JSON.stringify({ schema: "bad", entries: [] })).ok).toBe(false);
+    expect(
+      parseHistoryPack(JSON.stringify({ schema: CODE_MODE_HISTORY_SCHEMA, entries: [] })).ok
+    ).toBe(false);
   });
 });

@@ -100,16 +100,24 @@ async function run() {
     await win.waitForTimeout(350);
     await win.screenshot({ path: path.join(outDir, "scene_04b_split_hud_layers.png") });
 
-    // 4b-extra. Code Mode toggle + API Catalog visibility inside the AI Copilot HUD
+    // 4b-extra. Code Mode toggle + API Catalog + Parameterized Configure form inside AI Copilot HUD
     await win.click('button:has-text("Code Mode")');
     await win.waitForSelector('[aria-label="Rhai Code Mode Console"]', { timeout: 10000 });
     await win.click('button:has-text("API Catalog")');
     await win.waitForSelector('[aria-label="API Catalog Panel"]', { timeout: 10000 });
     const catalogVisible = await win.isVisible('[aria-label="API Catalog Panel"]');
     assert(catalogVisible, "API Catalog panel must be visible after toggling Code Mode");
+    const configureGjf = win.locator('[aria-label="Configure export_gjf"]');
+    if ((await configureGjf.count()) > 0) {
+      await configureGjf.click();
+      await win.waitForSelector('[aria-label="Call preview export_gjf"]', { timeout: 5000 });
+      const previewVisible = await win.isVisible('[aria-label="Call preview export_gjf"]');
+      assert(previewVisible, "Parameterized call preview must be visible for export_gjf");
+      await configureGjf.click();
+    }
     await win.screenshot({ path: path.join(outDir, "scene_04c_code_mode_catalog.png") });
     await win.click('button:has-text("Hide API Catalog")');
-    console.log("[E2E] Scene 04c Code Mode toggle + API Catalog captured");
+    console.log("[E2E] Scene 04c Code Mode toggle + API Catalog + Configure form captured");
 
     await win.click('button:has-text("砌块库")');
     await win.click('button:has-text("AI")');

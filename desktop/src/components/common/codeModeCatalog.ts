@@ -82,3 +82,139 @@ export function buildParameterizedCall(
   );
   return `${spec.name}(${args.join(", ")})`;
 }
+
+export const CODE_MODE_HISTORY_STORAGE_KEY = "molforge.codeMode.history.v1";
+export const CODE_MODE_HISTORY_SCHEMA = "molforge.code_mode_history.v1";
+export const CODE_MODE_HISTORY_LIMIT = 12;
+
+export interface CodeModeHistoryEntry {
+  id: string;
+  script: string;
+  ok: boolean;
+  summary: string;
+  timestamp: number;
+}
+
+/**
+ * Returns true for multiline molecular file payload arguments (`import_*` text/xml)
+ * so the parameter form renders a `<textarea>` that preserves newlines.
+ */
+export function isMultilineParam(fnName: string, paramName: string): boolean {
+  return fnName.startsWith("import_") && (paramName === "text" || paramName === "xml");
+}
+
+function sanitizeHistoryEntries(
+  raw: unknown,
+  limit = CODE_MODE_HISTORY_LIMIT
+): CodeModeHistoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const cap = Math.max(1, Math.floor(limit));
+  const out: CodeModeHistoryEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const script = typeof rec.script === "string" ? rec.script : "";
+    if (!script.trim()) continue;
+    const ok = typeof rec.ok === "boolean" ? rec.ok : false;
+    const summary = typeof rec.summary === "string" ? rec.summary.slice(0, 160) : "";
+    const timestamp =
+      typeof rec.timestamp === "number" && Number.isFinite(rec.timestamp)
+        ? rec.timestamp
+        : Date.now();
+    const id =
+      typeof rec.id === "string" && rec.id.trim()
+        ? rec.id
+        : `${timestamp.toString(36)}-${out.length}`;
+    out.push({ id, script, ok, summary, timestamp });
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+function resolveDefaultStorage(): Storage | null {
+  try {
+    return typeof globalThis !== "undefined" && "localStorage" in globalThis
+      ? globalThis.localStorage
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Load and validate persisted Code Mode run history without throwing on corrupt/blocked storage. */
+export function loadPersistedHistory(
+  storage?: Pick<Storage, "getItem"> | null,
+  limit = CODE_MODE_HISTORY_LIMIT
+): CodeModeHistoryEntry[] {
+  const store = storage === undefined ? resolveDefaultStorage() : storage;
+  if (!store) return [];
+  try {
+    const raw = store.getItem(CODE_MODE_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return sanitizeHistoryEntries(parsed, limit);
+  } catch {
+    return [];
+  }
+}
+
+/** Persist Code Mode run history safely, ignoring storage quota or privacy-mode errors. */
+export function savePersistedHistory(
+  entries: CodeModeHistoryEntry[],
+  storage?: Pick<Storage, "setItem"> | null
+): void {
+  const store = storage === undefined ? resolveDefaultStorage() : storage;
+  if (!store) return;
+  try {
+    store.setItem(
+      CODE_MODE_HISTORY_STORAGE_KEY,
+      JSON.stringify(entries.slice(0, CODE_MODE_HISTORY_LIMIT))
+    );
+  } catch {
+    // Ignore storage quota or security errors in restricted environments.
+  }
+}
+
+/** Serialize Code Mode history into a versioned JSON pack for reproducible export. */
+export function serializeHistoryPack(entries: CodeModeHistoryEntry[]): string {
+  return JSON.stringify(
+    {
+      schema: CODE_MODE_HISTORY_SCHEMA,
+      exported_at: new Date().toISOString(),
+      entries: entries.slice(0, CODE_MODE_HISTORY_LIMIT),
+    },
+    null,
+    2
+  );
+}
+
+/** Fail-closed parser for imported Code Mode history JSON packs. */
+export function parseHistoryPack(
+  rawJson: string,
+  limit = CODE_MODE_HISTORY_LIMIT
+): { ok: true; entries: CodeModeHistoryEntry[] } | { ok: false; error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { ok: false, error: "Invalid JSON syntax in history pack." };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, error: "History pack must be a JSON object." };
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.schema !== CODE_MODE_HISTORY_SCHEMA) {
+    return {
+      ok: false,
+      error: `Unsupported history pack schema: expected ${CODE_MODE_HISTORY_SCHEMA}.`,
+    };
+  }
+  if (!Array.isArray(obj.entries)) {
+    return { ok: false, error: "History pack is missing an entries array." };
+  }
+  const entries = sanitizeHistoryEntries(obj.entries, limit);
+  if (entries.length === 0) {
+    return { ok: false, error: "History pack contains no valid script entries." };
+  }
+  return { ok: true, entries };
+}
