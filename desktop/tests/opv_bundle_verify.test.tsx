@@ -93,4 +93,67 @@ describe("OpvPipelineModal standalone bundle verification", () => {
     expect(screen.getByText("system.top → 文件缺失")).toBeTruthy();
     expect(screen.getByText("manifest.json is invalid")).toBeTruthy();
   });
+
+  it("surfaces zero-artifact fail-closed summary badges and EMPTY category tag", async () => {
+    const verify = vi.spyOn(molApi, "verifyOpvBundle").mockResolvedValue({
+      ok: true,
+      report: report({
+        ok: false,
+        checked_files: 0,
+        mismatches: 0,
+        missing_files: 0,
+        errors: ["bundle declares no verifiable artifact SHA-256 digests"],
+        checks: [],
+      }),
+    });
+    openTab3();
+
+    fireEvent.change(screen.getByPlaceholderText("请输入本地绝对目录路径..."), {
+      target: { value: "/tmp/molforge-bundles/empty" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify existing bundle" }));
+
+    await waitFor(() => expect(verify).toHaveBeenCalledWith("/tmp/molforge-bundles/empty"));
+    expect(await screen.findByText("无有效核验制品 (0 文件)")).toBeTruthy();
+    expect(screen.getByText("1 项清单/协议错误")).toBeTruthy();
+    expect(screen.getByText("EMPTY")).toBeTruthy();
+    expect(screen.getByText("bundle declares no verifiable artifact SHA-256 digests")).toBeTruthy();
+  });
+
+  it("surfaces unreadable/malformed digest count and DIGEST/SCHEMA category tags", async () => {
+    const verify = vi.spyOn(molApi, "verifyOpvBundle").mockResolvedValue({
+      ok: true,
+      report: report({
+        ok: false,
+        checked_files: 2,
+        mismatches: 0,
+        missing_files: 0,
+        errors: [
+          "invalid sha256 digest for artifact 'system.itp'",
+          "unexpected bundle.json schema: 'dynamol.run_bundle.v2'",
+        ],
+        checks: [
+          {
+            path: "system.itp",
+            expected_sha256: "deadbeef",
+            actual_sha256: "",
+            status: "unreadable",
+          },
+        ],
+      }),
+    });
+    openTab3();
+
+    fireEvent.change(screen.getByPlaceholderText("请输入本地绝对目录路径..."), {
+      target: { value: "/tmp/molforge-bundles/bad-digest" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify existing bundle" }));
+
+    await waitFor(() => expect(verify).toHaveBeenCalledWith("/tmp/molforge-bundles/bad-digest"));
+    expect(await screen.findByText("1 处不可读/畸形摘要")).toBeTruthy();
+    expect(screen.getByText("2 项清单/协议错误")).toBeTruthy();
+    expect(screen.getByText("DIGEST")).toBeTruthy();
+    expect(screen.getByText("SCHEMA")).toBeTruthy();
+    expect(screen.getByText("system.itp → 不可读/畸形摘要或非法路径")).toBeTruthy();
+  });
 });

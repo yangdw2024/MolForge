@@ -1172,25 +1172,66 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                             </span>
                           ))}
                         </div>
-                        {!bundleVerify.ok && (
-                          <div className="text-red-400/90 space-y-0.5">
-                            {bundleVerify.checks
-                              .filter((c) => c.status !== "ok")
-                              .map((c) => (
-                                <div key={`${c.path}:${c.status}`}>
-                                  {c.path} →{" "}
-                                  {c.status === "mismatch"
-                                    ? "SHA-256 不匹配"
-                                    : c.status === "missing"
-                                      ? "文件缺失"
-                                      : "不可读/非法路径"}
-                                </div>
-                              ))}
-                            {bundleVerify.errors.map((e) => (
-                              <div key={e}>{e}</div>
-                            ))}
-                          </div>
-                        )}
+                        {!bundleVerify.ok && (() => {
+                          const unreadableChecks = bundleVerify.checks.filter(
+                            (c) => c.status !== "ok" && c.status !== "mismatch" && c.status !== "missing"
+                          );
+                          const classifyErrorTag = (msg: string): string => {
+                            const lower = msg.toLowerCase();
+                            if (lower.includes("no verifiable artifact")) return "EMPTY";
+                            if (lower.includes("sha256") || lower.includes("digest")) return "DIGEST";
+                            if (lower.includes("schema")) return "SCHEMA";
+                            if (lower.includes("escaping") || lower.includes("illegal") || lower.includes("path")) return "PATH";
+                            if (lower.includes("json") || lower.includes("parse")) return "JSON";
+                            return "ERROR";
+                          };
+                          return (
+                            <>
+                              <div
+                                aria-label="OPV bundle failure summary"
+                                className="flex flex-wrap gap-1 pt-0.5 text-[10px]"
+                              >
+                                {bundleVerify.checked_files === 0 && (
+                                  <span className="rounded border border-rose-400/50 bg-rose-500/15 px-1.5 py-0.5 text-rose-200">
+                                    无有效核验制品 (0 文件)
+                                  </span>
+                                )}
+                                {unreadableChecks.length > 0 && (
+                                  <span className="rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 text-amber-200">
+                                    {unreadableChecks.length} 处不可读/畸形摘要
+                                  </span>
+                                )}
+                                {bundleVerify.errors.length > 0 && (
+                                  <span className="rounded border border-rose-400/50 bg-rose-500/15 px-1.5 py-0.5 text-rose-200">
+                                    {bundleVerify.errors.length} 项清单/协议错误
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-red-400/90 space-y-0.5">
+                                {bundleVerify.checks
+                                  .filter((c) => c.status !== "ok")
+                                  .map((c, idx) => (
+                                    <div key={`${c.path}:${c.status}:${idx}`}>
+                                      {c.path} →{" "}
+                                      {c.status === "mismatch"
+                                        ? "SHA-256 不匹配"
+                                        : c.status === "missing"
+                                          ? "文件缺失"
+                                          : "不可读/畸形摘要或非法路径"}
+                                    </div>
+                                  ))}
+                                {bundleVerify.errors.map((e, idx) => (
+                                  <div key={`${e}:${idx}`} className="flex items-start gap-1">
+                                    <span className="shrink-0 rounded border border-rose-400/40 bg-rose-500/10 px-1 text-[9px] font-semibold text-rose-200">
+                                      {classifyErrorTag(e)}
+                                    </span>
+                                    <span>{e}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>

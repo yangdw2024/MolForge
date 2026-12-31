@@ -897,6 +897,33 @@
 2. **Code Mode 批筛表状态持久化与列定制**：支持跨次运行保留筛选/排序偏好及关键指标列显隐切换。
 3. **Code Mode 参数表单拖拽上传（Drag & Drop）**：在多行载荷 `<textarea>` 上支持直接拖入 `.sdf` / `.xyz` / `.mol` 文件复用现有 `validateMultilineParamFile` 校验链路。
 
+---
+
+## 26. Sprint 23 记录（v0.45.0，2026-12-31）
+
+### 26.1 体检诊断与里程碑选型
+- **核心短板**：Sprint 21 将后端 `verify_dynamol_run_bundle` 收紧为严格的 fail-closed 核验（拦截零制品绕过、畸形/空 SHA-256 摘要、非法 schema 等），但桌面端 `OpvPipelineModal.tsx` 的失败摘要栏仅显示 `溯源异常 · ${mismatches} 处不匹配 / ${missing_files} 处缺失`；当因 `checked_files == 0` 或畸形摘要触发 fail-closed 时，顶部会显示误导性的 `0 处不匹配 / 0 处缺失`，缺乏结构化错误归类徽章。
+- **执行策略**：编排总管直接实现桌面端结构化诊断摘要条并补齐 Vitest 回归测试，保持版本一致锁定在 `0.45.0`（严格 `v0.x`），全量串行验证 8 项外层晋级门禁。
+
+### 26.2 核心改动
+1. **桌面端 OPV 溯源失败结构化摘要条（`desktop/src/components/editor/OpvPipelineModal.tsx`）**：
+   - 在保持原有标题文本向后兼容的前提下，为 `!bundleVerify.ok` 面板新增结构化诊断摘要条（`aria-label="OPV bundle failure summary"`），清晰展示 **`无有效核验制品 (0 文件)`**（`checked_files === 0`）、**`N 处不可读/畸形摘要`** 与 **`N 项清单/协议错误`** 徽章。
+   - 新增前端诊断分类标签（`EMPTY` / `DIGEST` / `SCHEMA` / `PATH` / `JSON` / `ERROR`），同时将列表 `key` 补齐索引后缀以消除重复诊断文本引起的 React key 碰撞风险。
+2. **Vitest 回归测试（`desktop/tests/opv_bundle_verify.test.tsx`）**：
+   - 新增 2 项测试，分别验证零制品 fail-closed 报告（`checked_files: 0` + `EMPTY` 徽章）以及畸形摘要/非法 schema 报告（`unreadable` 计数 + `DIGEST` / `SCHEMA` 徽章），`opv_bundle_verify.test.tsx` 测试数 `3 → 5`，Desktop 总测试 `74 → 76`。
+
+### 26.3 8 项外层晋级门禁实测结果
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations）
+- `python scripts/ci/sync_versions.py --check`：PASSED（5 manifests == `0.45.0`，strict `v0.x` verified）
+- `cargo test --workspace --jobs 2`：**112/112 passed**
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 通过、`npm test` **9/9 文件 76/76 passed**（0 `act(...)` 警告）、`npm run build` 通过（`3.69s`，主入口 `dist/assets/index-*.js` 保持 **`76.50 kB`** / gzip `23.35 kB`）
+
+### 26.4 下轮候选（Sprint 24）
+1. **Code Mode 参数表单拖拽上传（Drag & Drop）**：在多行载荷 `<textarea>` 上支持直接拖入 `.sdf` / `.xyz` / `.mol` 文件，复用 `validateMultilineParamFile` 校验链路并补齐拖放视觉反馈与 Vitest 测试。
+2. **Code Mode 批筛表筛选/排序偏好持久化与列显隐切换**：跨次运行保留用户筛选偏好，支持按关键指标列快速隐藏/显示。
+3. **CLI `molforge doctor --verify-bundle` 退出码与结构化 JSON 摘要测试补强**：确保命令行调用在零制品与畸形摘要场景下返回非零退出码并输出完整诊断。
+
 
 
 
