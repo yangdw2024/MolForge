@@ -76,8 +76,8 @@ function mockDoctor() {
         engine: "rhai",
         default_max_operations: 500000,
         hard_max_operations: 2000000,
-        host_function_count: 33,
-        host_functions: ["atom_count", "load_preset", "export_gjf"],
+        host_function_count: 34,
+        host_functions: ["atom_count", "load_preset", "export_gjf", "screen_sdf"],
       },
     },
     engines: [],
@@ -525,13 +525,33 @@ describe("CodeModeConsole run history", () => {
 });
 
 describe("codeModeCatalog persistence & multiline helpers", () => {
-  it("identifies multiline molecular import payload parameters", () => {
+  it("identifies multiline molecular import and screening payload parameters", () => {
     expect(isMultilineParam("import_xyz", "text")).toBe(true);
     expect(isMultilineParam("import_mol", "text")).toBe(true);
     expect(isMultilineParam("import_pdb", "text")).toBe(true);
     expect(isMultilineParam("import_cdxml", "xml")).toBe(true);
+    expect(isMultilineParam("screen_sdf", "text")).toBe(true);
+    expect(isMultilineParam("screen_sdf", "max_records")).toBe(false);
     expect(isMultilineParam("import_xyz", "name")).toBe(false);
     expect(isMultilineParam("export_gjf", "method")).toBe(false);
+
+    const screenSdfSpec: HostFunctionSpec = {
+      name: "screen_sdf",
+      category: "inspect",
+      signature: "screen_sdf(text: string, max_records: int) -> map",
+      summary: "Split and screen a multi-record SDF payload.",
+      mutates: false,
+      params: [
+        { name: "text", param_type: "string", default_value: "" },
+        { name: "max_records", param_type: "int", default_value: "100" },
+      ],
+      return_type: "map",
+    };
+    const call = buildParameterizedCall(screenSdfSpec, {
+      text: "line1\n$$$$\nline2",
+      max_records: "25",
+    });
+    expect(call).toBe('screen_sdf("line1\\n$$$$\\nline2", 25)');
   });
 
   it("handles corrupt storage JSON and quota errors gracefully", () => {

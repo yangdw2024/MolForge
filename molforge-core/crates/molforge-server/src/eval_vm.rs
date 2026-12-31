@@ -10,8 +10,9 @@ use molforge_core::chemistry::{
     check_2d_3d_consistency, perceive_aromaticity, perceive_stereocenters, validate_chemistry,
 };
 use molforge_core::io::{
-    infer_bonds_spatial, parse_mol_v2000, parse_pdb, parse_xyz, write_gjf, write_mol2,
-    write_mol_v2000, write_orca_inp, write_pdb, write_poscar, write_xtb_input, write_xyz,
+    infer_bonds_spatial, parse_mol_v2000, parse_pdb, parse_xyz, split_sdf_records, write_gjf,
+    write_mol2, write_mol_v2000, write_orca_inp, write_pdb, write_poscar, write_xtb_input,
+    write_xyz,
 };
 use molforge_core::layout2d::declash_aliphatic_only_2d;
 use molforge_core::linter::lint_molecule;
@@ -64,7 +65,7 @@ pub struct HostParamSpec {
     pub default_value: &'static str,
 }
 
-/// The complete, ordered catalogue of the 33 registered Rhai host functions.
+/// The complete, ordered catalogue of the 34 registered Rhai host functions.
 ///
 /// Categories: `inspect` (read-only queries), `build` (load/replace molecule),
 /// `edit` (mutate in place), `geometry` (spatial analysis), `export`
@@ -103,6 +104,7 @@ pub const HOST_API_CATALOG: &[HostFunctionSpec] = &[
     HostFunctionSpec { name: "export_gjf", category: "qc", signature: "export_gjf(method: string, basis: string, charge: int, mult: int, optimize: bool) -> string", summary: "Generate a Gaussian input file (.gjf).", params: &[HostParamSpec { name: "method", param_type: "string", default_value: "B3LYP" }, HostParamSpec { name: "basis", param_type: "string", default_value: "6-31G(d)" }, HostParamSpec { name: "charge", param_type: "int", default_value: "0" }, HostParamSpec { name: "mult", param_type: "int", default_value: "1" }, HostParamSpec { name: "optimize", param_type: "bool", default_value: "true" }], return_type: "string", mutates: false },
     HostFunctionSpec { name: "export_orca", category: "qc", signature: "export_orca(method: string, basis: string, charge: int, mult: int, optimize: bool) -> string", summary: "Generate an ORCA input file.", params: &[HostParamSpec { name: "method", param_type: "string", default_value: "B3LYP" }, HostParamSpec { name: "basis", param_type: "string", default_value: "def2-SVP" }, HostParamSpec { name: "charge", param_type: "int", default_value: "0" }, HostParamSpec { name: "mult", param_type: "int", default_value: "1" }, HostParamSpec { name: "optimize", param_type: "bool", default_value: "true" }], return_type: "string", mutates: false },
     HostFunctionSpec { name: "export_xtb", category: "qc", signature: "export_xtb(method: string, charge: int, mult: int) -> string", summary: "Generate an xTB input file.", params: &[HostParamSpec { name: "method", param_type: "string", default_value: "GFN2-xTB" }, HostParamSpec { name: "charge", param_type: "int", default_value: "0" }, HostParamSpec { name: "mult", param_type: "int", default_value: "1" }], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "screen_sdf", category: "inspect", signature: "screen_sdf(text: string, max_records: int) -> map", summary: "Split and screen a multi-record SDF payload ($$$$-delimited) without mutating the active molecule.", params: &[HostParamSpec { name: "text", param_type: "string", default_value: "" }, HostParamSpec { name: "max_records", param_type: "int", default_value: "100" }], return_type: "map", mutates: false },
 ];
 
 /// Returns the full structured host-function catalogue (single source of truth).
@@ -496,6 +498,61 @@ pub fn eval_mol_script(
         );
     }
 
+    // --- Batch Multi-Record Screening (read-only) ---
+    {
+        engine.register_fn("screen_sdf", move |text: &str, max_records: i64| -> Dynamic {
+            let cap = max_records.clamp(1, 500) as usize;
+            let records = split_sdf_records(text);
+            let total_in_payload = records.len();
+            let truncated = total_in_payload > cap;
+            let mut passed: usize = 0;
+            let mut failed: usize = 0;
+            let mut rows: Vec<Value> = Vec::with_capacity(total_in_payload.min(cap));
+
+            for (idx, rec) in records.iter().take(cap).enumerate() {
+                let record_num = idx + 1;
+                let default_name = format!("record_{record_num}");
+                match parse_mol_v2000(rec, &default_name) {
+                    Ok(mol) => {
+                        passed += 1;
+                        let (adj, edges) = build_covalent_graph(&mol);
+                        let rings = perceive_rings(&adj, &edges).len();
+                        let val = validate_chemistry(&mol);
+                        rows.push(json!({
+                            "index": record_num,
+                            "ok": true,
+                            "name": mol.name,
+                            "formula": formula(&mol),
+                            "molecular_weight": (molecular_weight(&mol) * 1000.0).round() / 1000.0,
+                            "atom_count": mol.atoms.len(),
+                            "bond_count": mol.bonds.len(),
+                            "ring_count": rings,
+                            "chemistry_valid": val.valid,
+                        }));
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        rows.push(json!({
+                            "index": record_num,
+                            "ok": false,
+                            "error": e.to_string(),
+                        }));
+                    }
+                }
+            }
+
+            let summary = json!({
+                "total_in_payload": total_in_payload,
+                "processed": rows.len(),
+                "passed": passed,
+                "failed": failed,
+                "truncated": truncated,
+                "rows": rows,
+            });
+            json_to_dynamic(&summary)
+        });
+    }
+
     let mut scope = Scope::new();
     match engine.eval_with_scope::<Dynamic>(&mut scope, script) {
         Ok(result) => {
@@ -632,7 +689,7 @@ mod tests {
     #[test]
     fn host_catalog_is_complete_unique_and_well_formed() {
         let catalog = host_api_catalog();
-        assert_eq!(catalog.len(), 33, "expected exactly 33 host functions");
+        assert_eq!(catalog.len(), 34, "expected exactly 34 host functions");
 
         let allowed: &[&str] = &["inspect", "build", "edit", "geometry", "export", "qc"];
         let mut names = std::collections::HashSet::new();
@@ -677,5 +734,63 @@ mod tests {
                 spec.name
             );
         }
+    }
+
+    #[test]
+    fn screen_sdf_screens_multi_record_payload_without_mutating_active_molecule() {
+        let mut active = build_preset("caffeine").expect("caffeine preset");
+        let orig_name = active.name.clone();
+        let orig_atoms = active.atoms.len();
+
+        let script = r#"
+            let orig_formula = formula();
+            let b = load_preset("benzene");
+            let b_mol = export_mol();
+            let w = load_preset("water");
+            let w_mol = export_mol();
+            // Restore caffeine as active before screening
+            load_preset("caffeine");
+            let payload = b_mol + "\n$$$$\nCORRUPT RECORD\n$$$$\n" + w_mol + "\n$$$$\n";
+            let full = screen_sdf(payload, 10);
+            let capped = screen_sdf(payload, 2);
+            let min_clamped = screen_sdf(payload, 0);
+            #{
+                orig_formula: orig_formula,
+                after_formula: formula(),
+                full: full,
+                capped: capped,
+                min_clamped: min_clamped
+            }
+        "#;
+
+        let out = eval_mol_script(script, &mut active, None).expect("screen_sdf script");
+        assert_eq!(active.name, orig_name);
+        assert_eq!(active.atoms.len(), orig_atoms);
+        assert_eq!(out.value["orig_formula"], out.value["after_formula"]);
+
+        let full = &out.value["full"];
+        assert_eq!(full["total_in_payload"], 3);
+        assert_eq!(full["processed"], 3);
+        assert_eq!(full["passed"], 2);
+        assert_eq!(full["failed"], 1);
+        assert_eq!(full["truncated"], false);
+        let rows = full["rows"].as_array().expect("rows array");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["ok"], true);
+        assert_eq!(rows[0]["formula"], "C6H6");
+        assert_eq!(rows[0]["ring_count"], 1);
+        assert_eq!(rows[1]["ok"], false);
+        assert!(rows[1]["error"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_eq!(rows[2]["ok"], true);
+        assert_eq!(rows[2]["formula"], "H2O");
+
+        let capped = &out.value["capped"];
+        assert_eq!(capped["total_in_payload"], 3);
+        assert_eq!(capped["processed"], 2);
+        assert_eq!(capped["truncated"], true);
+
+        let min_clamped = &out.value["min_clamped"];
+        assert_eq!(min_clamped["processed"], 1);
+        assert_eq!(min_clamped["truncated"], true);
     }
 }

@@ -18,7 +18,7 @@ pub mod routes;
 pub mod security;
 
 /// Build the full `--doctor` / `GET /api/ai/doctor` payload: build fingerprint,
-/// MCP capabilities, the 33-function Rhai Code Mode catalogue, and local engine
+/// MCP capabilities, the 34-function Rhai Code Mode catalogue, and local engine
 /// probes. The `code_mode_catalog` field is the serialized single source of
 /// truth from [`eval_vm::host_api_catalog`].
 pub fn doctor_report() -> serde_json::Value {

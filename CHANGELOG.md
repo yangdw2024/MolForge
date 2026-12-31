@@ -2,6 +2,12 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.35.0 (2026-12-31)
+
+- **第 34 个 Rhai Code Mode 宿主函数 `screen_sdf(text, max_records)` (`molforge-server/src/eval_vm.rs` + `mcp.rs` + `lib.rs` + `main.rs`)**: 在纯 Rust Rhai 沙箱中暴露只读多分子 SDF（`$$$$` 分隔）批筛宿主 API（`category: "inspect"`、`mutates: false`）；`max_records` 钳制在 `1..=500`，基于 `molforge_core::io::split_sdf_records` 逐条调用 `parse_mol_v2000` 并返回 `{ total_in_payload, processed, passed, failed, truncated, rows }`（含分子式、分子量、原子/键/环数与化学校验状态，单条坏记录独立隔离且不修改当前活动分子）；单一事实源目录 `HOST_API_CATALOG`、`--doctor`、HTTP `/api/ai/doctor`、MCP `molforge_eval` 与 `--help` 同步升至 34 项。
+- **桌面端 Code Mode 多行 SDF 载荷表单 (`desktop/src/components/common/codeModeCatalog.ts` + `code_mode_console.test.tsx`)**: 扩展 `isMultilineParam` 识别 `screen_sdf` 的 `text` 参数并渲染 `<textarea>`，补齐多行 `$$$$` 载荷的 Rhai 调用串生成单测。
+- **端到端与安全回归测试 (`eval_vm.rs` + `eval_mcp_security_v026.rs` + `cli_smoke_v021.rs`)**: 新增 `screen_sdf_screens_multi_record_payload_without_mutating_active_molecule` 单测（覆盖正常/坏记录混合、`max_records` 上下限截断与活动分子不可变性），并在全量宿主函数解析测试中纳管 `screen_sdf`（Rust 全量测试 106 → 107）。
+
 ## v0.34.0 (2026-12-30)
 
 - **多分子 `.sdf`（`$$$$` 分隔）拆分与逐条解析 (`molforge-core/src/io.rs`)**: 新增零 panic 纯函数 `split_sdf_records`（支持 LF/CRLF 并跳过末尾空白块）与 `parse_sdf_records`（按记录独立解析，单条畸形记录不会中断同文件其余分子）。

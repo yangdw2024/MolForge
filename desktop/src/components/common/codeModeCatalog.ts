@@ -96,10 +96,11 @@ export interface CodeModeHistoryEntry {
 }
 
 /**
- * Returns true for multiline molecular file payload arguments (`import_*` text/xml)
- * so the parameter form renders a `<textarea>` that preserves newlines.
+ * Returns true for multiline molecular file payload arguments (`import_*` text/xml
+ * and `screen_sdf` text) so the parameter form renders a `<textarea>` that preserves newlines.
  */
 export function isMultilineParam(fnName: string, paramName: string): boolean {
+  if (fnName === "screen_sdf" && paramName === "text") return true;
   return fnName.startsWith("import_") && (paramName === "text" || paramName === "xml");
 }
 

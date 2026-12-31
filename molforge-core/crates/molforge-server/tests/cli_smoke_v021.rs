@@ -18,7 +18,7 @@ fn cli_doctor_and_version_succeed() {
     let doc = Command::new(bin()).arg("--doctor").output().expect("run --doctor");
     assert!(doc.status.success());
     let parsed: Value = serde_json::from_slice(&doc.stdout).expect("doctor json");
-    assert_eq!(parsed["mcp"]["code_mode"]["host_function_count"], 33);
+    assert_eq!(parsed["mcp"]["code_mode"]["host_function_count"], 34);
 }
 
 #[test]

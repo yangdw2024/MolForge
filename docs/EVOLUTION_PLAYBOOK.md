@@ -482,6 +482,46 @@
 2. **WebGPU 等值面 `stride=1` vs `stride=2` 确定性性能与显存基准**：为 `>1.5M` 网格的自适应步长阈值提供量化实测依据。
 3. **`molforge-server` HTTP `/api/ai/eval` 与 MCP `molforge_eval` 批量分子脚本工作流强化**：补齐批量筛选摘要与多记录 SDF 导入支持。
 
+---
+
+## 14. Sprint 11 记录（v0.34.0 → v0.35.0）
+
+### 14.1 诊断（Sprint 起点问题清单）
+
+1. **Rhai Code Mode / MCP 缺少多记录 SDF 批筛宿主能力**：`v0.34.0` 已在 `molforge-core::io` 落地零 panic `split_sdf_records` 与 `--screen` 展开，但通过 MCP `molforge_eval` 或桌面端 Code Mode 控制台执行的 AI 脚本仍只能通过 `import_mol` 覆盖式导入单条分子，无法在不污染当前活动分子的前提下一次性筛选 `$$$$` 分隔的多分子 SDF 载荷。
+2. **多行载荷表单未覆盖筛选类宿主函数**：`desktop/src/components/common/codeModeCatalog.ts` 的 `isMultilineParam` 仅识别 `import_*`，新增 `screen_sdf(text, max_records)` 需要同步渲染 `<textarea>` 以完整保留 `$$$$` 多行分隔结构。
+
+### 14.2 变更
+
+1. **`molforge-core/crates/molforge-server/src/eval_vm.rs`**：在单一事实源 `HOST_API_CATALOG` 中新增第 34 个只读宿主函数 `screen_sdf(text: string, max_records: int) -> map`（`category: "inspect"`、`mutates: false`）；在 Rhai 沙箱中注册零 panic 实现：将 `max_records` 钳制至 `1..=500`，调用 `split_sdf_records(text)` 并逐条 `parse_mol_v2000`，返回 `{ total_in_payload, processed, passed, failed, truncated, rows }`（包含分子式、保留 3 位小数的分子量、原子/键/环数与 `chemistry_valid`，坏记录独立隔离且不修改当前活动分子）；新增单测 `screen_sdf_screens_multi_record_payload_without_mutating_active_molecule`。
+2. **全链路单一事实源同步（`33 → 34`）**：同步更新 `lib.rs`、`main.rs`（`--help`）、`mcp.rs`（`molforge_eval` 工具描述）、`cli_smoke_v021.rs`、`eval_mcp_security_v026.rs`（含 `every_catalogued_function_resolves_in_the_real_rhai_engine` 实机调用表）。
+3. **桌面端参数表单适配 (`desktop/src/components/common/codeModeCatalog.ts` + `code_mode_console.test.tsx`)**：扩展 `isMultilineParam` 支持 `screen_sdf` 的 `text` 参数，并在前端单测中验证多行 `$$$$` 载荷的 Rhai 字面量转义与调用拼接。
+4. **版本与文档同步**：5 份清单 + 锁文件同步至 `0.35.0`（严格 `v0.x`），更新 `CHANGELOG.md`、`README.md`、`README_ZH.md`。
+
+### 14.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.35.0）** |
+| Rust 全量测试 | `cargo test --workspace --jobs 2` | **全绿（107/107 passed，含 `screen_sdf` 混合/截断/不可变新测试）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **55/55 通过（7 test files）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 475.81 kB / gzip 131.67 kB（无 >500 kB 告警）** |
+
+### 14.4 学到的工程模式
+
+1. **宿主 API 扩展的「五点联动」清单**：在 `molforge-server` 中新增任何 Rhai 宿主函数时，必须同步更新 `HOST_API_CATALOG`、引擎注册块、`eval_mcp_security_v026.rs` 的实机调用表与计数断言、CLI/MCP 文案以及前端 `isMultilineParam`（若含多行化学文本载荷），依赖 `host_catalog_signature_is_reconstructed_from_params_and_return_type` 与 `every_catalogued_function_resolves_in_the_real_rhai_engine` 自动兜底零漂移。
+2. **只读批筛与活动分子隔离**：批筛类宿主函数不借用 `shared_mol` 的可变引用，且默认通过 `max_records.clamp(1, 500)` 与 `split_sdf_records` 控制内存和输出规模，既保护画布状态又契合 MCP payload 上限。
+
+### 14.5 下一阶段候选里程碑（v0.36.0 高杠杆项）
+
+1. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs` 并在真机路径回归 `screen_sdf` 多行表单、历史持久化与表面遥测 HUD。
+2. **WebGPU 等值面 `stride=1` vs `stride=2` 确定性性能与显存基准**：为 `>1.5M` 网格的自适应步长阈值提供量化实测依据。
+3. **Code Mode 内置一键 Recipe 扩充**：在 `CodeModeConsole` 新增多分子 SDF 批筛与量子化学批导出模板，直接联动第 34 个宿主函数 `screen_sdf`。
+
 
 
 
