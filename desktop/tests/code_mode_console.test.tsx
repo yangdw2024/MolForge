@@ -7,6 +7,7 @@ import {
 import {
   CODE_MODE_HISTORY_SCHEMA,
   CODE_MODE_HISTORY_STORAGE_KEY,
+  CODE_MODE_PARAM_FILE_MAX_BYTES,
   buildExportSdfSubsetScript,
   buildLoadSdfRecordScript,
   buildParameterizedCall,
@@ -18,6 +19,7 @@ import {
   formatTableCell,
   isMultilineParam,
   loadPersistedHistory,
+  multilineParamFileAccept,
   parseHistoryPack,
   resolveFunctionParams,
   savePersistedHistory,
@@ -27,6 +29,7 @@ import {
   serializeTableCsv,
   serializeTableJsonl,
   sortTableRows,
+  validateMultilineParamFile,
 } from "../src/components/common/codeModeCatalog";
 import { molApi, type HostFunctionSpec } from "../src/services/api";
 
@@ -1221,6 +1224,106 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
       clickSpy.mockRestore();
+    }
+  });
+
+  it("maps multiline param accept filters and enforces file size bounds", () => {
+    expect(multilineParamFileAccept("screen_sdf")).toContain(".sdf");
+    expect(multilineParamFileAccept("load_sdf_record")).toContain(".sdf");
+    expect(multilineParamFileAccept("export_sdf_subset")).toContain(".sdf");
+    expect(multilineParamFileAccept("import_xyz")).toContain(".xyz");
+    expect(multilineParamFileAccept("import_mol")).toContain(".mol");
+    expect(multilineParamFileAccept("import_pdb")).toContain(".pdb");
+    expect(multilineParamFileAccept("import_cdxml")).toContain(".cdxml");
+    expect(multilineParamFileAccept("import_custom")).toContain(".sdf");
+
+    expect(validateMultilineParamFile({ name: "empty.sdf", size: 0 })).toContain("empty");
+    expect(
+      validateMultilineParamFile({ name: "exact.sdf", size: CODE_MODE_PARAM_FILE_MAX_BYTES })
+    ).toBeNull();
+    expect(
+      validateMultilineParamFile({ name: "huge.sdf", size: CODE_MODE_PARAM_FILE_MAX_BYTES + 1 })
+    ).toContain("512 KB");
+  });
+
+  it("loads a local .sdf file into a multiline parameter form and rejects empty or oversized files", async () => {
+    const sdfCatalog: HostFunctionSpec[] = [
+      ...CATALOG,
+      {
+        name: "screen_sdf",
+        category: "inspect",
+        signature: "screen_sdf(text: string, max_records: int) -> map",
+        summary: "Batch-screen a multi-record SDF payload.",
+        mutates: false,
+        params: [
+          { name: "text", param_type: "string", default_value: "" },
+          { name: "max_records", param_type: "int", default_value: "50" },
+        ],
+      },
+    ];
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      version: "0.45.0",
+      status: "ok",
+      engines: {},
+      code_mode_catalog: sdfCatalog,
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => {
+        expect(
+          screen.getByText(`Code Mode (Rhai · ${sdfCatalog.length} Host Fns)`)
+        ).toBeTruthy();
+      });
+
+      // Expand API catalog and open the Configure form for screen_sdf.
+      fireEvent.click(screen.getByText("API Catalog"));
+      fireEvent.click(screen.getByLabelText("Configure screen_sdf"));
+
+      const fileInput = screen.getByLabelText(
+        "Load file for screen_sdf text"
+      ) as HTMLInputElement;
+      expect(fileInput.accept).toContain(".sdf");
+
+      const sdfContent = "Water\r\n  MolForge\r\nM  END\r\n$$$$\r\n";
+      const validFile = new File([sdfContent], "hits.sdf", {
+        type: "chemical/x-mdl-sdfile",
+      });
+      fireEvent.change(fileInput, { target: { files: [validFile] } });
+
+      const textarea = screen.getByLabelText(
+        "Parameter screen_sdf text"
+      ) as HTMLTextAreaElement;
+      await waitFor(() => {
+        expect(textarea.value).toBe("Water\n  MolForge\nM  END\n$$$$\n");
+      });
+      expect(screen.getByRole("status").textContent).toContain("Loaded hits.sdf");
+
+      // Empty file is rejected without clobbering the loaded textarea value.
+      const emptyFile = new File([""], "empty.sdf", {
+        type: "chemical/x-mdl-sdfile",
+      });
+      fireEvent.change(fileInput, { target: { files: [emptyFile] } });
+      await waitFor(() => {
+        expect(screen.getByRole("alert").textContent).toContain("empty");
+      });
+      expect(textarea.value).toBe("Water\n  MolForge\nM  END\n$$$$\n");
+
+      // Oversized file (> 512 KB) is rejected without clobbering the loaded textarea value.
+      const oversizedFile = new File(
+        ["x".repeat(CODE_MODE_PARAM_FILE_MAX_BYTES + 1)],
+        "huge.sdf",
+        { type: "chemical/x-mdl-sdfile" }
+      );
+      fireEvent.change(fileInput, { target: { files: [oversizedFile] } });
+      await waitFor(() => {
+        expect(screen.getByRole("alert").textContent).toContain("512 KB");
+      });
+      expect(textarea.value).toBe("Water\n  MolForge\nM  END\n$$$$\n");
+
+      unmount();
+    } finally {
+      doctorSpy.mockRestore();
     }
   });
 });

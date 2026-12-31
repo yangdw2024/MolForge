@@ -869,6 +869,34 @@
 2. **Code Mode 表格排序/筛选状态持久化与批筛列定制**：支持按 SMILES/分子式/关键指标列切换可见性，并在跨次运行间保持用户筛选偏好。
 3. **MCP `verify_dynamol_run_bundle` 工具与 CLI `molforge doctor --verify-bundle` 输出结构化错误码增强**：将 `checked_files == 0` / 畸形摘要等诊断透传到桌面端 OPV 核验弹窗的可视化摘要条。
 
+---
+
+## 25. Sprint 22 记录（v0.45.0，2026-12-31）
+
+### 25.1 体检诊断与里程碑选型
+- **核心短板**：桌面端 Rhai Code Mode 参数化表单虽然支持多行分子载荷（`screen_sdf` / `load_sdf_record` / `export_sdf_subset` / `import_*`），但用户仍只能手动复制粘贴大段 `.sdf` / `.xyz` / `.mol` / `.pdb` / `.cdxml` 文本，缺少本地文件一键载入、按函数自动过滤扩展名、Windows CRLF 换行规范化以及体积上限防卡死校验。
+- **执行策略**：编排总管直接实现垂直切片与 Vitest 回归测试；本轮保持版本锁定在 `0.45.0`（未执行 `0.46.0` 版本号递增），全量串行验证 8 项外层晋级门禁。
+
+### 25.2 核心改动
+1. **多行载荷文件过滤与体积校验纯函数（`desktop/src/components/common/codeModeCatalog.ts`）**：
+   - 新增 `CODE_MODE_PARAM_FILE_MAX_BYTES = 512 * 1024`（512 KiB，匹配 Rhai 沙箱字符串上限）、`multilineParamFileAccept(fnName)`（按 `screen_sdf` / `import_xyz` / `import_mol` / `import_pdb` / `import_cdxml` 自动映射 `accept` 扩展名）与 `validateMultilineParamFile(file)`（fail-closed 拦截空文件与超限文件）。
+2. **Code Mode 参数表单 **`Load File`** 一键载入（`desktop/src/components/common/CodeModeConsole.tsx`）**：
+   - 在 `isMultilineParam` 参数输入区下方新增 **`Load File`** 按钮（隐藏 `<input type="file">`）、`FileReader` 读取与 `\r\n → \n` 归一化，以及无障碍 `role="status"` / `role="alert"` 实时回执；同时将外层参数行容器由 `<label>` 调整为 `<div>`，消除嵌套 `<label>` 语义瑕疵。
+3. **Vitest 回归测试（`desktop/tests/code_mode_console.test.tsx`）**：
+   - 新增 2 项测试，覆盖扩展名映射、512 KiB 边界校验、本地 `.sdf` 载入与换行规范化，以及空文件 / 超限文件报错且不覆盖已有输入（Desktop 测试 `72 → 74`）。
+
+### 25.3 8 项外层晋级门禁实测结果
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations）
+- `python scripts/ci/sync_versions.py --check`：PASSED（5 manifests == `0.45.0`，strict `v0.x` verified）
+- `cargo test --workspace --jobs 2`：**112/112 passed**
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 通过、`npm test` **9/9 文件 74/74 passed**（0 `act(...)` 警告）、`npm run build` 通过（`1.86s`，主入口 `dist/assets/index-*.js` 保持 **`76.50 kB`** / gzip `23.34 kB`）
+
+### 25.4 下轮候选（Sprint 23）
+1. **OPV 核验错误码透传桌面端**：将 `checked_files == 0` / 畸形 SHA-256 摘要等结构化诊断透传至桌面端 OPV 溯源包核验弹窗摘要条与回归测试。
+2. **Code Mode 批筛表状态持久化与列定制**：支持跨次运行保留筛选/排序偏好及关键指标列显隐切换。
+3. **Code Mode 参数表单拖拽上传（Drag & Drop）**：在多行载荷 `<textarea>` 上支持直接拖入 `.sdf` / `.xyz` / `.mol` 文件复用现有 `validateMultilineParamFile` 校验链路。
+
 
 
 

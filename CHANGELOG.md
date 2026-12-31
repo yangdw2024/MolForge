@@ -4,6 +4,11 @@ All notable changes to **MolForge** are documented in this file.
 
 ## v0.45.0 (2026-12-31)
 
+### Desktop Code Mode
+- **Multiline Parameter Local File Loader (`CodeModeConsole.tsx` & `codeModeCatalog.ts`)**:
+  - Added a **`Load File`** action and inline status/error feedback inside multiline molecular parameter forms (`screen_sdf`, `load_sdf_record`, `export_sdf_subset`, `import_xyz`, `import_mol`, `import_pdb`, `import_cdxml`), with per-function file-extension filters (`multilineParamFileAccept`), CRLF-to-LF normalization, and fail-closed empty / 512 KiB size-cap validation (`validateMultilineParamFile`).
+  - Added 2 Vitest regression tests covering extension filters, size-cap boundaries, local `.sdf` loading, and fail-closed empty/oversized rejection without clobbering existing input (Desktop tests `72 -> 74`).
+
 ### Security & Provenance Verification
 - **Fail-Closed `verify_dynamol_run_bundle` Hardening (`molforge-core`)**:
   - Added strict 64-character hex SHA-256 validation (`is_valid_sha256_hex`) inside `record_expected` so truncated, empty, or malformed digests in `bundle.json` / `provenance.json` always fail closed with explicit diagnostics instead of silently passing or skipping.

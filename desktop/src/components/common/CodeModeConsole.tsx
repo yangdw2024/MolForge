@@ -10,6 +10,7 @@ import {
   formatTableCell,
   isMultilineParam,
   loadPersistedHistory,
+  multilineParamFileAccept,
   parseHistoryPack,
   resolveFunctionParams,
   savePersistedHistory,
@@ -17,6 +18,7 @@ import {
   serializeTableCsv,
   serializeTableJsonl,
   sortTableRows,
+  validateMultilineParamFile,
   type CodeModeHistoryEntry,
   type TableSortDirection,
 } from "./codeModeCatalog";
@@ -135,6 +137,11 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   // Parameterized call form (one function configured at a time) + persisted run history.
   const [configured, setConfigured] = useState<HostFunctionSpec | null>(null);
   const [configuredValues, setConfiguredValues] = useState<Record<string, string>>({});
+  const [paramFileStatus, setParamFileStatus] = useState<{
+    paramName: string;
+    type: "ok" | "error";
+    message: string;
+  } | null>(null);
   const [history, setHistory] = useState<CodeModeHistoryEntry[]>(() => loadPersistedHistory());
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyImportError, setHistoryImportError] = useState<string | null>(null);
@@ -298,6 +305,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   };
 
   const toggleConfigure = (spec: HostFunctionSpec) => {
+    setParamFileStatus(null);
     if (configured?.name === spec.name) {
       setConfigured(null);
       return;
@@ -312,6 +320,39 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
 
   const updateParamValue = (name: string, value: string) => {
     setConfiguredValues((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const handleParamFileChange = (
+    paramName: string,
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const validationError = validateMultilineParamFile(file);
+    if (validationError) {
+      setParamFileStatus({ paramName, type: "error", message: validationError });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = typeof reader.result === "string" ? reader.result : "";
+      const normalized = raw.replace(/\r\n/g, "\n");
+      updateParamValue(paramName, normalized);
+      setParamFileStatus({
+        paramName,
+        type: "ok",
+        message: `Loaded ${file.name} (${normalized.length} chars)`,
+      });
+    };
+    reader.onerror = () => {
+      setParamFileStatus({
+        paramName,
+        type: "error",
+        message: `Failed to read "${file.name}".`,
+      });
+    };
+    reader.readAsText(file);
   };
 
   const handleInsertCall = () => {
@@ -608,11 +649,11 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                         className="mt-1 rounded border border-slate-700/60 bg-slate-900/80 p-2"
                       >
                         {params.map((p) => (
-                          <label
+                          <div
                             key={p.name}
-                            className="mb-1 flex items-center gap-2"
+                            className="mb-1 flex items-start gap-2"
                           >
-                            <span className="w-24 shrink-0 font-mono text-[10px] text-slate-300">
+                            <span className="w-24 shrink-0 pt-0.5 font-mono text-[10px] text-slate-300">
                               {p.name}{" "}
                               <span className="text-slate-500">({p.param_type})</span>
                             </span>
@@ -627,7 +668,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                                     e.target.checked ? "true" : "false"
                                   )
                                 }
-                                className="h-3.5 w-3.5 accent-sky-400"
+                                className="mt-0.5 h-3.5 w-3.5 accent-sky-400"
                               />
                             ) : p.param_type === "int" || p.param_type === "float" ? (
                               <input
@@ -640,16 +681,48 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                                 className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
                               />
                             ) : isMultilineParam(fn.name, p.name) ? (
-                              <textarea
-                                rows={4}
-                                aria-label={`Parameter ${fn.name} ${p.name}`}
-                                value={configuredValues[p.name] ?? p.default_value}
-                                onChange={(e) =>
-                                  updateParamValue(p.name, e.target.value)
-                                }
-                                placeholder="Paste multiline XYZ / MOL / PDB / CDXML..."
-                                className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
-                              />
+                              <div className="min-w-0 flex-1">
+                                <textarea
+                                  rows={4}
+                                  aria-label={`Parameter ${fn.name} ${p.name}`}
+                                  value={configuredValues[p.name] ?? p.default_value}
+                                  onChange={(e) =>
+                                    updateParamValue(p.name, e.target.value)
+                                  }
+                                  placeholder="Paste multiline SDF / XYZ / MOL / PDB / CDXML or load a local file..."
+                                  className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
+                                />
+                                <div className="mt-1 flex flex-wrap items-center gap-2">
+                                  <label className="cursor-pointer rounded border border-slate-600/70 bg-slate-800 px-2 py-0.5 text-[10px] text-sky-200 hover:border-sky-400">
+                                    Load File
+                                    <input
+                                      type="file"
+                                      accept={multilineParamFileAccept(fn.name)}
+                                      aria-label={`Load file for ${fn.name} ${p.name}`}
+                                      onChange={(e) =>
+                                        handleParamFileChange(p.name, e)
+                                      }
+                                      className="sr-only"
+                                    />
+                                  </label>
+                                  {paramFileStatus?.paramName === p.name && (
+                                    <span
+                                      role={
+                                        paramFileStatus.type === "error"
+                                          ? "alert"
+                                          : "status"
+                                      }
+                                      className={
+                                        paramFileStatus.type === "error"
+                                          ? "text-[10px] text-rose-300"
+                                          : "text-[10px] text-emerald-300"
+                                      }
+                                    >
+                                      {paramFileStatus.message}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
                             ) : (
                               <input
                                 type="text"
@@ -661,7 +734,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                                 className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
                               />
                             )}
-                          </label>
+                          </div>
                         ))}
                         <div className="mt-1 flex items-center justify-between gap-2">
                           <code

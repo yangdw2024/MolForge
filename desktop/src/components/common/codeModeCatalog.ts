@@ -111,6 +111,39 @@ export function isMultilineParam(fnName: string, paramName: string): boolean {
   return fnName.startsWith("import_") && (paramName === "text" || paramName === "xml");
 }
 
+/** Maximum local file size (512 KiB) accepted into a Code Mode multiline parameter form. */
+export const CODE_MODE_PARAM_FILE_MAX_BYTES = 512 * 1024;
+
+/** Return a focused `accept` file-extension list for a multiline molecular payload function. */
+export function multilineParamFileAccept(fnName: string): string {
+  if (
+    fnName === "screen_sdf" ||
+    fnName === "load_sdf_record" ||
+    fnName === "export_sdf_subset"
+  ) {
+    return ".sdf,.mol,.sd,.txt";
+  }
+  if (fnName === "import_xyz") return ".xyz,.txt";
+  if (fnName === "import_mol") return ".mol,.sdf,.txt";
+  if (fnName === "import_pdb") return ".pdb,.ent,.txt";
+  if (fnName === "import_cdxml") return ".cdxml,.xml,.txt";
+  return ".sdf,.mol,.xyz,.pdb,.cdxml,.xml,.txt";
+}
+
+/** Validate a local file before reading it into a Code Mode multiline parameter textarea. */
+export function validateMultilineParamFile(file: {
+  name: string;
+  size: number;
+}): string | null {
+  if (file.size <= 0) {
+    return `Selected file "${file.name}" is empty.`;
+  }
+  if (file.size > CODE_MODE_PARAM_FILE_MAX_BYTES) {
+    return `Selected file "${file.name}" exceeds the 512 KB parameter limit.`;
+  }
+  return null;
+}
+
 /** Replace a trailing screen_sdf call with a one-record load call. */
 export function buildLoadSdfRecordScript(
   script: string,
