@@ -430,6 +430,40 @@ fn http_get(port: u16, path: &str, token: Option<&str>) -> Result<String, String
         .unwrap_or(text))
 }
 
+fn http_post_json(
+    port: u16,
+    path: &str,
+    token: Option<&str>,
+    body: &Value,
+) -> Result<(u16, String), String> {
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    let host = format!("127.0.0.1:{port}");
+    let payload = serde_json::to_vec(body).map_err(|e| e.to_string())?;
+    let mut req = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+        payload.len()
+    );
+    if let Some(tok) = token {
+        req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    stream.write_all(&payload).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&buf).to_string();
+    let (headers, body) = text.split_once("\r\n\r\n").unwrap_or((text.as_str(), ""));
+    let status = headers
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| "missing HTTP status".to_string())?;
+    Ok((status, body.to_string()))
+}
+
 #[test]
 fn doctor_cli_outputs_the_code_mode_catalog() {
     let out = std::process::Command::new(bin())
@@ -562,4 +596,109 @@ fn http_doctor_endpoint_returns_code_mode_catalog_and_requires_auth() {
 
     let unauth = http_get(port, "/api/ai/doctor", None).expect("unauth response");
     assert!(unauth.contains("unauthorized"));
+}
+
+#[test]
+fn http_opv_verify_bundle_requires_auth_and_detects_tampering() {
+    use molforge_core::opv_ecosystem::{export_dynamol_run_bundle, MdBundleExportRequest};
+    use std::fs;
+
+    let port = free_port();
+    let token = "test-token-opv-bundle-v026";
+    let child = std::process::Command::new(bin())
+        .env("MOLFORGE_HOST", "127.0.0.1")
+        .env("MOLFORGE_PORT", port.to_string())
+        .env("MOLFORGE_AUTH_TOKEN", token)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn server");
+    let _guard = ChildGuard(child);
+
+    let mut ready = false;
+    for _ in 0..200 {
+        if http_get(port, "/api/health", None).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(ready, "server did not become ready on port {port}");
+
+    let (status, _) = http_post_json(port, "/api/opv/verify-bundle", None, &json!({
+        "bundle_dir": "relative-bundle"
+    }))
+    .expect("unauthenticated verify response");
+    assert_eq!(status, 401);
+
+    let (status, _) = http_post_json(port, "/api/opv/verify-bundle", Some(token), &json!({}))
+        .expect("missing bundle_dir response");
+    assert_eq!(status, 400);
+    let (status, _) = http_post_json(
+        port,
+        "/api/opv/verify-bundle",
+        Some(token),
+        &json!({ "bundle_dir": "../escape" }),
+    )
+    .expect("traversal response");
+    assert_eq!(status, 400);
+
+    let tmp = std::env::temp_dir().join(format!(
+        "molforge_http_opv_verify_{}_{}",
+        std::process::id(),
+        port
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    let mol = molforge_core::presets::build_preset("benzene").expect("benzene preset");
+    let exported = export_dynamol_run_bundle(
+        &mol,
+        &tmp,
+        &MdBundleExportRequest {
+            engine: "dynamol".into(),
+            include_lammps: true,
+            ..Default::default()
+        },
+    )
+    .expect("export bundle");
+    let bundle_dir = tmp.to_str().expect("temporary bundle path");
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/verify-bundle",
+        Some(token),
+        &json!({ "bundle_dir": bundle_dir }),
+    )
+    .expect("fresh bundle response");
+    assert_eq!(status, 200);
+    let parsed: Value = serde_json::from_str(&body).expect("fresh bundle json");
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["report"]["ok"], true);
+    assert!(parsed["report"]["checked_files"].as_u64().unwrap_or(0) > 0);
+    assert!(parsed["report"]["schema_versions"]
+        .as_array()
+        .is_some_and(|schemas| schemas.iter().any(|s| s == "dynamol.run_bundle.v1")));
+
+    let frame = exported
+        .files
+        .iter()
+        .find(|path| path.ends_with("frame.gro"))
+        .expect("exported bundle contains frame.gro");
+    let mut bytes = fs::read(frame).expect("read frame.gro");
+    assert!(!bytes.is_empty(), "frame.gro must not be empty");
+    bytes[0] ^= 0x01;
+    fs::write(frame, bytes).expect("tamper frame.gro");
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/verify-bundle",
+        Some(token),
+        &json!({ "bundle_dir": bundle_dir }),
+    )
+    .expect("tampered bundle response");
+    assert_eq!(status, 200);
+    let parsed: Value = serde_json::from_str(&body).expect("tampered bundle json");
+    assert_eq!(parsed["report"]["ok"], false);
+    assert!(parsed["report"]["mismatches"].as_u64().unwrap_or(0) >= 1);
+
+    fs::remove_dir_all(&tmp).expect("remove temporary bundle");
 }

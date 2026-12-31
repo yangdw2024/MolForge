@@ -314,11 +314,16 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
   };
 
   const handleVerifyBundle = async (bundleDir: string) => {
+    const trimmed = bundleDir.trim();
+    if (!trimmed) {
+      setErrorMsg("请先填写待核验的 dynamol.run_bundle.v1 本地绝对目录路径");
+      return;
+    }
     setVerifyBusy(true);
     setBundleVerify(null);
     setErrorMsg(null);
     try {
-      const res = await molApi.verifyOpvBundle(bundleDir);
+      const res = await molApi.verifyOpvBundle(trimmed);
       setBundleVerify(res.report);
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : String(e));
@@ -1064,6 +1069,16 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                   </button>
                   <button
                     type="button"
+                    aria-label="Verify existing bundle"
+                    disabled={busy || verifyBusy}
+                    onClick={() => void handleVerifyBundle(mdOutDir)}
+                    className="studio-btn !h-7.5 !px-2.5 text-[11px]"
+                  >
+                    <ShieldCheck size={12} />
+                    <span>{verifyBusy ? "核验中…" : "核验已有溯源包"}</span>
+                  </button>
+                  <button
+                    type="button"
                     disabled={busy}
                     onClick={() => void handleEcosystemHandoff("molnova", true)}
                     className="studio-btn !h-7.5 !px-2.5 text-[11px]"
@@ -1118,51 +1133,66 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                     <div>2D/SMILES SHA-256: {mdBundleRes.sha256_chain.smiles_or_2d_sha256.slice(0, 20)}…</div>
                     <div>3D XYZ SHA-256: {mdBundleRes.sha256_chain.conformer_3d_xyz_sha256.slice(0, 20)}…</div>
                     <div>ITP 力场 SHA-256: {mdBundleRes.sha256_chain.forcefield_itp_sha256.slice(0, 20)}…</div>
-                    {bundleVerify && (
-                      <div
-                        className="flex items-start gap-1.5 rounded-md px-2 py-1.5 border"
-                        style={{
-                          borderColor: bundleVerify.ok
-                            ? "rgba(52,211,153,0.4)"
-                            : "rgba(251,113,133,0.45)",
-                          backgroundColor: bundleVerify.ok
-                            ? "rgba(16,185,129,0.10)"
-                            : "rgba(244,63,94,0.10)",
-                        }}
-                      >
-                        {bundleVerify.ok ? (
-                          <CheckCircle2 size={13} style={{ color: "#34d399", marginTop: 1 }} />
-                        ) : (
-                          <AlertTriangle size={13} style={{ color: "#f87171", marginTop: 1 }} />
-                        )}
-                        <div className="space-y-0.5">
-                          <div className={bundleVerify.ok ? "text-emerald-300" : "text-red-300"}>
-                            {bundleVerify.ok
-                              ? `SHA-256 溯源通过 · 已核验 ${bundleVerify.checked_files} 个文件`
-                              : `溯源异常 · ${bundleVerify.mismatches} 处不匹配 / ${bundleVerify.missing_files} 处缺失`}
-                          </div>
-                          {!bundleVerify.ok && (
-                            <div className="text-red-400/90 space-y-0.5">
-                              {bundleVerify.checks
-                                .filter((c) => c.status !== "ok")
-                                .map((c) => (
-                                  <div key={`${c.path}:${c.status}`}>
-                                    {c.path} →{" "}
-                                    {c.status === "mismatch"
-                                      ? "SHA-256 不匹配"
-                                      : c.status === "missing"
-                                        ? "文件缺失"
-                                        : "不可读/非法路径"}
-                                  </div>
-                                ))}
-                              {bundleVerify.errors.map((e) => (
-                                <div key={e}>{e}</div>
-                              ))}
-                            </div>
-                          )}
+                  </div>
+                )}
+
+                {bundleVerify && (
+                  <div
+                    className="p-2.5 rounded-lg border space-y-1 text-[10.5px] mono-num"
+                    style={{
+                      borderColor: bundleVerify.ok
+                        ? "rgba(52,211,153,0.4)"
+                        : "rgba(251,113,133,0.45)",
+                      backgroundColor: bundleVerify.ok
+                        ? "rgba(16,185,129,0.10)"
+                        : "rgba(244,63,94,0.10)",
+                    }}
+                  >
+                    <div className="flex items-start gap-1.5">
+                      {bundleVerify.ok ? (
+                        <CheckCircle2 size={13} style={{ color: "#34d399", marginTop: 1 }} />
+                      ) : (
+                        <AlertTriangle size={13} style={{ color: "#f87171", marginTop: 1 }} />
+                      )}
+                      <div className="space-y-1">
+                        <div className={bundleVerify.ok ? "text-emerald-300" : "text-red-300"}>
+                          {bundleVerify.ok
+                            ? `SHA-256 溯源通过 · 已核验 ${bundleVerify.checked_files} 个文件`
+                            : `溯源异常 · ${bundleVerify.mismatches} 处不匹配 / ${bundleVerify.missing_files} 处缺失`}
                         </div>
+                        <div>核验目录: {bundleVerify.bundle_dir}</div>
+                        <div className="flex flex-wrap gap-1">
+                          {bundleVerify.schema_versions.map((schema) => (
+                            <span
+                              key={schema}
+                              className="rounded border px-1.5 py-0.5"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
+                              {schema}
+                            </span>
+                          ))}
+                        </div>
+                        {!bundleVerify.ok && (
+                          <div className="text-red-400/90 space-y-0.5">
+                            {bundleVerify.checks
+                              .filter((c) => c.status !== "ok")
+                              .map((c) => (
+                                <div key={`${c.path}:${c.status}`}>
+                                  {c.path} →{" "}
+                                  {c.status === "mismatch"
+                                    ? "SHA-256 不匹配"
+                                    : c.status === "missing"
+                                      ? "文件缺失"
+                                      : "不可读/非法路径"}
+                                </div>
+                              ))}
+                            {bundleVerify.errors.map((e) => (
+                              <div key={e}>{e}</div>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
 

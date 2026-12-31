@@ -1,0 +1,96 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { OpvPipelineModal } from "../src/components/editor/OpvPipelineModal";
+import { molApi, type BundleVerificationReport } from "../src/services/api";
+
+const openTab3 = () => {
+  render(<OpvPipelineModal open onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: /9 引擎 \/ DynaMol 移交/ }));
+};
+
+const report = (overrides: Partial<BundleVerificationReport> = {}): BundleVerificationReport => ({
+  ok: true,
+  bundle_dir: "/tmp/molforge-bundles/y6",
+  schema_versions: ["dynamol.run_bundle.v1", "provenance.v1"],
+  checked_files: 7,
+  mismatches: 0,
+  missing_files: 0,
+  errors: [],
+  checks: [],
+  ...overrides,
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("OpvPipelineModal standalone bundle verification", () => {
+  it("rejects an empty directory without calling the verifier", async () => {
+    const verify = vi.spyOn(molApi, "verifyOpvBundle");
+    openTab3();
+
+    fireEvent.click(screen.getByRole("button", { name: "Verify existing bundle" }));
+
+    expect(
+      await screen.findByText("请先填写待核验的 dynamol.run_bundle.v1 本地绝对目录路径"),
+    ).toBeTruthy();
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("trims the directory and renders a passing standalone report", async () => {
+    const verify = vi.spyOn(molApi, "verifyOpvBundle").mockResolvedValue({
+      ok: true,
+      report: report(),
+    });
+    openTab3();
+
+    fireEvent.change(screen.getByPlaceholderText("请输入本地绝对目录路径..."), {
+      target: { value: "  /tmp/molforge-bundles/y6  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify existing bundle" }));
+
+    await waitFor(() => expect(verify).toHaveBeenCalledWith("/tmp/molforge-bundles/y6"));
+    expect(await screen.findByText("SHA-256 溯源通过 · 已核验 7 个文件")).toBeTruthy();
+    expect(screen.getByText("核验目录: /tmp/molforge-bundles/y6")).toBeTruthy();
+    expect(screen.getByText("dynamol.run_bundle.v1")).toBeTruthy();
+    expect(screen.getByText("provenance.v1")).toBeTruthy();
+  });
+
+  it("renders failed verification diagnostics", async () => {
+    const verify = vi.spyOn(molApi, "verifyOpvBundle").mockResolvedValue({
+      ok: true,
+      report: report({
+        ok: false,
+        mismatches: 1,
+        missing_files: 1,
+        errors: ["manifest.json is invalid"],
+        checks: [
+          {
+            path: "frame.gro",
+            expected_sha256: "expected",
+            actual_sha256: "actual",
+            status: "mismatch",
+          },
+          {
+            path: "system.top",
+            expected_sha256: "expected",
+            actual_sha256: "",
+            status: "missing",
+          },
+        ],
+      }),
+    });
+    openTab3();
+
+    fireEvent.change(screen.getByPlaceholderText("请输入本地绝对目录路径..."), {
+      target: { value: "/tmp/molforge-bundles/tampered" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify existing bundle" }));
+
+    await waitFor(() => expect(verify).toHaveBeenCalledWith("/tmp/molforge-bundles/tampered"));
+    expect(await screen.findByText("溯源异常 · 1 处不匹配 / 1 处缺失")).toBeTruthy();
+    expect(screen.getByText("frame.gro → SHA-256 不匹配")).toBeTruthy();
+    expect(screen.getByText("system.top → 文件缺失")).toBeTruthy();
+    expect(screen.getByText("manifest.json is invalid")).toBeTruthy();
+  });
+});

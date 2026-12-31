@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.40.0 (2026-12-31)
+
+- **OPV / DynaMol 产物包独立 SHA-256 核验与桌面端完整性徽章 (`desktop/src/components/editor/OpvPipelineModal.tsx`)**: 将 `dynamol.run_bundle.v1` 溯源核验从导出结果区块解耦，在 OPV Pipeline（Tab 3）操作条新增独立 **「核验已有溯源包」** 按钮（空目录拦截并自动 `.trim()`），独立展示 SHA-256 完整性状态徽章、核验目录、`schema_versions` 徽章以及失败时的逐文件篡改/缺失/非法路径诊断，无需重新导出即可直接校验已有本地或 HPC 回传产物目录。
+- **全链路 HTTP 实机与前端组件回归测试 (`eval_mcp_security_v026.rs` + `desktop/tests/opv_bundle_verify.test.tsx`)**: 新增 `http_opv_verify_bundle_requires_auth_and_detects_tampering` 实机 HTTP 集成测试（验证 401 鉴权拦截、400 缺参/路径穿越拒止、200 合法溯源包核验通过及 1 字节篡改 `frame.gro` 检出，Rust 全量测试 108 → 109）；新增 `opv_bundle_verify.test.tsx` 3 项前端组件测试覆盖空路径校验、独立核验通过徽章及篡改/缺失诊断（前端全量测试 63 → 66，零 `act(...)` 警告）。
+
 ## v0.39.0 (2026-12-31)
 
 - **Code Mode 表格行关键字过滤、`Passed Only` 快捷筛选与过滤切片导出 CSV (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增纯函数 `filterTableRows`（全列不区分大小写子串匹配 + 可选 `row.ok === true` 筛选，不修改原数组）与 `serializeTableCsv`（与 `serializeOutputCsv` 共享单一 RFC-4180 序列化实现）；`CodeModeConsole` 表格视图新增过滤输入框、条件 `Passed Only` 切换按钮与 `Reset` 按钮，实时在 `Table (filtered/total)` 徽章展示命中行数，无匹配时展示空态提示，且 `Export CSV` 自动导出当前**已过滤并排序**的命中子集。

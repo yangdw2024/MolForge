@@ -682,6 +682,45 @@
 2. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs` 并在真机路径回归 `Multi-SDF Screen` 表格筛选/排序、切片 CSV 导出与表面遥测 HUD。
 3. **Code Mode `screen_sdf` 表格点击行即刻加载至画布**：在 `Table` 视图中为达标分子行增加一键 `Load` 操作，将批筛命中结构直接送入 3D 视口审阅。
 
+---
+
+## 19. Sprint 16 记录（v0.39.0 → v0.40.0）
+
+- **日期**：2026-12-31
+- **垂直切片目标**：打通桌面端 **OPV / DynaMol `dynamol.run_bundle.v1` 独立 SHA-256 产物校验器**（无需重新导出即可校验已有本地/HPC 目录），并补齐 `POST /api/opv/verify-bundle` 实机 HTTP 鉴权/防篡改集成测试与前端组件测试。
+- **执行方式**：编排总管体检定标并派发本机 **`codex-cli`（`gpt-5.6-luna`）** 完成前后端垂直切片编码与测试文件编写；随后由编排总管独立执行全量八重门禁验证、版本同步与文档归档。
+
+### 19.1 核心改动
+
+1. **桌面端独立溯源包核验与完整性徽章（`desktop/src/components/editor/OpvPipelineModal.tsx`）**
+   - `handleVerifyBundle` 增加 `.trim()` 与空路径校验拦截（空目录直接提示中文错误且不发起无效网络请求）。
+   - 在 Tab 3（`导出 & 移交`）操作条新增独立 **「核验已有溯源包」** 按钮（`aria-label="Verify existing bundle"`），直接校验 `mdOutDir` 指向的既有目录。
+   - 将 `{bundleVerify && (...)}` 完整性卡片从 `{mdBundleRes && (...)}` 中抽离为独立展示块，无论新导出后复核还是直接核验已有目录，均清晰呈现通过/异常状态、核验目录、`schema_versions` 徽章以及失败时的逐文件篡改/缺失/非法路径诊断。
+2. **实机 HTTP 鉴权与防篡改集成测试（`molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs`）**
+   - 新增 `http_opv_verify_bundle_requires_auth_and_detects_tampering`：拉起真实 `molforge-server` HTTP 服务，实测未鉴权返回 `401`、缺参或相对路径穿越（`../escape`）返回 `400`、真实导出的 `dynamol.run_bundle.v1` 返回 `200` 且 `report.ok == true`、篡改 `frame.gro` 1 字节后检出 `report.ok == false` 且 `mismatches >= 1`（Rust 全量测试 108 → 109）。
+3. **前端组件测试与文档同步（`desktop/tests/opv_bundle_verify.test.tsx` + 5 处版本清单 + `CHANGELOG.md` / `README.md` / `README_ZH.md`）**
+   - 新增 `opv_bundle_verify.test.tsx` 3 项组件测试覆盖空路径拦截、带空白路径裁剪与独立通过徽章渲染、以及篡改/缺失逐文件诊断（前端全量测试 63 → 66，零 `act(...)` 警告）。
+   - 严格锁定 `v0.x`：`sync_versions.py 0.40.0` 同步五处版本清单及锁文件。
+
+### 19.2 外环八重门禁验收结果
+
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations）
+- `python scripts/ci/sync_versions.py --check`：OK（all 5 manifests == `0.40.0`，strict `v0.x` verified）
+- `cargo test --workspace --jobs 2`：109/109 passed（含新增 `http_opv_verify_bundle_requires_auth_and_detects_tampering`）
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 0 errors/warnings、`npm test` 8/8 文件 66/66 通过（0 `act(...)` 警告）、`npm run build` 通过（主 chunk `483.68 kB` / gzip `133.82 kB`）
+
+### 19.3 本轮经验沉淀
+
+1. **避免把独立读取型能力藏在写操作结果条件块内**：此前 `核验 SHA-256 溯源包` 与结果徽章仅在 `mdBundleRes` 存在时渲染，导致用户无法在不覆盖原目录的前提下核验历史/HPC 产物包；将只读核验入口与结果面板提升至平级后，真正形成「导出—落盘—跨会话复核」闭环。
+2. **契约 mock 测试不能替代实机 HTTP 鉴权与路径安全测试**：为 `POST /api/opv/verify-bundle` 补齐真实端口的 `401 / 400 / 200 ok / 200 tamper` 端到端测试后，从核心哈希校验到 HTTP 路由鉴权实现了全层零盲区。
+
+### 19.4 下一阶段候选里程碑（v0.41.0 高杠杆项）
+
+1. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs` 并在真机路径回归 OPV 独立溯源包核验、Code Mode 表格筛选/排序与切片 CSV 导出。
+2. **Code Mode `screen_sdf` 表格行按索引按需回载至 3D 画布**：通过轻量索引重解析（不把完整 MOL 块塞入全量表格响应，避免撑爆 Rhai/MCP 预算）实现批筛命中分子一键送入视口审阅。
+3. **Code Mode 脚本历史导入/导出与内置模板扩展**：新增 OPV 关键描述符/拓扑自检模板，并补齐历史包跨版本 schema 兼容性单测。
+
 
 
 
