@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.43.0 (2026-12-31)
+
+- **Code Mode 表格切片 JSONL（NDJSON）导出与 OPV 拓扑自检模板 (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增纯函数 `serializeTableJsonl(rows)` 与 `serializeOutputJsonl(value)`（对表格型输出按行序列化为标准 NDJSON，空切片返回 `""`，非表格输出返回 `null`）；在 `CodeModeConsole` 操作条新增 **`Export JSONL`** 按钮（`application/x-ndjson;charset=utf-8`，自动导出当前经过关键字过滤、`Passed Only` 筛选与列排序后的命中行，非表格输出自动隐藏），打通批筛表向 Python / pandas / OPV 下游管线的直接流式衔接；同时在 `CODE_MODE_RECIPES` 中新增第 5 套内置脚本 **`OPV Topology Audit`**，一键审计当前分子的分子式、分子量、环数、自旋态与拓扑 Lint 状态。
+- **JSONL 序列化与组件回归测试 (`desktop/tests/code_mode_console.test.tsx`)**: 新增纯函数单测与组件测试，覆盖空切片/非表格拒止、NDJSON 逐行解析回环、`OPV Topology Audit` 模板载入、组合 `Passed Only` + 列排序后导出的 `.jsonl` Blob 内容断言与非表格态按钮隐藏（前端全量测试 68 → 70，零 `act(...)` 警告；Rust 全量测试 110/110 全绿；桌面端主入口稳定保持 `76.50 kB`）。
+
 ## v0.42.0 (2026-12-31)
 
 - **桌面端前端路由与重型弹窗代码拆分 (`desktop/src/App.tsx` + `desktop/src/views/EditorView.tsx`)**: 将 `App.tsx` 中 8 个顶层视图（`OverviewView`、`LibraryView`、`EditorView`、`AnalysisView`、`HubView`、`JobsView`、`ReportsView`、`SettingsView`）全部迁移为 `React.lazy` 动态导入并包裹主题适配的 `<Suspense fallback={<RouteLoading />}>`；将 `EditorView.tsx` 中 6 个重型条件弹窗与浮层（`OpvPipelineModal`、`PolymerStudioModal`、`CalculationSetupModal`、`OrbitalLadderModal`、`CoordinatesTableModal`、`AiCopilotLayer`）改为仅在打开态时通过 `<Suspense fallback={null}>` 按需挂载，使 `katex`（`261.81 kB` JS / `29.90 kB` CSS）彻底退出首屏主包。生产构建主入口 `dist/assets/index-*.js` 从 **`485.00 kB`（gzip `134.31 kB`）降至 `76.50 kB`（gzip `23.35 kB`，降幅 `-84.2%`）**，拆出 14 个独立异步 chunk，彻底消除逼近 Vite `500 kB` 阈值的膨胀风险。

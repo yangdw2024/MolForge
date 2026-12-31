@@ -396,3 +396,16 @@ export function serializeOutputCsv(value: unknown): string | null {
   if (!table) return null;
   return serializeTableCsv(table.columns, table.rows);
 }
+
+/** Serialize an explicit table row slice into newline-delimited JSON (JSONL / NDJSON). */
+export function serializeTableJsonl(rows: Record<string, unknown>[]): string {
+  if (rows.length === 0) return "";
+  return `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`;
+}
+
+/** Serialize tabular Code Mode output (`screen_sdf` rows or object array) into JSONL / NDJSON. */
+export function serializeOutputJsonl(value: unknown): string | null {
+  const rows = extractTabularRows(value);
+  if (!rows) return null;
+  return serializeTableJsonl(rows);
+}

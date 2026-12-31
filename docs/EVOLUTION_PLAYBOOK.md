@@ -787,6 +787,31 @@
 2. **OPV Pipeline / DynaMol 跨版本历史溯源包兼容性单测与 Code Mode OPV 内置脚本模板**：补齐 `dynamol.run_bundle.v1` 历史字段兼容测试与一键 OPV 描述符/拓扑自检脚本模板。
 3. **EditorView 2D/3D 子模块按需拆分**：进一步评估将 `EditorView`（`163.54 kB`）内重量级子面板或 WebGPU 管线按需拆分的收益。
 
+---
+
+## 22. Sprint 19 记录（v0.42.0 → v0.43.0，2026-12-31）
+
+### 22.1 客观体检与垂直切片选型
+- **诊断发现**：Sprint 18 完成桌面端代码拆分后，主入口已降至 `76.50 kB`。巡检任务队列发现本机 `codex-cli` 当日额度暂至 11:53 冷却且豆包 CLI 本月额度已尽，因此本轮由编排总管直接执行聚焦高收益切片：在 Code Mode 控制台（`CodeModeConsole.tsx` / `codeModeCatalog.ts`）中，表格视图仅支持整表 JSON 与切片 CSV 导出，缺少面向 Python / pandas / OPV 下游管线的标准 NDJSON / JSONL 流式切片导出，且内置脚本模板尚无一键 OPV 拓扑与自旋态自检模板。
+- **切片拍板**：实现 **Code Mode 过滤/排序切片 JSONL（NDJSON）导出 + `OPV Topology Audit` 内置模板**，并补齐纯函数与组件级回归单测。
+
+### 22.2 核心交付
+1. **NDJSON 序列化纯函数 (`desktop/src/components/common/codeModeCatalog.ts`)**：新增 `serializeTableJsonl(rows)`（空切片返回 `""`，逐行 `JSON.stringify` + `\n`）与 `serializeOutputJsonl(value)`（复用 `extractTabularRows`，非表格返回 `null`）。
+2. **`Export JSONL` 与 `OPV Topology Audit` 模板 (`desktop/src/components/common/CodeModeConsole.tsx`)**：新增第 5 套内置脚本 `OPV Topology Audit`（聚合 `mol_name`、`formula`、`molecular_weight`、`atom_count`、`bond_count`、`ring_count`、`spin_state`、`lint`）；操作条新增 `Export JSONL` 按钮（`application/x-ndjson;charset=utf-8`，自动导出当前筛选排序后的 `sortedTableRows`，非表格输出自动隐藏）。
+3. **回归单测 (`desktop/tests/code_mode_console.test.tsx`)**：新增 2 项测试覆盖 `serializeTableJsonl`/`serializeOutputJsonl` 边界、`OPV Topology Audit` 载入及 `Passed Only` + 排序后导出 `.jsonl` Blob 逐行内容断言（零 `act(...)` 警告）。
+
+### 22.3 门禁与实测指标（8/8 全绿）
+- `python scripts/ci/sync_versions.py --check`：5 处清单与 lockfile 严格同步至 `0.43.0`（Strict `v0.x`）。
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations，生产源码零 `.unwrap()`/`.expect()`/`panic!`）。
+- `cargo test --workspace --jobs 2`：**110/110 passed**。
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：**0 warnings / 0 errors**。
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 0 问题、`npm test` **9/9 文件 70/70 通过**（0 `act(...)` 警告）、`npm run build` 4.06s 零警告（主入口 `index-*.js` 保持 **`76.50 kB` / gzip `23.34 kB`**）。
+
+### 22.4 Sprint 20（v0.44.0）优先候选
+1. **Rhai Code Mode 第 36 个宿主函数 `export_sdf_subset(text, indices) -> string`**：在纯 Rust 沙箱中按 1-based 命中索引列表安全抽取多记录 `.sdf` 子集，并在桌面端 `CodeModeConsole` 补齐一键 `Export SDF` 闭环。
+2. **OPV / DynaMol 历史溯源包跨版本 schema 兼容性单测**：在 Rust 集成测试中覆盖 `dynamol.run_bundle.v1` 旧版可选字段缺省与扩展字段向后兼容回归。
+3. **EditorView 重量级 2D/3D 面板进一步按需拆分**：评估将 `EditorView`（`163.54 kB`）内 2D/3D 独立子模块拆分的体积收益。
+
 
 
 

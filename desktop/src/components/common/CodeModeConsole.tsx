@@ -14,6 +14,7 @@ import {
   savePersistedHistory,
   serializeHistoryPack,
   serializeTableCsv,
+  serializeTableJsonl,
   sortTableRows,
   type CodeModeHistoryEntry,
   type TableSortDirection,
@@ -59,6 +60,22 @@ let report = lint();
 let water = "Water\\n  MolForge\\n\\n  3  2  0  0  0  0  0  0  0  0999 V2000\\n    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\\n    0.7570    0.5860    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\\n   -0.7570    0.5860    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\\n  1  2  1  0  0  0  0\\n  1  3  1  0  0  0  0\\nM  END";
 let payload = active_mol + "\\n$$$$\\n" + water + "\\n$$$$\\n";
 screen_sdf(payload, 50)`,
+  },
+  {
+    id: "opv_audit",
+    label: "OPV Topology Audit",
+    script: `let report = lint();
+let sp = spin_state();
+#{
+  name: mol_name(),
+  formula: formula(),
+  mw: molecular_weight(),
+  atoms: atom_count(),
+  bonds: bond_count(),
+  rings: ring_count(),
+  spin: sp,
+  lint: report
+}`,
   },
 ];
 
@@ -167,6 +184,10 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   const outputCsv = useMemo(() => {
     if (!outputTable) return null;
     return serializeTableCsv(outputTable.columns, sortedTableRows);
+  }, [outputTable, sortedTableRows]);
+  const outputJsonl = useMemo(() => {
+    if (!outputTable) return null;
+    return serializeTableJsonl(sortedTableRows);
   }, [outputTable, sortedTableRows]);
 
   const filtered = useMemo(() => {
@@ -388,6 +409,15 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
       outputCsv,
       "text/csv;charset=utf-8",
       "molforge-code-mode-output.csv"
+    );
+  };
+
+  const handleExportOutputJsonl = () => {
+    if (outputJsonl === null) return;
+    triggerBlobDownload(
+      outputJsonl,
+      "application/x-ndjson;charset=utf-8",
+      "molforge-code-mode-output.jsonl"
     );
   };
 
@@ -848,6 +878,16 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                   className="rounded border border-emerald-700/70 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/70"
                 >
                   Export CSV
+                </button>
+              )}
+              {outputJsonl !== null && (
+                <button
+                  type="button"
+                  aria-label="Export Output JSONL"
+                  onClick={handleExportOutputJsonl}
+                  className="rounded border border-amber-700/70 bg-amber-950/60 px-2 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-900/70"
+                >
+                  Export JSONL
                 </button>
               )}
             </div>

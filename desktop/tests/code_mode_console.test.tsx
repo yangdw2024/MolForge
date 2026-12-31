@@ -22,7 +22,9 @@ import {
   savePersistedHistory,
   serializeHistoryPack,
   serializeOutputCsv,
+  serializeOutputJsonl,
   serializeTableCsv,
+  serializeTableJsonl,
   sortTableRows,
 } from "../src/components/common/codeModeCatalog";
 import { molApi, type HostFunctionSpec } from "../src/services/api";
@@ -1003,5 +1005,121 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
 
     expect(serializeTableCsv(["id", "name"], [])).toBe("id,name\r\n");
     expect(serializeTableCsv(["id", "name"], [rows[1]])).toBe("id,name\r\nm2,Water\r\n");
+  });
+
+  it("serializes tabular outputs and explicit slices into NDJSON / JSONL", () => {
+    expect(serializeTableJsonl([])).toBe("");
+    expect(serializeOutputJsonl({ formula: "H2O" })).toBeNull();
+    expect(serializeOutputJsonl([])).toBeNull();
+
+    const rows = [
+      { index: 1, name: "PM6", ok: true, mw: 1219.8 },
+      { index: 2, name: "Y6", ok: true, mw: 1451.9 },
+    ];
+    const jsonl = serializeOutputJsonl({ rows });
+    expect(jsonl).toBe(`${JSON.stringify(rows[0])}\n${JSON.stringify(rows[1])}\n`);
+    expect(
+      jsonl!
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+    ).toEqual(rows);
+  });
+
+  it("loads OPV Topology Audit recipe and exports filtered/sorted tabular output as JSONL", async () => {
+    const readBlob = (blob: Blob) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+        reader.readAsText(blob);
+      });
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectUrlSpy = vi.fn<(obj: Blob | MediaSource) => string>(
+      () => "blob:molforge-jsonl"
+    );
+    const revokeObjectUrlSpy = vi.fn<(url: string) => void>(() => undefined);
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = revokeObjectUrlSpy;
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    try {
+      const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+        version: "0.43.0",
+        status: "ok",
+        engines: {},
+        code_mode_catalog: CATALOG,
+      } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+      const evalSpy = vi.spyOn(molApi, "evalCodeMode");
+      evalSpy.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          rows: [
+            { index: 1, name: "Benzene", ok: true, mw: 78.11 },
+            { index: 2, name: "Water", ok: true, mw: 18.02 },
+            { index: 3, name: "Broken", ok: false, error: "bad header" },
+          ],
+        },
+        logs: [],
+      });
+
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => {
+        expect(screen.getByText(`Code Mode (Rhai · ${CATALOG.length} Host Fns)`)).toBeTruthy();
+      });
+
+      // Built-in OPV Topology Audit recipe populates the editor with lint + spin_state audit script.
+      fireEvent.click(screen.getByText("OPV Topology Audit"));
+      const editor = screen.getByLabelText("Rhai Script Input") as HTMLTextAreaElement;
+      expect(editor.value).toContain("lint()");
+      expect(editor.value).toContain("spin_state()");
+      expect(editor.value).toContain("ring_count()");
+
+      fireEvent.click(screen.getByText("Run Script"));
+      await waitFor(() => {
+        expect(screen.getByLabelText("Export Output JSONL")).toBeTruthy();
+      });
+
+      // Filter to Passed Only and sort ascending by mw, then export JSONL.
+      fireEvent.click(screen.getByLabelText("Filter passed rows only"));
+      fireEvent.click(screen.getByLabelText("Sort by mw"));
+      fireEvent.click(screen.getByLabelText("Export Output JSONL"));
+
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:molforge-jsonl");
+
+      const jsonlBlob = createObjectUrlSpy.mock.calls[0][0] as Blob;
+      expect(jsonlBlob.type).toContain("application/x-ndjson");
+      const text = await readBlob(jsonlBlob);
+      const parsedLines = text
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { name: string; mw: number });
+      expect(parsedLines.map((r) => r.name)).toEqual(["Water", "Benzene"]);
+
+      // Non-tabular output hides Export Output JSONL.
+      evalSpy.mockResolvedValueOnce({
+        ok: true,
+        value: { formula: "C6H6", rings: 1 },
+        logs: [],
+      });
+      fireEvent.click(screen.getByText("Run Script"));
+      await waitFor(() => {
+        expect(screen.getByLabelText("Code Mode Output").textContent).toContain("C6H6");
+      });
+      expect(screen.queryByLabelText("Export Output JSONL")).toBeNull();
+      unmount();
+      doctorSpy.mockRestore();
+      evalSpy.mockRestore();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      clickSpy.mockRestore();
+    }
   });
 });
