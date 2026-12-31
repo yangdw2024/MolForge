@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.32.0 (2026-12-30)
+
+- **高通量批筛 CLI 容错、结构化诊断与严格门禁模式 (`molforge-server/src/cli.rs` + `main.rs`)**: 重构并加固 `molforge-server --screen <dir>`：新增 `--recursive` / `-r`（深度上限 16、跳过符号链接、按规范化 `/` 相对路径确定性排序）、`--strict` / `--fail-on-error`（存在解析/脚本失败或空目录时返回 `ok: false` 与退出码 `1`，面向 CI/HPC 批筛流水线）与 `--max-ops <N>`（`1,000..=5,000,000` Rhai 步数预算）；严格隔离解析失败与 `--script` 运行期失败（输出 `parse_failed` / `eval_failed` / `skipped` / `elapsed_ms` 与逐条 `stage: "ok" | "parse" | "eval"`，不再把失败脚本误计入 `passed`）；升级 RFC-4180 CSV 导出（正确转义 `\r`、补充 `stage` 与 `eval` 列）。
+- **批筛端到端回归测试 (`molforge-server/tests/cli_smoke_v021.rs`)**: 新增 3 项二进制端到端测试（Rust 全量测试 100 → 103），覆盖混合畸形 `.xyz`/`.sdf` + 忽略非化学文件 + `--strict` 退出码、`--script` 成功与 `--max-ops` 失控隔离、以及 `--recursive` 嵌套子目录确定性排序。
+
 ## v0.31.0 (2026-12-30)
 
 - **Code Mode 历史持久化与版本化 JSON 脚本包 (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增 `CODE_MODE_HISTORY_STORAGE_KEY`、`CODE_MODE_HISTORY_SCHEMA`（`molforge.code_mode_history.v1`）、`loadPersistedHistory` / `savePersistedHistory`（容错损坏 JSON 与隐私/配额异常）以及 `serializeHistoryPack` / `parseHistoryPack`（fail-closed schema 与条目校验）；`CodeModeConsole` 运行历史跨会话自动持久化，并在历史面板新增 `Export JSON` 与 `Import JSON`（支持合并去重与错误告警）。

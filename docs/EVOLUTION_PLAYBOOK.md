@@ -362,3 +362,44 @@
 2. **Rust `molforge-core` 边界与大体系性能深化**：扩展 `--screen` 高通量批筛对畸形 SDF/XYZ 混合输入的容错与汇总报告。
 3. **Electron E2E 自动化门禁实跑**：补齐参数化表单、历史持久化与表面遥测 HUD 的端到端真机回归。
 
+---
+
+## 11. Sprint 8 记录（v0.31.0 → v0.32.0）
+
+### 11.1 诊断（Sprint 起点问题清单）
+
+1. **`--screen` 脚本失败被静默计入 `passed`**：`molforge-server/src/cli.rs` 原实现在 `--script` 触发 Rhai 语法/运行期/步数超限错误时，仍把该分子记为 `ok: true` 并累加 `passed`，导致 CI/HPC 批筛无法区分解析失败与脚本失败。
+2. **缺少严格门禁退出码、递归目录与诊断指标**：`--screen` 此前恒定返回退出码 `0`，不支持 `--strict` / `--fail-on-error`（无法阻断含坏样本或空目录的批筛流水线）、不支持 `--recursive` 扫描嵌套候选分子库，且未统计 `parse_failed` / `eval_failed` / `skipped` 与 `elapsed_ms`。
+3. **CSV 导出丢弃 `--script` 结果且未转义 `\r`**：原 CSV 头缺少 `stage` 与 `eval` 列，且 `esc` 未转义 `\r`，含 CRLF 的错误消息可能破坏 RFC-4180 行边界。
+
+### 11.2 变更
+
+1. **`molforge-core/crates/molforge-server/src/cli.rs` + `main.rs`**：将 `--screen` 拆分为纯函数与独立入口（`collect_screen_files`、`escape_csv_cell`、`render_screen_csv`、`run_screen_cli`），零 `unwrap`/`expect`/`panic!`；新增 `--recursive` / `-r`（深度上限 16、跳过符号链接、按规范化 `/` 相对路径确定性排序）、`--strict` / `--fail-on-error`（`failed > 0` 或 `total == 0` 时输出 `ok: false` 并返回退出码 `1`）与 `--max-ops <N>`（`1,000..=5,000,000`）；细化 `parse_failed` / `eval_failed` / `skipped` / `elapsed_ms` 与逐行 `stage: "ok" | "parse" | "eval"`；升级 RFC-4180 CSV 转义（含 `\r`）并补充 `stage` 与 `eval` 列；同步更新 `--help` 文案。
+2. **`molforge-core/crates/molforge-server/tests/cli_smoke_v021.rs`**：新增 3 项端到端二进制测试（Rust 全量测试 100 → 103）：混合畸形 `.xyz`/`.sdf` + 跳过 `.txt` + `--strict` 退出码校验、`--script` 正常产出与 `--max-ops 1000` 失控脚本隔离（验证 `stage: "eval"` 与已解析分子 `formula` 保留）、以及 `--recursive` 嵌套子目录与空目录 `--strict` 行为。
+3. **版本与文档同步**：5 份清单 + 锁文件同步至 `0.32.0`（严格 `v0.x`），更新 `CHANGELOG.md`、`README.md`、`README_ZH.md`。
+
+### 11.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.32.0）** |
+| Rust 全量测试 | `cargo test --workspace --jobs 2` | **全绿（103/103 passed，含 3 项 `--screen` 新测试）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **51/51 通过（7 test files）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 474.57 kB / gzip 131.20 kB（无 >500 kB 告警）** |
+
+### 11.4 学到的工程模式
+
+1. **批处理 CLI 必须区分「解析失败」与「后处理脚本失败」**：把 `stage`（`ok` / `parse` / `eval`）与 `parse_failed` / `eval_failed` 独立暴露，既保留已解析分子的化学摘要便于排障，又防止失败脚本被错误计入 `passed`。
+2. **默认向后兼容 + `--strict` 显式 fail-closed**：保持无 `--strict` 时的宽容退出码 `0` 不破坏既有批筛脚本，同时用 `--strict` 满足 CI/HPC 流水线的严格阻断需求。
+
+### 11.5 下一阶段候选里程碑（v0.33.0 高杠杆项）
+
+1. **斜交（三斜）`.cub` 完整解析、三线性 ESP 采样与 `A^{-T}` 法向端到端回归**：在 `cubeIsosurface.ts` + `webgpu_engine_bench.test.ts` 验证非正交晶胞 `.cub` 文本解析、ESP 采样精度与物理空间法向不变量。
+2. **`--screen` 多记录 `.sdf`（`$$$$` 分隔）拆分与并行化**：支持单个多分子 `.sdf` 文件自动展开为逐条记录筛选，并引入可控并发度加速千级分子库扫描。
+3. **Electron E2E 自动化门禁实跑**：补齐参数化表单、历史持久化与表面遥测 HUD 的端到端真机回归。
+
+

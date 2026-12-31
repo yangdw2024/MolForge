@@ -231,3 +231,211 @@ fn cli_verify_bundle_exit_codes() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_screen_mixed_malformed_sdf_xyz_and_strict_mode() {
+    let tmp = std::env::temp_dir().join(format!(
+        "molforge_screen_mixed_v032_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("create tmp dir");
+
+    // 1) Valid benzene XYZ + valid caffeine MOL
+    let ok_xyz = tmp.join("01_benzene.xyz");
+    let ok_mol = tmp.join("02_caffeine.mol");
+    for (preset, cmd, dst) in [
+        ("benzene", "export_xyz()", &ok_xyz),
+        ("caffeine", "export_mol()", &ok_mol),
+    ] {
+        let out = Command::new(bin())
+            .args(["--eval", &format!(r#"load_preset("{preset}"); {cmd}"#)])
+            .output()
+            .expect("export preset");
+        assert!(out.status.success());
+        let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+        fs::write(dst, v["value"].as_str().expect("payload")).expect("write valid mol");
+    }
+
+    // 2) Malformed XYZ (non-numeric count) + malformed SDF (empty / garbage) + unsupported .txt
+    fs::write(
+        tmp.join("03_bad.xyz"),
+        "not_a_number\nbroken, \"quoted\"\nC NaN 0 0\n",
+    )
+    .expect("write bad xyz");
+    fs::write(tmp.join("04_bad.sdf"), "corrupted_sdf_header\n\n\n$$$$")
+        .expect("write bad sdf");
+    fs::write(tmp.join("README.txt"), "ignore me").expect("write skipped txt");
+
+    let csv_out = tmp.join("mixed.csv");
+
+    // Default (non-strict) completes with exit 0 and full error breakdown
+    let screen = Command::new(bin())
+        .args([
+            "--screen",
+            tmp.to_str().expect("dir"),
+            "--out",
+            csv_out.to_str().expect("csv"),
+        ])
+        .output()
+        .expect("run --screen mixed");
+    assert!(screen.status.success(), "non-strict screen should exit 0");
+    let summary: Value = serde_json::from_slice(&screen.stdout).expect("summary json");
+    assert_eq!(summary["ok"], true);
+    assert_eq!(summary["total"], 4);
+    assert_eq!(summary["passed"], 2);
+    assert_eq!(summary["failed"], 2);
+    assert_eq!(summary["parse_failed"], 2);
+    assert_eq!(summary["eval_failed"], 0);
+    assert_eq!(summary["skipped"], 1);
+    assert!(summary["elapsed_ms"].as_f64().unwrap_or(-1.0) >= 0.0);
+
+    let csv_text = fs::read_to_string(&csv_out).expect("read mixed csv");
+    let lines: Vec<&str> = csv_text.lines().collect();
+    assert_eq!(lines.len(), 5, "header + 4 screened molecules");
+    assert!(lines[0].contains("stage") && lines[0].contains("eval"));
+    assert!(csv_text.contains("03_bad.xyz,false,parse,"));
+    assert!(csv_text.contains("04_bad.sdf,false,parse,"));
+
+    // Strict mode exits 1 and sets ok=false when any record fails
+    let strict = Command::new(bin())
+        .args(["--screen", tmp.to_str().expect("dir"), "--strict"])
+        .output()
+        .expect("run --screen --strict");
+    assert!(
+        !strict.status.success(),
+        "--strict must exit non-zero when failed > 0"
+    );
+    let strict_json: Value = serde_json::from_slice(&strict.stdout).expect("strict json");
+    assert_eq!(strict_json["ok"], false);
+    assert_eq!(strict_json["strict"], true);
+    assert_eq!(strict_json["parse_failed"], 2);
+    assert_eq!(strict_json["rows"][2]["stage"], "parse");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_screen_script_eval_success_and_eval_failure_isolation() {
+    let tmp = std::env::temp_dir().join(format!(
+        "molforge_screen_eval_v032_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("create tmp dir");
+
+    let b_xyz = tmp.join("01_benzene.xyz");
+    let out = Command::new(bin())
+        .args(["--eval", r#"load_preset("benzene"); export_xyz()"#])
+        .output()
+        .expect("export benzene");
+    let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+    fs::write(&b_xyz, v["value"].as_str().expect("xyz")).expect("write xyz");
+
+    // 1) Valid script + --strict -> exit 0, eval value populated in CSV
+    let csv_ok = tmp.join("ok.csv");
+    let good = Command::new(bin())
+        .args([
+            "--screen",
+            tmp.to_str().expect("dir"),
+            "--script",
+            "#{ atoms: atom_count(), rings: ring_count() }",
+            "--out",
+            csv_ok.to_str().expect("csv"),
+            "--strict",
+        ])
+        .output()
+        .expect("run --screen with valid script");
+    assert!(good.status.success());
+    let good_json: Value = serde_json::from_slice(&good.stdout).expect("good json");
+    assert_eq!(good_json["ok"], true);
+    assert_eq!(good_json["passed"], 1);
+    assert_eq!(good_json["eval_failed"], 0);
+    let csv_text = fs::read_to_string(&csv_ok).expect("read ok csv");
+    assert!(csv_text.contains("\"\"atoms\"\":12") || csv_text.contains("atoms"));
+
+    // 2) Runaway script capped by --max-ops 1000 -> eval_failed=1, stage="eval", --strict exits 1
+    let bad = Command::new(bin())
+        .args([
+            "--screen",
+            tmp.to_str().expect("dir"),
+            "--script",
+            "let i = 0; while i < 1000000 { i += 1; } i",
+            "--max-ops",
+            "1000",
+            "--strict",
+        ])
+        .output()
+        .expect("run --screen with runaway script");
+    assert!(
+        !bad.status.success(),
+        "--strict must fail when Rhai script exceeds --max-ops"
+    );
+    let bad_json: Value = serde_json::from_slice(&bad.stdout).expect("bad json");
+    assert_eq!(bad_json["ok"], false);
+    assert_eq!(bad_json["passed"], 0);
+    assert_eq!(bad_json["failed"], 1);
+    assert_eq!(bad_json["parse_failed"], 0);
+    assert_eq!(bad_json["eval_failed"], 1);
+    assert_eq!(bad_json["rows"][0]["stage"], "eval");
+    assert_eq!(bad_json["rows"][0]["formula"], "C6H6");
+    assert!(
+        bad_json["rows"][0]["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains('[')
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_screen_recursive_nested_directories_sorted() {
+    let tmp = std::env::temp_dir().join(format!(
+        "molforge_screen_rec_v032_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    let donors = tmp.join("donors");
+    let acceptors = tmp.join("acceptors");
+    fs::create_dir_all(&donors).expect("mkdir donors");
+    fs::create_dir_all(&acceptors).expect("mkdir acceptors");
+
+    for (preset, dst) in [
+        ("benzene", donors.join("b.xyz")),
+        ("caffeine", acceptors.join("a.xyz")),
+    ] {
+        let out = Command::new(bin())
+            .args(["--eval", &format!(r#"load_preset("{preset}"); export_xyz()"#)])
+            .output()
+            .expect("export preset");
+        let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+        fs::write(dst, v["value"].as_str().expect("xyz")).expect("write xyz");
+    }
+
+    // Non-recursive on parent sees 0 files -> --strict exits 1
+    let flat = Command::new(bin())
+        .args(["--screen", tmp.to_str().expect("dir"), "--strict"])
+        .output()
+        .expect("run flat --screen --strict");
+    assert!(!flat.status.success(), "--strict on empty dir must exit 1");
+    let flat_json: Value = serde_json::from_slice(&flat.stdout).expect("flat json");
+    assert_eq!(flat_json["total"], 0);
+    assert_eq!(flat_json["ok"], false);
+
+    // Recursive discovers both nested files in deterministic forward-slash sorted order
+    let rec = Command::new(bin())
+        .args(["--screen", tmp.to_str().expect("dir"), "--recursive", "--strict"])
+        .output()
+        .expect("run --screen --recursive --strict");
+    assert!(rec.status.success());
+    let rec_json: Value = serde_json::from_slice(&rec.stdout).expect("rec json");
+    assert_eq!(rec_json["ok"], true);
+    assert_eq!(rec_json["recursive"], true);
+    assert_eq!(rec_json["total"], 2);
+    assert_eq!(rec_json["passed"], 2);
+    assert_eq!(rec_json["rows"][0]["file"], "acceptors/a.xyz");
+    assert_eq!(rec_json["rows"][1]["file"], "donors/b.xyz");
+
+    let _ = fs::remove_dir_all(&tmp);
+}

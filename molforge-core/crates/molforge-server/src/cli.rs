@@ -4,6 +4,8 @@
 //! - `--inspect <file>`
 //! - `--convert <in_file> <out_file>`
 //! - `--verify-bundle <dir>`
+//! - `--screen <dir> [--out <report.json|report.csv>] [--script <rhai>] [--recursive] [--strict] [--max-ops <N>]`
+//! - `--bench [--iters <N>]`
 
 use crate::eval_vm;
 use molforge_core::cdxml::{write_cdxml, CdxmlExportOptions};
@@ -99,6 +101,362 @@ fn build_large_system(atom_count: usize) -> Molecule {
     }
     mol.has_3d = true;
     mol
+}
+
+const SCREEN_SUPPORTED_EXTS: &[&str] = &[
+    "xyz", "mol", "sdf", "pdb", "mol2", "cdxml", "gjf", "com", "mforge",
+];
+const SCREEN_MAX_DEPTH: usize = 16;
+
+struct ScreenEntry {
+    path: std::path::PathBuf,
+    rel_name: String,
+}
+
+fn is_supported_screen_ext(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .map(|s| SCREEN_SUPPORTED_EXTS.contains(&s.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+fn collect_screen_files(root: &Path, recursive: bool) -> Result<(Vec<ScreenEntry>, usize), String> {
+    let mut entries = Vec::new();
+    let mut skipped = 0usize;
+    let mut stack: Vec<(std::path::PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+
+    while let Some((dir, depth)) = stack.pop() {
+        let read_dir = fs::read_dir(&dir)
+            .map_err(|e| format!("failed to read directory '{}': {e}", dir.display()))?;
+        for item in read_dir {
+            let Ok(ent) = item else {
+                skipped += 1;
+                continue;
+            };
+            let path = ent.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                skipped += 1;
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                skipped += 1;
+                continue;
+            }
+            if meta.is_dir() {
+                if recursive && depth < SCREEN_MAX_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if !meta.is_file() {
+                skipped += 1;
+                continue;
+            }
+            if !is_supported_screen_ext(&path) {
+                skipped += 1;
+                continue;
+            }
+            let rel_name = path
+                .strip_prefix(root)
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| {
+                    path.file_name()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| path.to_string_lossy().to_string())
+                });
+            entries.push(ScreenEntry { path, rel_name });
+        }
+    }
+
+    entries.sort_by(|a, b| a.rel_name.cmp(&b.rel_name));
+    Ok((entries, skipped))
+}
+
+fn escape_csv_cell(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+fn render_screen_csv(rows: &[serde_json::Value]) -> String {
+    let mut csv = String::from(
+        "file,ok,stage,name,formula,molecular_weight,atom_count,bond_count,ring_count,geometry_shape,charge,multiplicity,chemistry_valid,lint_issues,eval,error\n",
+    );
+    for r in rows {
+        let eval_cell = if r["eval"].is_null() {
+            String::new()
+        } else if let Some(s) = r["eval"].as_str() {
+            escape_csv_cell(s)
+        } else {
+            escape_csv_cell(&r["eval"].to_string())
+        };
+        let line = format!(
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            escape_csv_cell(r["file"].as_str().unwrap_or("")),
+            r["ok"].as_bool().unwrap_or(false),
+            escape_csv_cell(r["stage"].as_str().unwrap_or("")),
+            escape_csv_cell(r["name"].as_str().unwrap_or("")),
+            escape_csv_cell(r["formula"].as_str().unwrap_or("")),
+            r["molecular_weight"]
+                .as_f64()
+                .map(|v| format!("{v:.3}"))
+                .unwrap_or_default(),
+            r["atom_count"]
+                .as_u64()
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            r["bond_count"]
+                .as_u64()
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            r["ring_count"]
+                .as_u64()
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            escape_csv_cell(r["geometry_shape"].as_str().unwrap_or("")),
+            r["charge"]
+                .as_i64()
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            r["multiplicity"]
+                .as_u64()
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            r["chemistry_valid"]
+                .as_bool()
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            r["lint_issues"]
+                .as_u64()
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            eval_cell,
+            escape_csv_cell(r["error"].as_str().unwrap_or(""))
+        );
+        csv.push_str(&line);
+    }
+    csv
+}
+
+fn run_screen_cli(args: &[String]) -> i32 {
+    let Some(dir_arg) = args.get(1) else {
+        eprintln!(
+            "usage: molforge-server --screen <dir> [--out <report.json|report.csv>] [--script <rhai>] [--recursive] [--strict] [--max-ops <N>]"
+        );
+        return 2;
+    };
+    let mut out_path: Option<String> = None;
+    let mut eval_script: Option<String> = None;
+    let mut recursive = false;
+    let mut strict = false;
+    let mut max_ops: u64 = 200_000;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" | "-o" => {
+                let Some(p) = args.get(i + 1) else {
+                    print_json(&json!({
+                        "ok": false,
+                        "error": "missing value for --out"
+                    }));
+                    return 2;
+                };
+                out_path = Some(p.clone());
+                i += 2;
+                continue;
+            }
+            "--script" | "-s" => {
+                let Some(s) = args.get(i + 1) else {
+                    print_json(&json!({
+                        "ok": false,
+                        "error": "missing value for --script"
+                    }));
+                    return 2;
+                };
+                eval_script = Some(s.clone());
+                i += 2;
+                continue;
+            }
+            "--max-ops" => {
+                let Some(raw) = args.get(i + 1) else {
+                    print_json(&json!({
+                        "ok": false,
+                        "error": "missing value for --max-ops"
+                    }));
+                    return 2;
+                };
+                match raw.parse::<u64>() {
+                    Ok(v) => max_ops = v.clamp(1_000, 5_000_000),
+                    Err(_) => {
+                        print_json(&json!({
+                            "ok": false,
+                            "error": format!("invalid integer for --max-ops: '{raw}'")
+                        }));
+                        return 2;
+                    }
+                }
+                i += 2;
+                continue;
+            }
+            "--recursive" | "-r" => {
+                recursive = true;
+            }
+            "--strict" | "--fail-on-error" => {
+                strict = true;
+            }
+            other if other.starts_with('-') => {
+                print_json(&json!({
+                    "ok": false,
+                    "error": format!("unknown --screen flag: '{other}'")
+                }));
+                return 2;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let t0 = std::time::Instant::now();
+    let (entries, skipped) = match collect_screen_files(Path::new(dir_arg), recursive) {
+        Ok(res) => res,
+        Err(e) => {
+            print_json(&json!({
+                "ok": false,
+                "error": e
+            }));
+            return 2;
+        }
+    };
+
+    let mut rows: Vec<serde_json::Value> = Vec::with_capacity(entries.len());
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut parse_failed = 0usize;
+    let mut eval_failed = 0usize;
+
+    for entry in &entries {
+        let p_str = entry.path.to_string_lossy().to_string();
+        match load_molecule_from_path(&p_str) {
+            Ok(mut mol) => {
+                let (adj, edges) = build_covalent_graph(&mol);
+                let rings = perceive_rings(&adj, &edges).len();
+                let (charge, mult, _) = resolve_spin_state(&mol);
+                let val = validate_chemistry(&mol);
+                let lint = lint_molecule(&mol, &[]);
+                let (row_ok, stage, eval_val, err_msg) = match eval_script.as_deref() {
+                    Some(sc) => match eval_vm::eval_mol_script(sc, &mut mol, Some(max_ops)) {
+                        Ok(o) => {
+                            passed += 1;
+                            (true, "ok", Some(o.value), None)
+                        }
+                        Err(d) => {
+                            eval_failed += 1;
+                            failed += 1;
+                            let msg = format!("[{}] {}", d.code, d.message);
+                            (false, "eval", Some(d.to_json()), Some(msg))
+                        }
+                    },
+                    None => {
+                        passed += 1;
+                        (true, "ok", None, None)
+                    }
+                };
+                rows.push(json!({
+                    "file": entry.rel_name,
+                    "ok": row_ok,
+                    "stage": stage,
+                    "name": mol.name,
+                    "formula": formula(&mol),
+                    "molecular_weight": (molecular_weight(&mol) * 1000.0).round() / 1000.0,
+                    "atom_count": mol.atoms.len(),
+                    "bond_count": mol.bonds.len(),
+                    "ring_count": rings,
+                    "geometry_shape": analyze_geometry_shape(&mol),
+                    "charge": charge,
+                    "multiplicity": mult,
+                    "chemistry_valid": val.valid,
+                    "lint_issues": lint.issues.len(),
+                    "eval": eval_val,
+                    "error": err_msg
+                }));
+            }
+            Err(err) => {
+                parse_failed += 1;
+                failed += 1;
+                rows.push(json!({
+                    "file": entry.rel_name,
+                    "ok": false,
+                    "stage": "parse",
+                    "error": err
+                }));
+            }
+        }
+    }
+
+    let elapsed_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0;
+    let overall_ok = if strict {
+        failed == 0 && !rows.is_empty()
+    } else {
+        true
+    };
+
+    let report = json!({
+        "ok": overall_ok,
+        "version": env!("CARGO_PKG_VERSION"),
+        "directory": dir_arg,
+        "recursive": recursive,
+        "strict": strict,
+        "total": rows.len(),
+        "passed": passed,
+        "failed": failed,
+        "parse_failed": parse_failed,
+        "eval_failed": eval_failed,
+        "skipped": skipped,
+        "elapsed_ms": elapsed_ms,
+        "rows": rows
+    });
+
+    if let Some(ref out_p) = out_path {
+        let is_csv = Path::new(out_p)
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("csv"))
+            .unwrap_or(false);
+        let payload = if is_csv {
+            render_screen_csv(&rows)
+        } else {
+            serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string())
+        };
+        if let Err(e) = fs::write(out_p, payload) {
+            print_json(&json!({
+                "ok": false,
+                "error": format!("failed to write report '{out_p}': {e}")
+            }));
+            return 2;
+        }
+        print_json(&json!({
+            "ok": overall_ok,
+            "directory": dir_arg,
+            "output": out_p,
+            "format": if is_csv { "csv" } else { "json" },
+            "recursive": recursive,
+            "strict": strict,
+            "total": report["total"],
+            "passed": passed,
+            "failed": failed,
+            "parse_failed": parse_failed,
+            "eval_failed": eval_failed,
+            "skipped": skipped,
+            "elapsed_ms": elapsed_ms
+        }));
+    } else {
+        print_json(&report);
+    }
+
+    if overall_ok { 0 } else { 1 }
 }
 
 /// Inspect CLI arguments; returns `Some(exit_code)` if a one-shot CLI mode was handled.
@@ -279,214 +637,7 @@ pub fn try_handle_cli(args: &[String]) -> Option<i32> {
                 Some(1)
             }
         }
-        "--screen" => {
-            let Some(dir_arg) = args.get(1) else {
-                eprintln!(
-                    "usage: molforge-server --screen <dir> [--out <report.json|report.csv>] [--script <rhai>]"
-                );
-                return Some(2);
-            };
-            let mut out_path: Option<String> = None;
-            let mut eval_script: Option<String> = None;
-            let mut i = 2;
-            while i < args.len() {
-                match args[i].as_str() {
-                    "--out" | "-o" => {
-                        if let Some(p) = args.get(i + 1) {
-                            out_path = Some(p.clone());
-                            i += 2;
-                            continue;
-                        }
-                    }
-                    "--script" | "-s" => {
-                        if let Some(s) = args.get(i + 1) {
-                            eval_script = Some(s.clone());
-                            i += 2;
-                            continue;
-                        }
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-
-            let read_dir = match fs::read_dir(dir_arg) {
-                Ok(rd) => rd,
-                Err(e) => {
-                    print_json(&json!({
-                        "ok": false,
-                        "error": format!("failed to read directory '{dir_arg}': {e}")
-                    }));
-                    return Some(2);
-                }
-            };
-
-            let supported = [
-                "xyz", "mol", "sdf", "pdb", "mol2", "cdxml", "gjf", "com", "mforge",
-            ];
-            let mut paths: Vec<std::path::PathBuf> = read_dir
-                .filter_map(|e| e.ok().map(|ent| ent.path()))
-                .filter(|p| {
-                    p.is_file()
-                        && p.extension()
-                            .and_then(|s| s.to_str())
-                            .map(|s| supported.contains(&s.to_ascii_lowercase().as_str()))
-                            .unwrap_or(false)
-                })
-                .collect();
-            paths.sort();
-
-            let mut rows: Vec<serde_json::Value> = Vec::with_capacity(paths.len());
-            let mut passed = 0usize;
-            let mut failed = 0usize;
-
-            for p in &paths {
-                let p_str = p.to_string_lossy().to_string();
-                let fname = p
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(&p_str)
-                    .to_string();
-                match load_molecule_from_path(&p_str) {
-                    Ok(mut mol) => {
-                        let (adj, edges) = build_covalent_graph(&mol);
-                        let rings = perceive_rings(&adj, &edges).len();
-                        let (charge, mult, _) = resolve_spin_state(&mol);
-                        let val = validate_chemistry(&mol);
-                        let lint = lint_molecule(&mol, &[]);
-                        let eval_val = eval_script.as_deref().map(|sc| {
-                            match eval_vm::eval_mol_script(sc, &mut mol, Some(200_000)) {
-                                Ok(o) => o.value,
-                                Err(d) => d.to_json(),
-                            }
-                        });
-                        passed += 1;
-                        rows.push(json!({
-                            "file": fname,
-                            "ok": true,
-                            "name": mol.name,
-                            "formula": formula(&mol),
-                            "molecular_weight": (molecular_weight(&mol) * 1000.0).round() / 1000.0,
-                            "atom_count": mol.atoms.len(),
-                            "bond_count": mol.bonds.len(),
-                            "ring_count": rings,
-                            "geometry_shape": analyze_geometry_shape(&mol),
-                            "charge": charge,
-                            "multiplicity": mult,
-                            "chemistry_valid": val.valid,
-                            "lint_issues": lint.issues.len(),
-                            "eval": eval_val
-                        }));
-                    }
-                    Err(err) => {
-                        failed += 1;
-                        rows.push(json!({
-                            "file": fname,
-                            "ok": false,
-                            "error": err
-                        }));
-                    }
-                }
-            }
-
-            let report = json!({
-                "ok": true,
-                "version": env!("CARGO_PKG_VERSION"),
-                "directory": dir_arg,
-                "total": rows.len(),
-                "passed": passed,
-                "failed": failed,
-                "rows": rows
-            });
-
-            if let Some(ref out_p) = out_path {
-                let is_csv = Path::new(out_p)
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .map(|s| s.eq_ignore_ascii_case("csv"))
-                    .unwrap_or(false);
-                let payload = if is_csv {
-                    let mut csv = String::from(
-                        "file,ok,name,formula,molecular_weight,atom_count,bond_count,ring_count,geometry_shape,charge,multiplicity,chemistry_valid,lint_issues,error\n",
-                    );
-                    if let Some(arr) = report["rows"].as_array() {
-                        for r in arr {
-                            let esc = |s: &str| {
-                                if s.contains(',') || s.contains('"') || s.contains('\n') {
-                                    format!("\"{}\"", s.replace('"', "\"\""))
-                                } else {
-                                    s.to_string()
-                                }
-                            };
-                            let line = format!(
-                                "{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
-                                esc(r["file"].as_str().unwrap_or("")),
-                                r["ok"].as_bool().unwrap_or(false),
-                                esc(r["name"].as_str().unwrap_or("")),
-                                esc(r["formula"].as_str().unwrap_or("")),
-                                r["molecular_weight"]
-                                    .as_f64()
-                                    .map(|v| format!("{v:.3}"))
-                                    .unwrap_or_default(),
-                                r["atom_count"]
-                                    .as_u64()
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
-                                r["bond_count"]
-                                    .as_u64()
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
-                                r["ring_count"]
-                                    .as_u64()
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
-                                esc(r["geometry_shape"].as_str().unwrap_or("")),
-                                r["charge"]
-                                    .as_i64()
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
-                                r["multiplicity"]
-                                    .as_u64()
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
-                                r["chemistry_valid"]
-                                    .as_bool()
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
-                                r["lint_issues"]
-                                    .as_u64()
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
-                                esc(r["error"].as_str().unwrap_or(""))
-                            );
-                            csv.push_str(&line);
-                        }
-                    }
-                    csv
-                } else {
-                    serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string())
-                };
-                if let Err(e) = fs::write(out_p, payload) {
-                    print_json(&json!({
-                        "ok": false,
-                        "error": format!("failed to write report '{out_p}': {e}")
-                    }));
-                    return Some(2);
-                }
-                print_json(&json!({
-                    "ok": true,
-                    "directory": dir_arg,
-                    "output": out_p,
-                    "format": if is_csv { "csv" } else { "json" },
-                    "total": report["total"],
-                    "passed": passed,
-                    "failed": failed
-                }));
-            } else {
-                print_json(&report);
-            }
-            Some(0)
-        }
+        "--screen" => Some(run_screen_cli(args)),
         "--bench" => {
             let iters: usize = args
                 .windows(2)
