@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 pub const OPV_MOLECULE_SCHEMA: &str = "opv.molecule.v1";
@@ -1882,6 +1882,371 @@ pub fn export_dynamol_run_bundle(
         impropers_count,
         pairs_count,
     })
+}
+
+/// Per-file integrity check result for a `dynamol.run_bundle.v1` directory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BundleFileCheck {
+    /// Bundle-relative path (forward-slash normalized).
+    pub path: String,
+    pub expected_sha256: String,
+    pub actual_sha256: String,
+    /// `"ok"` | `"mismatch"` | `"missing"` | `"unreadable"`.
+    pub status: String,
+}
+
+/// Fail-closed offline tamper-detection report for a `dynamol.run_bundle.v1` directory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BundleVerificationReport {
+    pub ok: bool,
+    pub bundle_dir: String,
+    pub schema_versions: Vec<String>,
+    pub checked_files: usize,
+    pub mismatches: usize,
+    pub missing_files: usize,
+    pub errors: Vec<String>,
+    pub checks: Vec<BundleFileCheck>,
+}
+
+fn read_json_object(path: &Path) -> std::result::Result<Value, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    serde_json::from_slice::<Value>(&bytes)
+        .map_err(|e| format!("failed to parse {}: {e}", path.display()))
+}
+
+/// Normalize a `Path` into a bundle-relative `PathBuf`, rejecting `..`, roots and
+/// drive prefixes so a manifest/provenance entry can never escape `bundle_dir`.
+fn sanitize_relative_components(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Normal(os) => out.push(os),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    if out.as_os_str().is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+fn collect_files_by_name(dir: &Path, name: &str, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth == 0 {
+        return;
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_files_by_name(&p, name, depth - 1, out);
+        } else if p.file_name().and_then(|s| s.to_str()) == Some(name) {
+            out.push(p);
+        }
+    }
+}
+
+/// Resolve a provenance/manifest path into a safe bundle-relative `PathBuf`.
+///
+/// Absolute paths under `bundle_dir` are rebased to their relative suffix; absolute
+/// paths elsewhere (e.g. a relocated bundle) fall back to a unique-filename lookup
+/// strictly inside `bundle_dir`; relative paths are sanitized to forbid traversal.
+fn resolve_bundle_relative(bundle_dir: &Path, raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let cand = Path::new(trimmed);
+    if cand.is_absolute() {
+        if let Ok(rel) = cand.strip_prefix(bundle_dir) {
+            return sanitize_relative_components(rel);
+        }
+        let name = cand.file_name()?.to_string_lossy().to_string();
+        let mut matches: Vec<PathBuf> = Vec::new();
+        collect_files_by_name(bundle_dir, &name, 6, &mut matches);
+        if matches.len() == 1 {
+            if let Ok(rel) = matches[0].strip_prefix(bundle_dir) {
+                return sanitize_relative_components(rel);
+            }
+        }
+        return None;
+    }
+    sanitize_relative_components(cand)
+}
+
+fn rel_display(rel: &Path) -> String {
+    rel.to_string_lossy().replace('\\', "/")
+}
+
+fn record_expected(
+    bundle_dir: &Path,
+    expected: &mut BTreeMap<String, (PathBuf, String)>,
+    report: &mut BundleVerificationReport,
+    raw_path: &str,
+    hash: &str,
+) {
+    match resolve_bundle_relative(bundle_dir, raw_path) {
+        Some(rel) => {
+            let key = rel_display(&rel);
+            match expected.get(&key) {
+                Some((_, prev)) if !prev.eq_ignore_ascii_case(hash) => {
+                    report
+                        .errors
+                        .push(format!("conflicting sha256 for artifact '{key}'"));
+                }
+                Some(_) => {}
+                None => {
+                    expected.insert(key, (rel, hash.to_string()));
+                }
+            }
+        }
+        None => {
+            report
+                .errors
+                .push(format!("rejected escaping or illegal artifact path '{raw_path}'"));
+            report.checks.push(BundleFileCheck {
+                path: raw_path.to_string(),
+                expected_sha256: hash.to_string(),
+                actual_sha256: String::new(),
+                status: "unreadable".to_string(),
+            });
+        }
+    }
+}
+
+/// Offline fail-closed integrity verification of a `dynamol.run_bundle.v1` directory.
+///
+/// Parses `bundle.json` (`dynamol.run_bundle.v1`), `provenance.json`
+/// (`molforge.provenance.v1`), `outputs/molnova_scene.json` (`molnova.scene.v1`) and,
+/// when present, `qc_couplings.json` (`opv.qc_couplings.v1`), then re-hashes every
+/// recorded artifact on disk against its expected SHA-256. Any missing file, hash
+/// mismatch, corrupted JSON or escaping path fails closed (`ok: false`).
+pub fn verify_dynamol_run_bundle(bundle_dir: &Path) -> BundleVerificationReport {
+    let mut report = BundleVerificationReport {
+        ok: false,
+        bundle_dir: bundle_dir.to_string_lossy().to_string(),
+        schema_versions: Vec::new(),
+        checked_files: 0,
+        mismatches: 0,
+        missing_files: 0,
+        errors: Vec::new(),
+        checks: Vec::new(),
+    };
+
+    match std::fs::metadata(bundle_dir) {
+        Ok(md) if md.is_dir() => {}
+        Ok(_) => {
+            report
+                .errors
+                .push(format!("bundle_dir is not a directory: {}", bundle_dir.display()));
+            return report;
+        }
+        Err(e) => {
+            report
+                .errors
+                .push(format!("bundle_dir is not accessible: {e}"));
+            return report;
+        }
+    }
+
+    // 1. dynamol.run_bundle.v1 manifest
+    let manifest = match read_json_object(&bundle_dir.join("bundle.json")) {
+        Ok(v) => v,
+        Err(e) => {
+            report.errors.push(e);
+            return report;
+        }
+    };
+    match manifest.get("schema").and_then(|v| v.as_str()) {
+        Some(s) if s == DYNAMOL_BUNDLE_SCHEMA => report.schema_versions.push(s.to_string()),
+        Some(s) => {
+            report
+                .errors
+                .push(format!("unexpected bundle.json schema: '{s}'"));
+            return report;
+        }
+        None => {
+            report.errors.push("bundle.json missing 'schema' field".to_string());
+            return report;
+        }
+    }
+
+    // 2. molforge.provenance.v1
+    let provenance = match read_json_object(&bundle_dir.join("provenance.json")) {
+        Ok(v) => v,
+        Err(e) => {
+            report.errors.push(e);
+            return report;
+        }
+    };
+    match provenance.get("schema_version").and_then(|v| v.as_str()) {
+        Some(s) if s == crate::provenance::PROVENANCE_SCHEMA_VERSION => {
+            report.schema_versions.push(s.to_string())
+        }
+        Some(s) => {
+            report
+                .errors
+                .push(format!("unexpected provenance.json schema_version: '{s}'"));
+            return report;
+        }
+        None => {
+            report
+                .errors
+                .push("provenance.json missing 'schema_version' field".to_string());
+            return report;
+        }
+    }
+
+    // 3. molnova.scene.v1 (path declared by the manifest)
+    let scene_rel = manifest
+        .get("molnova_scene")
+        .and_then(|v| v.as_str())
+        .unwrap_or("outputs/molnova_scene.json");
+    match resolve_bundle_relative(bundle_dir, scene_rel) {
+        Some(rel) => {
+            let scene = match read_json_object(&bundle_dir.join(&rel)) {
+                Ok(v) => v,
+                Err(e) => {
+                    report.errors.push(e);
+                    return report;
+                }
+            };
+            match scene.get("schema").and_then(|v| v.as_str()) {
+                Some(s) if s == MOLNOVA_SCENE_SCHEMA => report.schema_versions.push(s.to_string()),
+                Some(s) => {
+                    report
+                        .errors
+                        .push(format!("unexpected molnova_scene schema: '{s}'"));
+                    return report;
+                }
+                None => {
+                    report
+                        .errors
+                        .push("molnova_scene missing 'schema' field".to_string());
+                    return report;
+                }
+            }
+        }
+        None => {
+            report
+                .errors
+                .push(format!("illegal molnova_scene path '{scene_rel}'"));
+            return report;
+        }
+    }
+
+    // 4. opv.qc_couplings.v1 (optional, but must be well-formed when present/declared)
+    let qc_declared = manifest
+        .get("qc_couplings_schema")
+        .and_then(|v| v.as_str())
+        .is_some();
+    if qc_declared || bundle_dir.join("qc_couplings.json").is_file() {
+        let qc = match read_json_object(&bundle_dir.join("qc_couplings.json")) {
+            Ok(v) => v,
+            Err(e) => {
+                report.errors.push(e);
+                return report;
+            }
+        };
+        match qc.get("schema").and_then(|v| v.as_str()) {
+            Some(s) if s == OPV_QC_COUPLINGS_SCHEMA => report.schema_versions.push(s.to_string()),
+            Some(s) => {
+                report
+                    .errors
+                    .push(format!("unexpected qc_couplings schema: '{s}'"));
+                return report;
+            }
+            None => {
+                report
+                    .errors
+                    .push("qc_couplings missing 'schema' field".to_string());
+                return report;
+            }
+        }
+    }
+
+    // 5. Collect expected (path, sha256) pairs from sha256_chain + provenance artifacts.
+    let mut expected: BTreeMap<String, (PathBuf, String)> = BTreeMap::new();
+    if let Some(chain) = manifest.get("sha256_chain").and_then(|v| v.as_object()) {
+        if let Some(itp_rel) = manifest.get("itp").and_then(|v| v.as_str()) {
+            if let Some(hash) = chain.get("forcefield_itp_sha256").and_then(|v| v.as_str()) {
+                record_expected(bundle_dir, &mut expected, &mut report, itp_rel, hash);
+            }
+        }
+        let mdp_rel = manifest
+            .get("mdp")
+            .and_then(|v| v.as_str())
+            .or_else(|| manifest.get("mdp_file").and_then(|v| v.as_str()));
+        if let Some(mdp_rel) = mdp_rel {
+            if let Some(hash) = chain.get("mdp_sha256").and_then(|v| v.as_str()) {
+                record_expected(bundle_dir, &mut expected, &mut report, mdp_rel, hash);
+            }
+        }
+    }
+    if let Some(artifacts) = provenance.get("artifacts").and_then(|v| v.as_array()) {
+        for artifact in artifacts {
+            let Some(path_str) = artifact.get("path").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Some(hash) = artifact
+                .get("sha256")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            record_expected(bundle_dir, &mut expected, &mut report, path_str, hash);
+        }
+    }
+
+    // 6. Re-read and re-hash every recorded artifact on disk.
+    for (key, (rel, expected_hash)) in expected {
+        let full = bundle_dir.join(&rel);
+        match std::fs::read(&full) {
+            Ok(bytes) => {
+                let actual = sha256_hex(&bytes);
+                let matched = actual.eq_ignore_ascii_case(&expected_hash);
+                let status = if matched { "ok" } else { "mismatch" };
+                if matched {
+                    report.checked_files += 1;
+                } else {
+                    report.mismatches += 1;
+                }
+                report.checks.push(BundleFileCheck {
+                    path: key.clone(),
+                    expected_sha256: expected_hash.clone(),
+                    actual_sha256: actual,
+                    status: status.to_string(),
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                report.missing_files += 1;
+                report.checks.push(BundleFileCheck {
+                    path: key.clone(),
+                    expected_sha256: expected_hash.clone(),
+                    actual_sha256: String::new(),
+                    status: "missing".to_string(),
+                });
+            }
+            Err(e) => {
+                report
+                    .errors
+                    .push(format!("failed to read artifact '{key}': {e}"));
+                report.checks.push(BundleFileCheck {
+                    path: key.clone(),
+                    expected_sha256: expected_hash.clone(),
+                    actual_sha256: String::new(),
+                    status: "unreadable".to_string(),
+                });
+            }
+        }
+    }
+
+    report.ok = report.mismatches == 0 && report.missing_files == 0 && report.errors.is_empty();
+    report
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

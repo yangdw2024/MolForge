@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { molApi, type BundleVerificationReport } from "../src/services/api";
 
 function readServerRouteSources(): string {
   const srcDir = path.resolve(__dirname, "../../molforge-core/crates/molforge-server/src");
@@ -87,5 +88,47 @@ describe("API Parity Contract Verification", () => {
     const apiTsContent = fs.readFileSync(apiTsPath, "utf-8");
     expect(apiTsContent).toContain("code_mode_catalog");
     expect(apiTsContent).toContain("HostFunctionSpec");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sends POST /api/opv/verify-bundle and parses BundleVerificationReport", async () => {
+    const mockReport: BundleVerificationReport = {
+      ok: true,
+      bundle_dir: "/tmp/opv_bundle",
+      schema_versions: ["dynamol.run_bundle.v1", "provenance.v1", "molnova.scene.v1"],
+      checked_files: 4,
+      mismatches: 0,
+      missing_files: 0,
+      errors: [],
+      checks: [
+        {
+          path: "system.gro",
+          expected_sha256: "a".repeat(64),
+          actual_sha256: "a".repeat(64),
+          status: "ok",
+        },
+      ],
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, report: mockReport }),
+      text: async () => JSON.stringify({ ok: true, report: mockReport }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await molApi.verifyOpvBundle("/tmp/opv_bundle");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/api/opv/verify-bundle");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ bundle_dir: "/tmp/opv_bundle" });
+    expect(res.ok).toBe(true);
+    expect(res.report.checked_files).toBe(4);
+    expect(res.report.mismatches).toBe(0);
+    expect(res.report.schema_versions).toContain("dynamol.run_bundle.v1");
   });
 });

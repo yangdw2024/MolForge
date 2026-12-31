@@ -14,7 +14,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { molApi } from "../../services/api";
+import { molApi, type BundleVerificationReport } from "../../services/api";
 import { useStudioStore } from "../../store/useStudioStore";
 import { StructureThumbnail2D } from "../common/StructureThumbnail2D";
 import { QcForceFieldPanel } from "./opv/QcForceFieldPanel";
@@ -104,6 +104,8 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
   const [dtPs, setDtPs] = useState(0.002);
   const [nsteps, setNsteps] = useState(500000);
   const [mdBundleRes, setMdBundleRes] = useState<MdBundleExportResult | null>(null);
+  const [bundleVerify, setBundleVerify] = useState<BundleVerificationReport | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const [handoffRes, setHandoffRes] = useState<EcosystemHandoffResult | null>(null);
 
   // Tab 3b: QC Force-Field Parameterization (`opv.qc_couplings.v1`), External .itp, 3dc & HPC
@@ -308,6 +310,20 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
       setErrorMsg(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleVerifyBundle = async (bundleDir: string) => {
+    setVerifyBusy(true);
+    setBundleVerify(null);
+    setErrorMsg(null);
+    try {
+      const res = await molApi.verifyOpvBundle(bundleDir);
+      setBundleVerify(res.report);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVerifyBusy(false);
     }
   };
 
@@ -1080,8 +1096,19 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                     className="p-2.5 rounded-lg border space-y-1 text-[10.5px] mono-num"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="font-semibold text-emerald-400">
-                      已落盘 {mdBundleRes.schema} ({mdBundleRes.files.length} 个文件，零绝对路径污染)
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-semibold text-emerald-400">
+                        已落盘 {mdBundleRes.schema} ({mdBundleRes.files.length} 个文件，零绝对路径污染)
+                      </div>
+                      <button
+                        type="button"
+                        disabled={verifyBusy}
+                        onClick={() => void handleVerifyBundle(mdBundleRes.bundle_dir)}
+                        className="studio-btn !h-7 !px-2 text-[10.5px] shrink-0"
+                      >
+                        <ShieldCheck size={12} />
+                        <span>{verifyBusy ? "核验中…" : "核验 SHA-256 溯源包"}</span>
+                      </button>
                     </div>
                     {mdBundleRes.parameter_provenance && (
                       <div>
@@ -1091,6 +1118,51 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                     <div>2D/SMILES SHA-256: {mdBundleRes.sha256_chain.smiles_or_2d_sha256.slice(0, 20)}…</div>
                     <div>3D XYZ SHA-256: {mdBundleRes.sha256_chain.conformer_3d_xyz_sha256.slice(0, 20)}…</div>
                     <div>ITP 力场 SHA-256: {mdBundleRes.sha256_chain.forcefield_itp_sha256.slice(0, 20)}…</div>
+                    {bundleVerify && (
+                      <div
+                        className="flex items-start gap-1.5 rounded-md px-2 py-1.5 border"
+                        style={{
+                          borderColor: bundleVerify.ok
+                            ? "rgba(52,211,153,0.4)"
+                            : "rgba(251,113,133,0.45)",
+                          backgroundColor: bundleVerify.ok
+                            ? "rgba(16,185,129,0.10)"
+                            : "rgba(244,63,94,0.10)",
+                        }}
+                      >
+                        {bundleVerify.ok ? (
+                          <CheckCircle2 size={13} style={{ color: "#34d399", marginTop: 1 }} />
+                        ) : (
+                          <AlertTriangle size={13} style={{ color: "#f87171", marginTop: 1 }} />
+                        )}
+                        <div className="space-y-0.5">
+                          <div className={bundleVerify.ok ? "text-emerald-300" : "text-red-300"}>
+                            {bundleVerify.ok
+                              ? `SHA-256 溯源通过 · 已核验 ${bundleVerify.checked_files} 个文件`
+                              : `溯源异常 · ${bundleVerify.mismatches} 处不匹配 / ${bundleVerify.missing_files} 处缺失`}
+                          </div>
+                          {!bundleVerify.ok && (
+                            <div className="text-red-400/90 space-y-0.5">
+                              {bundleVerify.checks
+                                .filter((c) => c.status !== "ok")
+                                .map((c) => (
+                                  <div key={`${c.path}:${c.status}`}>
+                                    {c.path} →{" "}
+                                    {c.status === "mismatch"
+                                      ? "SHA-256 不匹配"
+                                      : c.status === "missing"
+                                        ? "文件缺失"
+                                        : "不可读/非法路径"}
+                                  </div>
+                                ))}
+                              {bundleVerify.errors.map((e) => (
+                                <div key={e}>{e}</div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

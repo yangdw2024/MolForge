@@ -49,6 +49,26 @@ export interface HostFunctionSpec {
   mutates: boolean;
 }
 
+export type BundleFileStatus = "ok" | "mismatch" | "missing" | "unreadable";
+
+export interface BundleFileCheck {
+  path: string;
+  expected_sha256: string;
+  actual_sha256: string;
+  status: BundleFileStatus;
+}
+
+export interface BundleVerificationReport {
+  ok: boolean;
+  bundle_dir: string;
+  schema_versions: string[];
+  checked_files: number;
+  mismatches: number;
+  missing_files: number;
+  errors: string[];
+  checks: BundleFileCheck[];
+}
+
 export function resolveApiBase(): string {
   if (typeof window === "undefined") return "http://127.0.0.1:18765";
   if (window.location.protocol === "file:" || window.molforgeDesktop?.isElectron) {
@@ -491,6 +511,11 @@ export const molApi = {
     requestJson<{ ok: boolean; result: MdBundleExportResult }>("/api/opv/export_md_bundle", {
       method: "POST",
       body: JSON.stringify(params),
+    }),
+  verifyOpvBundle: (bundleDir: string) =>
+    requestJson<{ ok: boolean; report: BundleVerificationReport }>("/api/opv/verify-bundle", {
+      method: "POST",
+      body: JSON.stringify({ bundle_dir: bundleDir }),
     }),
   opvQcCouplings: (params: {
     out_dir: string;

@@ -1457,6 +1457,18 @@ pub fn handle(
                 Err(e) => err_response(400, e.to_string()),
             }
         }
+        (Method::Post, "/api/opv/verify-bundle") => {
+            let body = parse_json_body!(req);
+            let Some(raw_dir) = body["bundle_dir"].as_str() else {
+                return err_response(400, "bundle_dir required");
+            };
+            let safe_dir = match sanitize_disk_dir(raw_dir) {
+                Ok(d) => d,
+                Err(e) => return err_response(400, e),
+            };
+            let report = molforge_core::opv_ecosystem::verify_dynamol_run_bundle(&safe_dir);
+            json_response(200, &json!({ "ok": true, "report": report }))
+        }
         (Method::Post, "/api/opv/handoff") => {
             let body = parse_json_body!(req);
             let target = body["target"].as_str().unwrap_or("molnova");

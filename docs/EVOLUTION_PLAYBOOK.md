@@ -179,3 +179,45 @@
 2. **Electron E2E 纳入门禁**：把 `npm run test:e2e` 挂进外层门禁，覆盖「启动 → 建分子 → 2D/3D 同步 → Code Mode → 导出」主链路，防前端回归。
 3. **等值面自适应 stride 的保真回归**：对 >1.5M 网格的 stride=2 路径补全顶点/法向保真基准，确认退化抽样不破坏等值面拓扑。
 4. **签名驱动参数化目录表单**：前端依据 `signature` 生成带参数输入的调用表单，替代裸文本模板插入。
+
+---
+
+## 7. Sprint 4 记录（v0.27.0 → v0.28.0）
+
+### 7.1 诊断（Sprint 起点问题清单）
+
+1. **跨仓产物包缺少离线防篡改闭环**：MolForge 已能导出携带 `sha256_chain` 的 `dynamol.run_bundle.v1`、`provenance.v1`、`molnova.scene.v1` 与 `opv.qc_couplings.v1`，但缺少覆盖内核、CLI、HTTP 与桌面端的 fail-closed 离线核验器，无法在 CI/HPC 或桌面 UI 一键拦截产物篡改、文件缺失或路径穿越。
+2. **Rust `Result` 别名遮蔽收口**：`opv_ecosystem.rs` 内新增辅助函数 `read_json_object` 需显式使用 `std::result::Result<Value, String>` 以避免与 `crate::Result<T>` 冲突。
+
+### 7.2 变更
+
+1. **纯 Rust 零 panic 核验内核（`molforge-core/src/opv_ecosystem.rs`）**：新增 `BundleFileCheck`、`BundleVerificationReport` 与 `verify_dynamol_run_bundle(bundle_dir)`，核验多份 JSON 契约 `schema`、阻断 `..` 及绝对路径穿越，并逐一重算磁盘产物 SHA-256 与记录哈希比对（任何篡改/缺失/损坏均 fail-closed 返回 `ok: false`）。
+2. **Server CLI 与 HTTP 贯通（`molforge-server`）**：新增 `molforge-server --verify-bundle <dir>`（合法 exit 0，异常非零退出，供 CI/HPC 流水线集成）与 `POST /api/opv/verify-bundle`（复用 `security.rs` 路径校验）。
+3. **前端一键核验（`desktop/`）**：`api.ts` 新增 `BundleVerificationReport` 与 `verifyOpvBundle`；`OpvPipelineModal.tsx` 在导出结果区新增 **「核验 SHA-256 溯源包」** 按钮及实时绿/红状态徽章与异常明细。
+4. **全层防篡改回归测试**：`opv_ecosystem_e2e.rs`（合法/1 字节篡改/缺文件/路径穿越）、`cli_smoke_v021.rs`（`--verify-bundle` 退出码校验）、`api_parity_contract.test.ts`（`POST /api/opv/verify-bundle` 契约解析）。
+5. **版本与文档同步**：5 份清单 + `Cargo.lock` + `package-lock.json` + `CHANGELOG.md` + `README.md` / `README_ZH.md` 统一至 `0.28.0`。
+
+### 7.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.28.0）** |
+| Rust 全量测试 | `cargo test --workspace --jobs 2` | **全绿（98 tests，含防篡改 e2e + CLI 退出码测试）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **34/34 通过（含 `verifyOpvBundle` 契约测试）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 462.90 kB（无 >500 kB 告警）** |
+
+### 7.4 学到的工程模式
+
+1. **半成品接力可无缝收口**：即使豆包 CLI 因本机桥接重启中断在最后收尾阶段，只要核心垂直切片已落盘，总管只需做 1 行编译修复 + 补齐契约测试 + 跑通全量 8 项门禁即可零返工闭环。
+2. **避免 Cargo 文件锁争抢**：远程桥接下不要并发发起 `cargo test` 与 `cargo clippy`，应顺序串联进单一后台任务并配合 `--jobs 2`，彻底规避 RPC 超时与编译目录锁等待。
+
+### 7.5 下一阶段候选里程碑（v0.29.0 高杠杆项）
+
+1. **签名驱动的参数化 Code Mode 表单 + 运行历史**：前端依据 `HostFunctionSpec.signature` 自动生成参数输入表单与历史脚本回放，提升 33 个 Rhai 宿主函数的实战易用性。
+2. **等值面自适应 stride（>1.5M 体素）保真回归**：对 `128³` 高分辨体素网格的 `stride=2` 路径补齐拓扑、包围盒与法向保真基准。
+3. **Electron E2E 实跑纳入门禁**：自动化执行 `npm run test:e2e` 覆盖启动→建模→2D/3D→Code Mode→导出主链路。
+

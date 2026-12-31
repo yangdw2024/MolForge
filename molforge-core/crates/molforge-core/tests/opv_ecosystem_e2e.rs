@@ -3,8 +3,8 @@ use molforge_core::io;
 use molforge_core::opv_ecosystem::{
     build_periodic_blend_box_3d, build_pi_pi_dimer_3d, export_dynamol_run_bundle,
     export_opv_molecule_v1, extract_literature_structure, handoff_to_ecosystem_tool,
-    import_opv_molecule_v1, MdBundleExportRequest, OpvDeviceMetrics, OpvSourceMeta,
-    DYNAMOL_BUNDLE_SCHEMA, MOLNOVA_SCENE_SCHEMA, OPV_MOLECULE_SCHEMA,
+    import_opv_molecule_v1, verify_dynamol_run_bundle, MdBundleExportRequest, OpvDeviceMetrics,
+    OpvSourceMeta, DYNAMOL_BUNDLE_SCHEMA, MOLNOVA_SCENE_SCHEMA, OPV_MOLECULE_SCHEMA,
 };
 use molforge_core::presets;
 
@@ -312,4 +312,111 @@ SOB_MOL   3\n\
 
     let _ = std::fs::remove_dir_all(&tmp);
     let _ = std::fs::remove_dir_all(&tmp_ext);
+}
+
+#[test]
+fn verify_dynamol_run_bundle_tamper_missing_and_traversal_fail_closed() {
+    use molforge_core::opv_forcefield::{OpvQcCouplingsV1, OPV_QC_COUPLINGS_SCHEMA};
+
+    fn export_bundle(dir: &std::path::Path) -> molforge_core::opv_ecosystem::MdBundleExportResult {
+        let mol = presets::build_preset("benzene").expect("benzene");
+        export_dynamol_run_bundle(
+            &mol,
+            dir,
+            &MdBundleExportRequest {
+                engine: "dynamol".into(),
+                include_lammps: true,
+                source_smiles: Some("c1ccccc1".into()),
+                qc_couplings: Some(OpvQcCouplingsV1 {
+                    schema: OPV_QC_COUPLINGS_SCHEMA.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .expect("export bundle")
+    }
+
+    // 1. Fresh bundle (with opv.qc_couplings.v1 + molnova.scene.v1) verifies green.
+    let tmp = std::env::temp_dir().join(format!("molforge_verify_ok_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let res = export_bundle(&tmp);
+    assert!(tmp.join("qc_couplings.json").is_file());
+    assert!(std::path::Path::new(&res.molnova_scene_path).is_file());
+
+    let ok_report = verify_dynamol_run_bundle(&tmp);
+    assert!(
+        ok_report.ok,
+        "fresh bundle must verify green: {:?}",
+        ok_report.errors
+    );
+    assert!(
+        ok_report.checked_files >= 3,
+        "checked_files={}",
+        ok_report.checked_files
+    );
+    assert_eq!(ok_report.mismatches, 0);
+    assert_eq!(ok_report.missing_files, 0);
+    assert_eq!(ok_report.errors.len(), 0);
+
+    // 2. Tamper one product file (the .itp) by a single byte -> mismatch, fail-closed.
+    let itp_abs = res
+        .files
+        .iter()
+        .find(|f| f.ends_with(".itp"))
+        .cloned()
+        .expect("itp path");
+    let mut bytes = std::fs::read(&itp_abs).expect("read itp");
+    bytes[0] ^= 0xFF;
+    std::fs::write(&itp_abs, &bytes).expect("write tampered itp");
+
+    let tampered = verify_dynamol_run_bundle(&tmp);
+    assert!(!tampered.ok, "tampered bundle must fail closed");
+    assert!(tampered.mismatches >= 1, "mismatches={}", tampered.mismatches);
+    let _ = std::fs::remove_dir_all(&tmp);
+
+    // 3. Delete one product file -> missing, fail-closed.
+    let tmp2 =
+        std::env::temp_dir().join(format!("molforge_verify_missing_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp2);
+    let _res2 = export_bundle(&tmp2);
+    std::fs::remove_file(tmp2.join("frame.gro")).expect("delete frame.gro");
+
+    let missing = verify_dynamol_run_bundle(&tmp2);
+    assert!(!missing.ok, "missing file must fail closed");
+    assert!(
+        missing.missing_files >= 1,
+        "missing_files={}",
+        missing.missing_files
+    );
+    let _ = std::fs::remove_dir_all(&tmp2);
+
+    // 4. Inject a path-traversal artifact into provenance.json -> reject, fail-closed.
+    let tmp3 =
+        std::env::temp_dir().join(format!("molforge_verify_traversal_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp3);
+    let _res3 = export_bundle(&tmp3);
+    let prov_path = tmp3.join("provenance.json");
+    let mut prov: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&prov_path).expect("read provenance"))
+            .expect("parse provenance");
+    if let Some(arr) = prov.get_mut("artifacts").and_then(|v| v.as_array_mut()) {
+        arr.push(serde_json::json!({
+            "role": "other",
+            "path": "../escape.txt",
+            "format": "txt",
+            "size_bytes": 0,
+            "sha256": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+        }));
+    }
+    std::fs::write(&prov_path, serde_json::to_vec_pretty(&prov).expect("serialize provenance"))
+        .expect("write provenance");
+
+    let traversal = verify_dynamol_run_bundle(&tmp3);
+    assert!(!traversal.ok, "path traversal must fail closed");
+    assert!(
+        !traversal.errors.is_empty(),
+        "expected traversal diagnostic"
+    );
+    let _ = std::fs::remove_dir_all(&tmp3);
 }

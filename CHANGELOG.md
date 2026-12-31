@@ -2,6 +2,13 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.28.0 (2026-12-30)
+
+- **Fail-Closed OPV / DynaMol Bundle SHA-256 Verifier (`molforge-core/src/opv_ecosystem.rs`)**: Added zero-panic `verify_dynamol_run_bundle(bundle_dir)` with `BundleVerificationReport` and `BundleFileCheck` (`ok` / `mismatch` / `missing` / `unreadable`), validating `dynamol.run_bundle.v1`, `provenance.v1`, `molnova.scene.v1`, and `opv.qc_couplings.v1` schemas, blocking path traversal (`..` / absolute paths escaping the bundle root), and recomputing SHA-256 digests against recorded `sha256_chain` & manifest entries.
+- **CLI & HTTP Parity (`molforge-server`)**: Added `molforge-server --verify-bundle <dir>` (exiting `0` when valid and non-zero on tamper/missing/traversal for CI & HPC pipelines) and `POST /api/opv/verify-bundle` reusing `security.rs` path validation.
+- **One-Click Desktop Provenance Verification (`desktop/`)**: Added typed `verifyOpvBundle` in `api.ts` and a **「核验 SHA-256 溯源包」** button with live verified/tampered diagnostics badge in `OpvPipelineModal.tsx`.
+- **Full-Stack Tamper-Detection Regression**: Added end-to-end tests covering valid bundles, 1-byte tampering, deleted files, and path-traversal injection across `opv_ecosystem_e2e.rs`, `cli_smoke_v021.rs`, and `api_parity_contract.test.ts`.
+
 ## v0.27.0 (2026-12-30)
 
 - **3D WebGPU 大体系渲染管线加固 (`desktop/src/engine/`)**: 抽取零 GPU 依赖的纯函数实例缓冲打包器与显存预算估算器（`instancePacking.ts`：`packAtomInstances` / `packBondInstances` / `computeBoundingSphere` / `estimateSceneVramBytes` / `sanitizeFinite`），`WebGPUMolEngine` 生产管线改为复用这些纯函数，写入 GPU `Float32Array` 前对非有限坐标做安全净化、计算包围球时过滤非有限坐标（防单个 NaN/±Inf 坐标污染视口），并在 HUD 遥测中展示实算显存字节数。

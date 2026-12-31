@@ -174,3 +174,60 @@ fn cli_screen_directory_generates_json_and_csv_reports() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_verify_bundle_exit_codes() {
+    use molforge_core::opv_ecosystem::{export_dynamol_run_bundle, verify_dynamol_run_bundle, MdBundleExportRequest};
+    use molforge_core::presets;
+
+    let tmp = std::env::temp_dir().join(format!("molforge_verify_cli_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let mol = presets::build_preset("benzene").expect("benzene");
+    let res = export_dynamol_run_bundle(
+        &mol,
+        &tmp,
+        &MdBundleExportRequest {
+            engine: "dynamol".into(),
+            include_lammps: true,
+            ..Default::default()
+        },
+    )
+    .expect("export bundle");
+
+    // Sanity: the core verifier is green on the fresh bundle before CLI checks.
+    let core_report = verify_dynamol_run_bundle(&tmp);
+    assert!(core_report.ok, "core verifier must pass fresh bundle");
+
+    // 1) Legal bundle -> exit 0 and structured JSON report.
+    let good = Command::new(bin())
+        .args(["--verify-bundle", tmp.to_str().expect("tmp path")])
+        .output()
+        .expect("run --verify-bundle good");
+    assert!(good.status.success(), "good bundle must exit 0");
+    let good_json: Value = serde_json::from_slice(&good.stdout).expect("good json");
+    assert_eq!(good_json["ok"], true);
+    assert!(good_json["checked_files"].as_u64().unwrap_or(0) >= 3);
+    assert_eq!(good_json["mismatches"].as_u64().unwrap_or(999), 0);
+
+    // 2) Tamper the .itp -> exit non-zero, mismatches >= 1.
+    let itp_abs = res
+        .files
+        .iter()
+        .find(|f| f.ends_with(".itp"))
+        .cloned()
+        .expect("itp path");
+    let mut bytes = fs::read(&itp_abs).expect("read itp");
+    bytes[0] ^= 0xFF;
+    fs::write(&itp_abs, &bytes).expect("write tampered itp");
+
+    let bad = Command::new(bin())
+        .args(["--verify-bundle", tmp.to_str().expect("tmp path")])
+        .output()
+        .expect("run --verify-bundle bad");
+    assert!(!bad.status.success(), "tampered bundle must exit non-zero");
+    let bad_json: Value = serde_json::from_slice(&bad.stdout).expect("bad json");
+    assert_eq!(bad_json["ok"], false);
+    assert!(bad_json["mismatches"].as_u64().unwrap_or(0) >= 1);
+
+    let _ = fs::remove_dir_all(&tmp);
+}

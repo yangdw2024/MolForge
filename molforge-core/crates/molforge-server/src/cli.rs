@@ -3,6 +3,7 @@
 //! - `--eval-file <path> [--input <file>] [--max-ops <N>]`
 //! - `--inspect <file>`
 //! - `--convert <in_file> <out_file>`
+//! - `--verify-bundle <dir>`
 
 use crate::eval_vm;
 use molforge_core::cdxml::{write_cdxml, CdxmlExportOptions};
@@ -254,6 +255,28 @@ pub fn try_handle_cli(args: &[String]) -> Option<i32> {
                     print_json(&json!({ "ok": false, "error": e }));
                     Some(2)
                 }
+            }
+        }
+        "--verify-bundle" => {
+            let Some(dir_arg) = args.get(1) else {
+                eprintln!("usage: molforge-server --verify-bundle <dir>");
+                return Some(2);
+            };
+            let report = molforge_core::opv_ecosystem::verify_dynamol_run_bundle(Path::new(dir_arg));
+            match serde_json::to_value(&report) {
+                Ok(v) => print_json(&v),
+                Err(e) => {
+                    print_json(&json!({
+                        "ok": false,
+                        "error": format!("failed to serialize verification report: {e}")
+                    }));
+                    return Some(2);
+                }
+            }
+            if report.ok {
+                Some(0)
+            } else {
+                Some(1)
             }
         }
         "--screen" => {
