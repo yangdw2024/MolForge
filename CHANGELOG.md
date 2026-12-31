@@ -2,6 +2,16 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.45.0 (2026-12-31)
+
+### Security & Provenance Verification
+- **Fail-Closed `verify_dynamol_run_bundle` Hardening (`molforge-core`)**:
+  - Added strict 64-character hex SHA-256 validation (`is_valid_sha256_hex`) inside `record_expected` so truncated, empty, or malformed digests in `bundle.json` / `provenance.json` always fail closed with explicit diagnostics instead of silently passing or skipping.
+  - Rejected non-array `provenance.json` `artifacts`, artifact entries missing a valid `path` or `sha256`, and stripped bundles declaring zero verifiable artifact digests (`checked_files == 0` now enforces `ok: false`).
+  - Zero production `.unwrap()` / `.expect()` / `panic!` violations (`verify_architecture_gates.py` 0 violations).
+- **Cross-Version Schema Compatibility & Fail-Closed Matrix Tests (`opv_ecosystem_e2e.rs`)**:
+  - Added `verify_dynamol_run_bundle_cross_version_schema_and_fail_closed_matrix` covering legacy minimal bundles (omitting optional `qc_couplings` / `sha256_chain` with `mdp_file` alias), forward-compatible extra fields across all three manifests, empty-artifact bypass attempts, malformed/empty SHA-256 digests, unsupported `v2` schema versions, corrupt `molnova_scene.json`, and conflicting cross-manifest digests (Rust tests `111 -> 112`).
+
 ## v0.44.0 (2026-12-31)
 
 - **第 36 个 Rhai 宿主 API `export_sdf_subset(text, indices_csv) -> string` (`molforge-core/crates/molforge-server/src/eval_vm.rs`)**: 在单一事实源 `HOST_API_CATALOG` 中新增 `export_sdf_subset`（`category: "export"`、`mutates: false`），支持按 1-based 逗号/空白分隔索引列表从 `$$$$` 多记录 SDF 载荷中零 panic 保序去重抽取命中子集（自动忽略非法/0/越界索引，单次上限 500 条防内存膨胀，且不修改当前活动分子）；同步将 CLI `--help`、MCP `molforge_eval`、`lib.rs` 及全链路契约测试从 `35 → 36` 对齐，新增 `export_sdf_subset_preserves_order_deduplicates_and_ignores_invalid_indices` 单元测试（Rust 全量测试 110 → 111）。

@@ -1981,6 +1981,10 @@ fn rel_display(rel: &Path) -> String {
     rel.to_string_lossy().replace('\\', "/")
 }
 
+fn is_valid_sha256_hex(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn record_expected(
     bundle_dir: &Path,
     expected: &mut BTreeMap<String, (PathBuf, String)>,
@@ -1988,18 +1992,31 @@ fn record_expected(
     raw_path: &str,
     hash: &str,
 ) {
+    let trimmed_hash = hash.trim();
+    if !is_valid_sha256_hex(trimmed_hash) {
+        report
+            .errors
+            .push(format!("invalid sha256 digest for artifact '{raw_path}'"));
+        report.checks.push(BundleFileCheck {
+            path: raw_path.to_string(),
+            expected_sha256: trimmed_hash.to_string(),
+            actual_sha256: String::new(),
+            status: "unreadable".to_string(),
+        });
+        return;
+    }
     match resolve_bundle_relative(bundle_dir, raw_path) {
         Some(rel) => {
             let key = rel_display(&rel);
             match expected.get(&key) {
-                Some((_, prev)) if !prev.eq_ignore_ascii_case(hash) => {
+                Some((_, prev)) if !prev.eq_ignore_ascii_case(trimmed_hash) => {
                     report
                         .errors
                         .push(format!("conflicting sha256 for artifact '{key}'"));
                 }
                 Some(_) => {}
                 None => {
-                    expected.insert(key, (rel, hash.to_string()));
+                    expected.insert(key, (rel, trimmed_hash.to_string()));
                 }
             }
         }
@@ -2009,7 +2026,7 @@ fn record_expected(
                 .push(format!("rejected escaping or illegal artifact path '{raw_path}'"));
             report.checks.push(BundleFileCheck {
                 path: raw_path.to_string(),
-                expected_sha256: hash.to_string(),
+                expected_sha256: trimmed_hash.to_string(),
                 actual_sha256: String::new(),
                 status: "unreadable".to_string(),
             });
@@ -2186,20 +2203,47 @@ pub fn verify_dynamol_run_bundle(bundle_dir: &Path) -> BundleVerificationReport 
             }
         }
     }
-    if let Some(artifacts) = provenance.get("artifacts").and_then(|v| v.as_array()) {
-        for artifact in artifacts {
-            let Some(path_str) = artifact.get("path").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let Some(hash) = artifact
-                .get("sha256")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            record_expected(bundle_dir, &mut expected, &mut report, path_str, hash);
+    if let Some(artifacts_val) = provenance.get("artifacts") {
+        match artifacts_val.as_array() {
+            Some(artifacts) => {
+                for (idx, artifact) in artifacts.iter().enumerate() {
+                    let Some(path_str) = artifact
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        report.errors.push(format!(
+                            "provenance.json artifacts[{idx}] missing valid 'path' field"
+                        ));
+                        continue;
+                    };
+                    let Some(hash) = artifact
+                        .get("sha256")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        report.errors.push(format!(
+                            "provenance.json artifact '{path_str}' missing valid 'sha256' digest"
+                        ));
+                        continue;
+                    };
+                    record_expected(bundle_dir, &mut expected, &mut report, path_str, hash);
+                }
+            }
+            None => {
+                report
+                    .errors
+                    .push("provenance.json 'artifacts' field must be an array".to_string());
+            }
         }
+    }
+
+    if expected.is_empty() {
+        report
+            .errors
+            .push("bundle declares no verifiable artifact SHA-256 digests".to_string());
     }
 
     // 6. Re-read and re-hash every recorded artifact on disk.
@@ -2245,7 +2289,10 @@ pub fn verify_dynamol_run_bundle(bundle_dir: &Path) -> BundleVerificationReport 
         }
     }
 
-    report.ok = report.mismatches == 0 && report.missing_files == 0 && report.errors.is_empty();
+    report.ok = report.checked_files > 0
+        && report.mismatches == 0
+        && report.missing_files == 0
+        && report.errors.is_empty();
     report
 }
 

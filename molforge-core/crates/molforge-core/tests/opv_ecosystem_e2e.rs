@@ -420,3 +420,242 @@ fn verify_dynamol_run_bundle_tamper_missing_and_traversal_fail_closed() {
     );
     let _ = std::fs::remove_dir_all(&tmp3);
 }
+
+#[test]
+fn verify_dynamol_run_bundle_cross_version_schema_and_fail_closed_matrix() {
+    fn export_base(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "molforge_verify_v045_{tag}_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mol = presets::build_preset("benzene").expect("benzene");
+        export_dynamol_run_bundle(
+            &mol,
+            &dir,
+            &MdBundleExportRequest {
+                engine: "dynamol".into(),
+                include_lammps: false,
+                source_smiles: Some("c1ccccc1".into()),
+                ..Default::default()
+            },
+        )
+        .expect("export base bundle");
+        dir
+    }
+
+    fn read_json(path: &std::path::Path) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(path).expect("read json")).expect("parse json")
+    }
+
+    fn write_json(path: &std::path::Path, val: &serde_json::Value) {
+        std::fs::write(path, serde_json::to_vec_pretty(val).expect("serialize json"))
+            .expect("write json");
+    }
+
+    // 1. Legacy minimal bundle (no optional qc_couplings / sha256_chain, uses legacy mdp_file key)
+    //    and forward-compatible unknown extra fields across manifests -> verifies green.
+    let compat_dir = export_base("compat");
+    let mut bundle = read_json(&compat_dir.join("bundle.json"));
+    if let Some(obj) = bundle.as_object_mut() {
+        obj.remove("sha256_chain");
+        obj.remove("qc_couplings_schema");
+        if let Some(mdp_val) = obj.remove("mdp") {
+            obj.insert("mdp_file".into(), mdp_val);
+        }
+        obj.insert(
+            "future_metadata_v2".into(),
+            serde_json::json!({ "campaign": "opv-2027", "schema_hint": "forward-compat" }),
+        );
+    }
+    write_json(&compat_dir.join("bundle.json"), &bundle);
+
+    let mut scene = read_json(&compat_dir.join("outputs").join("molnova_scene.json"));
+    if let Some(obj) = scene.as_object_mut() {
+        obj.insert("camera_preset_v2".into(), serde_json::json!("isometric"));
+    }
+    let scene_path = compat_dir.join("outputs").join("molnova_scene.json");
+    write_json(&scene_path, &scene);
+    let scene_bytes = std::fs::read(&scene_path).expect("read updated scene");
+    let scene_sha = {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(&scene_bytes);
+        format!("{:x}", hasher.finalize())
+    };
+
+    let mut prov = read_json(&compat_dir.join("provenance.json"));
+    if let Some(obj) = prov.as_object_mut() {
+        obj.insert("future_provenance_ext".into(), serde_json::json!(true));
+    }
+    if let Some(arr) = prov.get_mut("artifacts").and_then(|v| v.as_array_mut()) {
+        for item in arr.iter_mut() {
+            if item
+                .get("path")
+                .and_then(|v| v.as_str())
+                .is_some_and(|p| p.ends_with("molnova_scene.json"))
+            {
+                if let Some(obj) = item.as_object_mut() {
+                    obj.insert("sha256".into(), serde_json::json!(scene_sha));
+                }
+            }
+        }
+    }
+    write_json(&compat_dir.join("provenance.json"), &prov);
+
+    let compat_report = verify_dynamol_run_bundle(&compat_dir);
+    assert!(
+        compat_report.ok,
+        "legacy minimal + forward-compatible extra fields must verify green: errors={:?}, mismatches={}, missing={}",
+        compat_report.errors,
+        compat_report.mismatches,
+        compat_report.missing_files
+    );
+    assert!(
+        compat_report.checked_files >= 3,
+        "expected >= 3 verified artifacts, got {}",
+        compat_report.checked_files
+    );
+    let _ = std::fs::remove_dir_all(&compat_dir);
+
+    // 2. Stripped / empty artifacts bypass attempt -> must fail closed (never ok with 0 files).
+    let empty_dir = export_base("empty_artifacts");
+    let mut b_empty = read_json(&empty_dir.join("bundle.json"));
+    if let Some(obj) = b_empty.as_object_mut() {
+        obj.remove("sha256_chain");
+    }
+    write_json(&empty_dir.join("bundle.json"), &b_empty);
+    let mut p_empty = read_json(&empty_dir.join("provenance.json"));
+    if let Some(obj) = p_empty.as_object_mut() {
+        obj.insert("artifacts".into(), serde_json::json!([]));
+    }
+    write_json(&empty_dir.join("provenance.json"), &p_empty);
+
+    let empty_report = verify_dynamol_run_bundle(&empty_dir);
+    assert!(!empty_report.ok, "empty artifact list must fail closed");
+    assert_eq!(empty_report.checked_files, 0);
+    assert!(
+        empty_report
+            .errors
+            .iter()
+            .any(|e| e.contains("no verifiable artifact")),
+        "expected empty-artifact diagnostic, got {:?}",
+        empty_report.errors
+    );
+    let _ = std::fs::remove_dir_all(&empty_dir);
+
+    // 3. Malformed / truncated / empty sha256 digest in provenance.json -> must fail closed.
+    let bad_hash_dir = export_base("bad_hash");
+    let mut p_bad = read_json(&bad_hash_dir.join("provenance.json"));
+    if let Some(arr) = p_bad.get_mut("artifacts").and_then(|v| v.as_array_mut()) {
+        if let Some(first) = arr.first_mut().and_then(|v| v.as_object_mut()) {
+            first.insert("sha256".into(), serde_json::json!("deadbeef-not-64-hex"));
+        }
+        arr.push(serde_json::json!({
+            "role": "other",
+            "path": "frame.gro",
+            "format": "gro",
+            "sha256": ""
+        }));
+    }
+    write_json(&bad_hash_dir.join("provenance.json"), &p_bad);
+
+    let bad_hash_report = verify_dynamol_run_bundle(&bad_hash_dir);
+    assert!(!bad_hash_report.ok, "malformed/empty sha256 must fail closed");
+    assert!(
+        bad_hash_report
+            .errors
+            .iter()
+            .any(|e| e.contains("invalid sha256")),
+        "expected invalid sha256 diagnostic, got {:?}",
+        bad_hash_report.errors
+    );
+    assert!(
+        bad_hash_report
+            .errors
+            .iter()
+            .any(|e| e.contains("missing valid 'sha256'")),
+        "expected missing sha256 diagnostic, got {:?}",
+        bad_hash_report.errors
+    );
+    let _ = std::fs::remove_dir_all(&bad_hash_dir);
+
+    // 4. Unsupported future schema versions -> fail closed for both bundle.json and provenance.json.
+    let v2_bundle_dir = export_base("v2_bundle");
+    let mut b_v2 = read_json(&v2_bundle_dir.join("bundle.json"));
+    if let Some(obj) = b_v2.as_object_mut() {
+        obj.insert("schema".into(), serde_json::json!("dynamol.run_bundle.v2"));
+    }
+    write_json(&v2_bundle_dir.join("bundle.json"), &b_v2);
+    let v2_bundle_report = verify_dynamol_run_bundle(&v2_bundle_dir);
+    assert!(!v2_bundle_report.ok, "unsupported bundle schema must fail closed");
+    assert!(
+        v2_bundle_report
+            .errors
+            .iter()
+            .any(|e| e.contains("unexpected bundle.json schema")),
+        "errors={:?}",
+        v2_bundle_report.errors
+    );
+    let _ = std::fs::remove_dir_all(&v2_bundle_dir);
+
+    let v2_prov_dir = export_base("v2_prov");
+    let mut p_v2 = read_json(&v2_prov_dir.join("provenance.json"));
+    if let Some(obj) = p_v2.as_object_mut() {
+        obj.insert(
+            "schema_version".into(),
+            serde_json::json!("molforge.provenance.v2"),
+        );
+    }
+    write_json(&v2_prov_dir.join("provenance.json"), &p_v2);
+    let v2_prov_report = verify_dynamol_run_bundle(&v2_prov_dir);
+    assert!(!v2_prov_report.ok, "unsupported provenance schema must fail closed");
+    assert!(
+        v2_prov_report
+            .errors
+            .iter()
+            .any(|e| e.contains("unexpected provenance.json schema_version")),
+        "errors={:?}",
+        v2_prov_report.errors
+    );
+    let _ = std::fs::remove_dir_all(&v2_prov_dir);
+
+    // 5. Corrupt molnova_scene.json -> fail closed.
+    let corrupt_dir = export_base("corrupt_scene");
+    std::fs::write(
+        corrupt_dir.join("outputs").join("molnova_scene.json"),
+        b"{not valid json",
+    )
+    .expect("write corrupt scene");
+    let corrupt_report = verify_dynamol_run_bundle(&corrupt_dir);
+    assert!(!corrupt_report.ok, "corrupt scene JSON must fail closed");
+    assert!(!corrupt_report.errors.is_empty());
+    let _ = std::fs::remove_dir_all(&corrupt_dir);
+
+    // 6. Conflicting SHA-256 between bundle.json sha256_chain and provenance.json -> fail closed.
+    let conflict_dir = export_base("conflict_hash");
+    let mut b_conflict = read_json(&conflict_dir.join("bundle.json"));
+    if let Some(chain) = b_conflict
+        .get_mut("sha256_chain")
+        .and_then(|v| v.as_object_mut())
+    {
+        chain.insert(
+            "forcefield_itp_sha256".into(),
+            serde_json::json!(
+                "0000000000000000000000000000000000000000000000000000000000000000"
+            ),
+        );
+    }
+    write_json(&conflict_dir.join("bundle.json"), &b_conflict);
+    let conflict_report = verify_dynamol_run_bundle(&conflict_dir);
+    assert!(!conflict_report.ok, "conflicting sha256 must fail closed");
+    assert!(
+        conflict_report
+            .errors
+            .iter()
+            .any(|e| e.contains("conflicting sha256")),
+        "expected conflicting sha256 diagnostic, got {:?}",
+        conflict_report.errors
+    );
+    let _ = std::fs::remove_dir_all(&conflict_dir);
+}

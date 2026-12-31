@@ -837,6 +837,38 @@
 2. **EditorView 子模块进一步按需拆分**：评估将 `EditorView`（`163.54 kB`）内 2D/3D 重量级子面板或 WebGPU 管线按需拆分的冷启动收益。
 3. **Code Mode 参数表单示例校验与多行文本快捷上传（`.sdf` / `.xyz` / `.mol`）**：在 `screen_sdf` / `import_*` 参数表单旁支持直接拖入或选择本地文件填充多行载荷。
 
+---
+
+## 24. Sprint 21 记录（v0.44.0 → v0.45.0，2026-12-31）
+
+### 24.1 体检诊断与里程碑选型
+- **核心短板**：静态审计 `molforge-core/crates/molforge-core/src/opv_ecosystem.rs` 的离线溯源包核验器 `verify_dynamol_run_bundle` 时，发现三处真实的 fail-closed 完整性缺口：
+  1. **零制品绕过漏洞**：当恶意或截断清单移除 `bundle.json` 的 `sha256_chain` 且将 `provenance.json` 的 `artifacts` 置为空数组 `[]` 时，`expected` 为空，原逻辑仅判断 `mismatches == 0 && missing_files == 0 && errors.is_empty()`，导致 `checked_files == 0` 仍误判 `ok: true`。
+  2. **非法/空摘要静默跳过**：`provenance.json` 中若存在非数组 `artifacts`、缺失 `path`、缺失或空 `sha256`，或非 64 位十六进制 SHA-256 摘要，原循环直接 `continue` 跳过或未校验格式，未触发 fail-closed 报错。
+  3. **跨版本 schema 兼容回归覆盖不足**：缺少历史极简包（无可选 `qc_couplings` / `sha256_chain`、使用旧字段 `mdp_file`）与前向扩展未知字段的兼容性矩阵测试。
+- **执行策略**：编排总管直接完成垂直切片加固与 7 场景矩阵回归测试，串行通过全部 8 项外层晋级门禁。
+
+### 24.2 核心改动
+1. **`verify_dynamol_run_bundle` Fail-Closed 核验加固（`molforge-core/crates/molforge-core/src/opv_ecosystem.rs`）**：
+   - 新增零 panic 辅助函数 `is_valid_sha256_hex(hash: &str) -> bool`（严格校验 64 字符 ASCII 十六进制）；在 `record_expected` 中对畸形/截断 SHA-256 直接记入 `errors` 与 `"unreadable"` 检查项。
+   - 严格校验 `provenance.json` 的 `artifacts` 类型（非数组报错）及每条制品的 `path` / `sha256` 有效性（缺失或空值不再静默跳过）。
+   - 当 `expected.is_empty()` 时追加 `"bundle declares no verifiable artifact SHA-256 digests"` 诊断，并将 `report.ok` 门控收紧为 `report.checked_files > 0 && report.mismatches == 0 && report.missing_files == 0 && report.errors.is_empty()`。
+2. **跨版本 Schema 兼容与 Fail-Closed 矩阵回归测试（`molforge-core/crates/molforge-core/tests/opv_ecosystem_e2e.rs`）**：
+   - 新增 `verify_dynamol_run_bundle_cross_version_schema_and_fail_closed_matrix`，覆盖：(1) 历史极简包（省略可选 `qc_couplings` / `sha256_chain`、兼容 `mdp_file` 别名）与三清单前向扩展未知字段；(2) 空制品绕过拦截；(3) 非法/截断与空 `sha256` 拦截；(4) 不支持的未来 `v2` schema（`dynamol.run_bundle.v2` / `molforge.provenance.v2`）拦截；(5) 损坏 `outputs/molnova_scene.json` 拦截；(6) `bundle.json` 与 `provenance.json` 跨清单摘要冲突拦截。
+3. **版本同步与文档更新**：全仓 5 处清单及 lockfile 同步至 `0.45.0`（严格 `v0.x`），同步 `README.md`、`README_ZH.md`、`CHANGELOG.md`。
+
+### 24.3 8 项外层晋级门禁实测结果
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations，生产源码零 `.unwrap()`/`.expect()`/`panic!`）
+- `python scripts/ci/sync_versions.py --check`：PASSED（5 manifests == `0.45.0`，strict `v0.x` verified）
+- `cargo test --workspace --jobs 2`：**112/112 passed**（`opv_ecosystem_e2e`: 3 → 4）
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 通过、`npm test` **9/9 文件 72/72 passed**（0 `act(...)` 警告）、`npm run build` 通过（`3.78s`，主入口 `dist/assets/index-*.js` 保持 **`76.50 kB`** / gzip `23.34 kB`）
+
+### 24.4 下轮候选（Sprint 22 / v0.46.0）
+1. **Code Mode 参数表单多行载荷本地文件加载（`.sdf` / `.xyz` / `.mol`）**：在 `CodeModeConsole.tsx` 参数表单中为 `screen_sdf` / `load_sdf_record` / `export_sdf_subset` / `import_*` 提供本地文件一键加载（含体积上限与错误提示）及 Vitest 回归测试。
+2. **Code Mode 表格排序/筛选状态持久化与批筛列定制**：支持按 SMILES/分子式/关键指标列切换可见性，并在跨次运行间保持用户筛选偏好。
+3. **MCP `verify_dynamol_run_bundle` 工具与 CLI `molforge doctor --verify-bundle` 输出结构化错误码增强**：将 `checked_files == 0` / 畸形摘要等诊断透传到桌面端 OPV 核验弹窗的可视化摘要条。
+
 
 
 
