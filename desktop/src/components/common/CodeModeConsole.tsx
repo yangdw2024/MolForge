@@ -45,6 +45,14 @@ let report = lint();
     script: `let gjf = export_gjf("B3LYP", "6-31G(d)", 0, 1, true);
 #{ formula: formula(), gjf_lines: gjf.len() }`,
   },
+  {
+    id: "sdf_screen",
+    label: "Multi-SDF Screen",
+    script: `let active_mol = export_mol();
+let water = "Water\\n  MolForge\\n\\n  3  2  0  0  0  0  0  0  0  0999 V2000\\n    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\\n    0.7570    0.5860    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\\n   -0.7570    0.5860    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\\n  1  2  1  0  0  0  0\\n  1  3  1  0  0  0  0\\nM  END";
+let payload = active_mol + "\\n$$$$\\n" + water + "\\n$$$$\\n";
+screen_sdf(payload, 50)`,
+  },
 ];
 
 const CATEGORIES = ["inspect", "build", "edit", "geometry", "export", "qc"] as const;
@@ -296,7 +304,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold text-sky-300">
-          Code Mode (Rhai · 33 Host Fns)
+          Code Mode (Rhai · {catalog ? catalog.length : 34} Host Fns)
         </span>
         <div className="flex flex-wrap gap-1">
           {CODE_MODE_RECIPES.map((r) => (

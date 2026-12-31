@@ -725,4 +725,66 @@ describe("oblique (triclinic) .cub full parse, trilinear ESP & fail-closed guard
     expect(sampleCubeTrilinear(tiny, NaN, 0, 0)).toBe(0);
     expect(sampleCubeTrilinear(tiny, 0, Infinity, 0)).toBe(0);
   });
+
+  it("quantifies 64^3 stride=1 vs stride=2 triangle and VRAM reduction with radial normal fidelity", () => {
+    const n = 64;
+    const step = 8.0 / (n - 1);
+    const cube = makeCube(n, (_i, _j, _k, x, y, z) => Math.exp(-(x * x + y * y + z * z) / 2.5));
+    const iso = 0.25;
+
+    const s1 = extractMarchingTetrahedra(cube, iso, 0.85, () => [0.2, 0.5, 0.9], "s1", {
+      stride: 1,
+    });
+    const s2 = extractMarchingTetrahedra(cube, iso, 0.85, () => [0.2, 0.5, 0.9], "s2", {
+      stride: 2,
+    });
+
+    expect(s1.stride).toBe(1);
+    expect(s2.stride).toBe(2);
+    expect(s1.triangleCount).toBeGreaterThan(0);
+    expect(s2.triangleCount).toBeGreaterThan(0);
+
+    // 2x stride along all 3 axes reduces surface area sampling by ~4x; assert >= 3x savings.
+    expect(s1.triangleCount / s2.triangleCount).toBeGreaterThanOrEqual(3.0);
+
+    const vram1 = estimateSceneVramBytes({
+      atomCount: 0,
+      bondCount: 0,
+      cellVertexCount: 0,
+      surfaceVertexBytes: s1.vertices.byteLength,
+    });
+    const vram2 = estimateSceneVramBytes({
+      atomCount: 0,
+      bondCount: 0,
+      cellVertexCount: 0,
+      surfaceVertexBytes: s2.vertices.byteLength,
+    });
+    expect(vram1.surfaceBufferBytes / vram2.surfaceBufferBytes).toBeGreaterThanOrEqual(3.0);
+
+    // Verify stride=2 preserves spherical centroid and radial normal fidelity.
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    let dotSum = 0;
+    for (let p = 0; p < s2.vertexCount; p++) {
+      const x = s2.vertices[p * 10];
+      const y = s2.vertices[p * 10 + 1];
+      const z = s2.vertices[p * 10 + 2];
+      const nx = s2.vertices[p * 10 + 3];
+      const ny = s2.vertices[p * 10 + 4];
+      const nz = s2.vertices[p * 10 + 5];
+      cx += x;
+      cy += y;
+      cz += z;
+      const r = Math.hypot(x, y, z);
+      if (r > 1e-12) {
+        dotSum += Math.abs((nx * x + ny * y + nz * z) / r);
+      }
+    }
+    cx /= s2.vertexCount;
+    cy /= s2.vertexCount;
+    cz /= s2.vertexCount;
+    expect(Math.hypot(cx, cy, cz)).toBeLessThan(step * 0.5);
+    expect(dotSum / s2.vertexCount).toBeGreaterThan(0.99);
+  });
 });

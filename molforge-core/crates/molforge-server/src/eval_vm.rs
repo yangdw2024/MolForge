@@ -793,4 +793,23 @@ mod tests {
         assert_eq!(min_clamped["processed"], 1);
         assert_eq!(min_clamped["truncated"], true);
     }
+
+    #[test]
+    fn builtin_multi_sdf_recipe_runs_read_only_in_rhai_engine() {
+        let mut active = build_preset("benzene").expect("benzene preset");
+        let orig_atoms = active.atoms.len();
+        let script = r#"
+let active_mol = export_mol();
+let water = "Water\n  MolForge\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n    0.7570    0.5860    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.7570    0.5860    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0  0  0  0\n  1  3  1  0  0  0  0\nM  END";
+let payload = active_mol + "\n$$$$\n" + water + "\n$$$$\n";
+screen_sdf(payload, 50)
+"#;
+        let out = eval_mol_script(script, &mut active, None).expect("recipe must run cleanly");
+        assert_eq!(active.atoms.len(), orig_atoms);
+        assert_eq!(out.value["total_in_payload"], 2);
+        assert_eq!(out.value["passed"], 2);
+        assert_eq!(out.value["failed"], 0);
+        assert_eq!(out.value["rows"][0]["formula"], "C6H6");
+        assert_eq!(out.value["rows"][1]["formula"], "H2O");
+    }
 }

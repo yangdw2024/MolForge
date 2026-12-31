@@ -463,9 +463,24 @@ describe("CodeModeConsole run history", () => {
     first.unmount();
 
     render(<CodeModeConsole />);
+    await waitFor(() => {
+      expect(screen.getByText(/Code Mode \(Rhai · \d+ Host Fns\)/)).toBeTruthy();
+    });
     expect(screen.getByLabelText("Toggle run history").textContent).toContain("History (1)");
     fireEvent.click(screen.getByLabelText("Toggle run history"));
     expect(screen.getByLabelText("Run history list").textContent).toContain("Caffeine");
+  });
+
+  it("displays dynamic host-function count and loads the Multi-SDF Screen recipe", async () => {
+    render(<CodeModeConsole />);
+    await waitFor(() => {
+      expect(screen.getByText(`Code Mode (Rhai · ${CATALOG.length} Host Fns)`)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("Multi-SDF Screen"));
+    const editor = screen.getByLabelText("Rhai Script Input") as HTMLTextAreaElement;
+    expect(editor.value).toContain("screen_sdf(payload, 50)");
+    expect(editor.value).toContain("$$$$");
   });
 
   it("renders a multiline textarea for import_xyz payload and preserves escaped newlines", async () => {

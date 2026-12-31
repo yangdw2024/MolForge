@@ -522,6 +522,48 @@
 2. **WebGPU 等值面 `stride=1` vs `stride=2` 确定性性能与显存基准**：为 `>1.5M` 网格的自适应步长阈值提供量化实测依据。
 3. **Code Mode 内置一键 Recipe 扩充**：在 `CodeModeConsole` 新增多分子 SDF 批筛与量子化学批导出模板，直接联动第 34 个宿主函数 `screen_sdf`。
 
+---
+
+## 15. Sprint 12 记录（v0.35.0 → v0.36.0）
+
+### 15.1 诊断（Sprint 起点问题清单）
+
+1. **桌面端 Code Mode 标题硬编码漂移**：`CodeModeConsole.tsx` 标题栏仍硬编码为 `Code Mode (Rhai · 33 Host Fns)`，未与 `v0.35.0` 的第 34 个宿主函数及实时 `/api/ai/doctor` 目录同步，后续新增宿主函数还会继续漂移。
+2. **缺少联动 `screen_sdf` 的一键内置模板**：`CODE_MODE_RECIPES` 仅覆盖审计、2D 去冲突与 Gaussian GJF 预览，缺少只读多记录 SDF 批筛示范模板与对应的后端 Rhai 实机一致性回归。
+3. **WebGPU `stride=1` vs `stride=2` 缺少 64³ 三角形与显存缩减量化护栏**：`desktop/tests/webgpu_engine_bench.test.ts` 尚缺 `stride=2` 相对 `stride=1` 的三角形数与 `surfaceBufferBytes` 缩减倍率断言；同时 `code_mode_console.test.tsx` 存在未收敛的 `act(...)` stderr 告警。
+
+### 15.2 变更
+
+1. **`desktop/src/components/common/CodeModeConsole.tsx`**：将标题栏计数改为动态读取 `catalog ? catalog.length : 34`（消除硬编码漂移）；在 `CODE_MODE_RECIPES` 新增第 4 个只读模板 `Multi-SDF Screen`（将当前活动分子 `export_mol()` 与内置水分子 V2000 拼装为 `$$$$` 多记录载荷并调用 `screen_sdf(payload, 50)`，零副作用演示批筛）。
+2. **`molforge-core/crates/molforge-server/src/eval_vm.rs`**：新增单测 `builtin_multi_sdf_recipe_runs_read_only_in_rhai_engine`，在真实 Rhai 引擎中直接运行桌面端内置 `Multi-SDF Screen` 模板脚本，断言 `total_in_payload == 2`、`passed == 2`、`failed == 0`、`rows[0].formula == "C6H6"`、`rows[1].formula == "H2O"` 且活动分子不变（Rust 全量测试 107 → 108）。
+3. **`desktop/tests/code_mode_console.test.tsx` + `api_parity_contract.test.ts`**：新增动态宿主函数计数与 `Multi-SDF Screen` 模板切换测试，等待 mount 副作用收敛以消除 `act(...)` 警告，并同步契约注释为 `34-fn`（前端测试 55 → 57）。
+4. **`desktop/tests/webgpu_engine_bench.test.ts`**：新增 `64³` 高斯球体 `stride=1` vs `stride=2` 量化基准，验证 `stride=2` 带来 `>= 3×` 三角形与 `surfaceBufferBytes` 缩减、球心漂移 `< 0.5·step` 与径向法向 `avg |dot| > 0.99`。
+5. **版本与文档同步**：5 份清单 + 锁文件同步至 `0.36.0`（严格 `v0.x`），更新 `CHANGELOG.md`、`README.md`、`README_ZH.md`。
+
+### 15.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.36.0）** |
+| Rust 全量测试 | `cargo test --workspace --jobs 2` | **全绿（108/108 passed，含内置 Recipe 实机验证）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **57/57 通过（7 test files，0 act 警告）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 476.35 kB / gzip 131.87 kB（无 >500 kB 告警）** |
+
+### 15.4 学到的工程模式
+
+1. **UI 能力计数必须由后端目录实时驱动**：凡是存在单一事实源目录（`HOST_API_CATALOG` → `/api/ai/doctor`）的能力计数，前端标题与徽章应直接读取 `catalog.length` 并仅在断连时回退默认值，永久杜绝文档/界面数字滞后。
+2. **前端内置脚本模板需在后端 VM 双向实跑**：将桌面端 `CODE_MODE_RECIPES` 的核心 Rhai 脚本纳入 Rust `eval_vm.rs` 单元测试，确保模板语法、V2000 格式与宿主函数签名任何变更都会在 CI 阶段立刻暴露。
+
+### 15.5 下一阶段候选里程碑（v0.37.0 高杠杆项）
+
+1. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs` 并在真机路径回归 `Multi-SDF Screen` 模板、多行 `screen_sdf` 表单、历史持久化与表面遥测 HUD。
+2. **OPV / DynaMol 产物校验器桌面端联动**：在桌面端 UI 直接调用 `molforge-server --verify-bundle` / 后端 HTTP 校验接口展示 `dynamol.run_bundle.v1` 完整性徽章。
+3. **Code Mode 结果一键导出 JSON/CSV**：为 `CodeModeConsole` 输出面板增加导出按钮，让 `screen_sdf` 的筛选结果可直接下载为结构化文件。
+
 
 
 

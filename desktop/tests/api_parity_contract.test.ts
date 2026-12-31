@@ -80,7 +80,7 @@ describe("API Parity Contract Verification", () => {
   it("ensures /api/ai/doctor exposes code_mode_catalog in both backend and frontend contracts", () => {
     const serverSrc = readServerRouteSources();
 
-    // Backend single source of truth serializes the 33-fn catalogue.
+    // Backend single source of truth serializes the 34-fn catalogue.
     expect(serverSrc).toContain("code_mode_catalog");
     expect(serverSrc).toContain("host_api_catalog");
 

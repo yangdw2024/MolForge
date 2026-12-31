@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.36.0 (2026-12-31)
+
+- **Code Mode 动态宿主函数计数与内置 `Multi-SDF Screen` 一键批筛 Recipe (`desktop/src/components/common/CodeModeConsole.tsx`)**: 消除标题栏硬编码的 `33 Host Fns` 漂移，改为动态绑定实时 `/api/ai/doctor` 返回的 `catalog.length`（断连回退 `34`）；在 `CODE_MODE_RECIPES` 中新增第 4 个只读内置模板 `Multi-SDF Screen`，将当前活动分子与内置水分子 V2000 拼装为 `$$$$` 分隔的多记录 SDF 载荷并直接调用 `screen_sdf(payload, 50)`，零副作用演示批筛工作流。
+- **跨端 Recipe 实机验证与 WebGPU `stride=1` vs `stride=2` 量化显存基准 (`eval_vm.rs` + `code_mode_console.test.tsx` + `webgpu_engine_bench.test.ts`)**: `eval_vm.rs` 新增 `builtin_multi_sdf_recipe_runs_read_only_in_rhai_engine` 验证桌面内置模板在真实 Rhai 引擎中 100% 跑通且活动分子不可变（Rust 全量测试 107 → 108）；`webgpu_engine_bench.test.ts` 新增 `64³` `stride=1` vs `stride=2` 量化基准验证 `>= 3×` 三角形与显存字节节省、球心漂移 `< 0.5·step` 与径向法向 `avg |dot| > 0.99`；`code_mode_console.test.tsx` 新增动态计数与 Recipe 切换测试并消除 `act(...)` 警告（前端测试 55 → 57）。
+
 ## v0.35.0 (2026-12-31)
 
 - **第 34 个 Rhai Code Mode 宿主函数 `screen_sdf(text, max_records)` (`molforge-server/src/eval_vm.rs` + `mcp.rs` + `lib.rs` + `main.rs`)**: 在纯 Rust Rhai 沙箱中暴露只读多分子 SDF（`$$$$` 分隔）批筛宿主 API（`category: "inspect"`、`mutates: false`）；`max_records` 钳制在 `1..=500`，基于 `molforge_core::io::split_sdf_records` 逐条调用 `parse_mol_v2000` 并返回 `{ total_in_payload, processed, passed, failed, truncated, rows }`（含分子式、分子量、原子/键/环数与化学校验状态，单条坏记录独立隔离且不修改当前活动分子）；单一事实源目录 `HOST_API_CATALOG`、`--doctor`、HTTP `/api/ai/doctor`、MCP `molforge_eval` 与 `--help` 同步升至 34 项。
