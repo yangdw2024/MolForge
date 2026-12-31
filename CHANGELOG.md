@@ -13,6 +13,8 @@ All notable changes to **MolForge** are documented in this file.
   - Added 2 Vitest regression tests covering extension filters, size-cap boundaries, local `.sdf` loading, and fail-closed empty/oversized rejection without clobbering existing input (Desktop tests `72 -> 74`).
 
 ### Security & Provenance Verification
+- **CLI `--verify-bundle` Fail-Closed Exit-Code & JSON Diagnostics Tests (`cli_smoke_v021.rs`)**:
+  - Added `cli_verify_bundle_fail_closed_zero_artifact_malformed_digest_and_schema` verifying real binary exit codes and structured JSON diagnostics for missing `<dir>` (exit `2`), zero-artifact stripped bundles (exit `1`, `checked_files == 0`, `"no verifiable artifact"`), malformed SHA-256 digests (exit `1`, `"invalid sha256"`), and unsupported `dynamol.run_bundle.v2` schemas (exit `1`, `"unexpected bundle.json schema"`) (Rust tests `112 -> 113`).
 - **Desktop OPV Bundle Fail-Closed Diagnostics (`OpvPipelineModal.tsx`)**:
   - Added a structured failure summary bar surfacing zero-artifact fail-closed rejections (`无有效核验制品 (0 文件)`), unreadable/malformed SHA-256 counts, manifest/protocol error counts, and categorized diagnostic tags (`EMPTY` / `DIGEST` / `SCHEMA` / `PATH` / `JSON` / `ERROR`) alongside 2 new Vitest regression tests (`opv_bundle_verify.test.tsx` `3 -> 5`, Desktop total `74 -> 76`).
 - **Fail-Closed `verify_dynamol_run_bundle` Hardening (`molforge-core`)**:

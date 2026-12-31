@@ -557,3 +557,154 @@ fn cli_screen_parallel_jobs_matches_sequential_deterministically() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_verify_bundle_fail_closed_zero_artifact_malformed_digest_and_schema() {
+    use molforge_core::opv_ecosystem::{export_dynamol_run_bundle, MdBundleExportRequest};
+    use molforge_core::presets;
+
+    // 1) Missing directory argument -> exit code 2 + usage on stderr.
+    let missing_arg = Command::new(bin())
+        .args(["--verify-bundle"])
+        .output()
+        .expect("run --verify-bundle without dir");
+    assert_eq!(missing_arg.status.code(), Some(2));
+    let stderr_text = String::from_utf8_lossy(&missing_arg.stderr);
+    assert!(
+        stderr_text.contains("--verify-bundle"),
+        "expected usage message, got: {stderr_text}"
+    );
+
+    let mol = presets::build_preset("benzene").expect("benzene");
+    let export_case = |label: &str| {
+        let dir = std::env::temp_dir().join(format!(
+            "molforge_verify_cli_fc_{}_{}",
+            label,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        export_dynamol_run_bundle(
+            &mol,
+            &dir,
+            &MdBundleExportRequest {
+                engine: "dynamol".into(),
+                include_lammps: false,
+                ..Default::default()
+            },
+        )
+        .expect("export bundle");
+        dir
+    };
+
+    // 2) Zero-artifact stripped bundle -> exit code 1, ok: false, checked_files == 0.
+    let empty_dir = export_case("empty");
+    let mut b_empty: Value =
+        serde_json::from_str(&fs::read_to_string(empty_dir.join("bundle.json")).expect("read"))
+            .expect("parse bundle");
+    if let Some(obj) = b_empty.as_object_mut() {
+        obj.remove("sha256_chain");
+    }
+    fs::write(
+        empty_dir.join("bundle.json"),
+        serde_json::to_string_pretty(&b_empty).expect("ser"),
+    )
+    .expect("write bundle");
+    let mut p_empty: Value = serde_json::from_str(
+        &fs::read_to_string(empty_dir.join("provenance.json")).expect("read"),
+    )
+    .expect("parse prov");
+    if let Some(obj) = p_empty.as_object_mut() {
+        obj.insert("artifacts".into(), serde_json::json!([]));
+    }
+    fs::write(
+        empty_dir.join("provenance.json"),
+        serde_json::to_string_pretty(&p_empty).expect("ser"),
+    )
+    .expect("write prov");
+
+    let empty_out = Command::new(bin())
+        .args(["--verify-bundle", empty_dir.to_str().expect("empty path")])
+        .output()
+        .expect("run --verify-bundle empty");
+    assert_eq!(empty_out.status.code(), Some(1));
+    let empty_json: Value = serde_json::from_slice(&empty_out.stdout).expect("empty json");
+    assert_eq!(empty_json["ok"], false);
+    assert_eq!(empty_json["checked_files"], 0);
+    let empty_errs = empty_json["errors"].as_array().expect("errors array");
+    assert!(
+        empty_errs
+            .iter()
+            .filter_map(|v| v.as_str())
+            .any(|s| s.contains("no verifiable artifact")),
+        "expected zero-artifact diagnostic, got {empty_errs:?}"
+    );
+    let _ = fs::remove_dir_all(&empty_dir);
+
+    // 3) Malformed SHA-256 digest -> exit code 1, ok: false, explicit invalid sha256 error.
+    let bad_hash_dir = export_case("bad_hash");
+    let mut p_bad: Value = serde_json::from_str(
+        &fs::read_to_string(bad_hash_dir.join("provenance.json")).expect("read"),
+    )
+    .expect("parse prov");
+    if let Some(arr) = p_bad.get_mut("artifacts").and_then(|v| v.as_array_mut()) {
+        if let Some(first) = arr.first_mut().and_then(|v| v.as_object_mut()) {
+            first.insert("sha256".into(), serde_json::json!("deadbeef-not-64-hex"));
+        }
+    }
+    fs::write(
+        bad_hash_dir.join("provenance.json"),
+        serde_json::to_string_pretty(&p_bad).expect("ser"),
+    )
+    .expect("write prov");
+
+    let bad_hash_out = Command::new(bin())
+        .args([
+            "--verify-bundle",
+            bad_hash_dir.to_str().expect("bad hash path"),
+        ])
+        .output()
+        .expect("run --verify-bundle bad_hash");
+    assert_eq!(bad_hash_out.status.code(), Some(1));
+    let bad_hash_json: Value = serde_json::from_slice(&bad_hash_out.stdout).expect("bad hash json");
+    assert_eq!(bad_hash_json["ok"], false);
+    let bad_hash_errs = bad_hash_json["errors"].as_array().expect("errors array");
+    assert!(
+        bad_hash_errs
+            .iter()
+            .filter_map(|v| v.as_str())
+            .any(|s| s.contains("invalid sha256")),
+        "expected invalid sha256 diagnostic, got {bad_hash_errs:?}"
+    );
+    let _ = fs::remove_dir_all(&bad_hash_dir);
+
+    // 4) Unsupported v2 bundle schema -> exit code 1, ok: false, explicit schema error.
+    let v2_dir = export_case("v2_schema");
+    let mut b_v2: Value =
+        serde_json::from_str(&fs::read_to_string(v2_dir.join("bundle.json")).expect("read"))
+            .expect("parse bundle");
+    if let Some(obj) = b_v2.as_object_mut() {
+        obj.insert("schema".into(), serde_json::json!("dynamol.run_bundle.v2"));
+    }
+    fs::write(
+        v2_dir.join("bundle.json"),
+        serde_json::to_string_pretty(&b_v2).expect("ser"),
+    )
+    .expect("write bundle");
+
+    let v2_out = Command::new(bin())
+        .args(["--verify-bundle", v2_dir.to_str().expect("v2 path")])
+        .output()
+        .expect("run --verify-bundle v2");
+    assert_eq!(v2_out.status.code(), Some(1));
+    let v2_json: Value = serde_json::from_slice(&v2_out.stdout).expect("v2 json");
+    assert_eq!(v2_json["ok"], false);
+    let v2_errs = v2_json["errors"].as_array().expect("errors array");
+    assert!(
+        v2_errs
+            .iter()
+            .filter_map(|v| v.as_str())
+            .any(|s| s.contains("unexpected bundle.json schema")),
+        "expected schema diagnostic, got {v2_errs:?}"
+    );
+    let _ = fs::remove_dir_all(&v2_dir);
+}

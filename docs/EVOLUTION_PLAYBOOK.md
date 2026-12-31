@@ -953,6 +953,37 @@
 2. **Code Mode 参数表单多行载荷拖拽拒绝非文本二进制扩展名（`.png` / `.zip` / `.exe`）提示与一键清空按钮**：进一步提升大载荷操作容错与清理效率。
 3. **OPV Bundle 校验历史记录与一键复制诊断报告（Markdown/JSON）**：方便 HPC 排障直接附带核验摘要提交工单或归档。
 
+## 28. Sprint 25 记录（v0.45.0，2026-12-31）
+
+### 28.1 诊断与单一垂直切片选型
+- **基线状态**：`master` 分支 `47cd7a7`（`v0.45.0`），工作区干净、0 个运行中后台任务；Rust 112/112、Desktop 77/77、架构与版本门禁全绿。
+- **本轮切入点**：针对 Sprint 21 加固 `verify_dynamol_run_bundle` 与 Sprint 23 补齐桌面端展示后，CLI 二进制入口 `molforge-server --verify-bundle` 仅覆盖正常包与单文件篡改、尚未覆盖缺参/零制品/畸形 SHA-256/不兼容 v2 Schema 的端到端退出码与结构化 JSON 诊断缺口，执行 **CLI `--verify-bundle` Fail-Closed 退出码与诊断契约测试补强**。
+
+### 28.2 核心实现与改动清单
+- `molforge-core/crates/molforge-server/tests/cli_smoke_v021.rs`：
+  - 新增端到端 CLI 二进制集成测试 `cli_verify_bundle_fail_closed_zero_artifact_malformed_digest_and_schema`，覆盖 4 类 fail-closed 边界：
+    1. 缺失 `<dir>` 参数（`--verify-bundle`）：返回退出码 `2` 且 stderr 输出用法提示；
+    2. 剥离 `sha256_chain` 与 `artifacts` 的零制品绕过包：返回退出码 `1`，JSON `ok: false`、`checked_files: 0`，`errors` 包含 `"no verifiable artifact"`；
+    3. `provenance.json` 注入非 64 位十六进制畸形摘要（`"deadbeef-not-64-hex"`）：返回退出码 `1`，JSON `ok: false`，`errors` 包含 `"invalid sha256"`；
+    4. `bundle.json` 伪造未来不兼容版本（`"dynamol.run_bundle.v2"`）：返回退出码 `1`，JSON `ok: false`，`errors` 包含 `"unexpected bundle.json schema"`。
+  - Rust 全量测试 `112 → 113`，生产代码零 `.unwrap()` / `.expect()` / `panic!`。
+- `CHANGELOG.md`：在 `v0.45.0` → `### Security & Provenance Verification` 补充 CLI `--verify-bundle` 契约回归条目（严格锁定 `v0.45.0`）。
+
+### 28.3 8 项独立门禁实测结果
+1. `python scripts/ci/verify_architecture_gates.py`：PASS（0 violations）
+2. `python scripts/ci/sync_versions.py --check`：PASS（5 份清单 == `0.45.0`，strict `v0.x`）
+3. `cargo test --workspace --jobs 2`：PASS（`113/113` passed）
+4. `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：PASS（0 warnings / 0 errors）
+5. `desktop: npm run typecheck`：PASS（exit 0）
+6. `desktop: npm run lint`：PASS（exit 0）
+7. `desktop: npm test`：PASS（`9/9` files，`77/77` passed，0 `act(...)` warnings）
+8. `desktop: npm run build`：PASS（`3.40s`，主入口 `dist/assets/index-BFN4FpHT.js` `76.50 kB` / gzip `23.35 kB`；`AiCopilotLayer` `38.75 kB` / gzip `11.26 kB`）
+
+### 28.4 下一轮（Sprint 26）候选切片
+1. **Code Mode 多行参数表单一键清空按钮与二进制文件扩展名（`.png` / `.zip` / `.exe` / `.pdf`）拖拽拦截提示**：进一步提升多行载荷表单的容错与清理效率。
+2. **OPV Bundle 核验面板一键复制诊断报告（Markdown/JSON）**：方便 HPC 排障直接复制核验摘要用于工单或归档。
+3. **Code Mode 历史记录关键字过滤与状态筛选（All / OK / Failed）**：提升长会话脚本复用效率。
+
 
 
 
