@@ -29,7 +29,7 @@ Options:
   -v, --version   Show version
   --status        Show detected desktop/server binary paths & cache dir
   --server        Launch headless Rust molforge-server (:18765), auto-downloading if missing
-  --mcp           Launch native stdio JSON-RPC 2.0 MCP Server (8 OPV/molecular tools)
+  --mcp           Launch native stdio JSON-RPC 2.0 MCP Server (16 OPV/molecular tools)
   --download      Pre-download and SHA-256 verify molforge-server into local cache
   -h, --help      Show help
 
