@@ -442,5 +442,46 @@
 2. **Electron E2E 自动化门禁实跑**：在桌面端实跑 `run-electron-e2e.mjs`，回归参数化表单、历史持久化与表面遥测 HUD。
 3. **WebGPU 表面提取性能基准**：对 `>1.5M` 网格的 `stride=1` vs `stride=2` 耗时与显存建立确定性对比，指导默认阈值调优。
 
+---
+
+## 13. Sprint 10 记录（v0.33.0 → v0.34.0）
+
+### 13.1 诊断（Sprint 起点问题清单）
+
+1. **多分子 `.sdf` 仅读取首条记录**：科研中常见的 PubChem/ZINC/OPV 候选库常以单个 `$$$$` 分隔的多记录 `.sdf` 文件存在，`--screen` 此前直接调用 `open_by_extension` 仅解析首条记录，静默丢弃后续分子。
+2. **批筛仅支持单线程顺序执行**：面对百/千级候选分子库与 `--script` Rhai 过滤时无法利用多核 CPU，同时又必须保证并发执行后 JSON/CSV 行序与单线程 100% 一致。
+
+### 13.2 变更
+
+1. **`molforge-core/crates/molforge-core/src/io.rs`**：新增零 panic 纯函数 `split_sdf_records`（兼容 LF/CRLF 并过滤末尾空白块）与 `parse_sdf_records`（逐条独立解析，单条坏记录不中断后续分子）。
+2. **`molforge-core/crates/molforge-server/src/cli.rs` + `main.rs`**：新增 `expand_screen_work_items` 与 `screen_single_item`，对多记录 `.sdf` 自动展开为 `file#1`、`file#2`… 并在报告中暴露 `sdf_records_expanded` 与 `jobs`；新增 `--jobs <N>` / `-j <N>`（`1..=16`），采用零额外依赖的 `std::thread::scope` + `AtomicUsize` 无锁分片并在汇总阶段按原索引排序，确保并发输出顺序 100% 确定性；同步更新 `--help` 文案。
+3. **核心与 CLI 端到端回归测试**：`security_malformed_inputs.rs` 新增 1 项多记录含坏条目 SDF 隔离测试（7 → 8），`cli_smoke_v021.rs` 新增 2 项端到端测试（9 → 11），覆盖多记录 `.sdf` 展开/坏记录隔离/`--strict` 以及 `--jobs 4` vs `--jobs 1` 确定性等价（Rust 全量测试 103 → 106）。
+4. **版本与文档同步**：5 份清单 + 锁文件同步至 `0.34.0`（严格 `v0.x`），更新 `CHANGELOG.md`、`README.md`、`README_ZH.md`。
+
+### 13.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.34.0）** |
+| Rust 全量测试 | `cargo test --workspace --jobs 2` | **全绿（106/106 passed，含 3 项 SDF/并发新测试）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **55/55 通过（7 test files）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 475.78 kB / gzip 131.65 kB（无 >500 kB 告警）** |
+
+### 13.4 学到的工程模式
+
+1. **零依赖确定性并发模型**：使用 `std::thread::scope` + `AtomicUsize` 抢占索引，每个工作线程仅写本地 `Vec<(usize, Outcome)>` 并在 `join` 后按 `idx` 排序，既无锁竞争、零 `unwrap`/`expect`，又保证并发与单线程输出逐字节一致。
+2. **多记录文件展开保持单记录向后兼容**：仅当 `split_sdf_records(&text).len() > 1` 时追加 `#1`/`#2` 后缀，单记录或畸形 `.sdf` 继续保留原文件名，避免破坏既有脚本与测试契约。
+
+### 13.5 下一阶段候选里程碑（v0.35.0 高杠杆项）
+
+1. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs` 并在真机路径回归参数化表单、历史持久化与表面遥测 HUD。
+2. **WebGPU 等值面 `stride=1` vs `stride=2` 确定性性能与显存基准**：为 `>1.5M` 网格的自适应步长阈值提供量化实测依据。
+3. **`molforge-server` HTTP `/api/ai/eval` 与 MCP `molforge_eval` 批量分子脚本工作流强化**：补齐批量筛选摘要与多记录 SDF 导入支持。
+
+
 
 

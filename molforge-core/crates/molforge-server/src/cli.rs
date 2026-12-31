@@ -4,15 +4,16 @@
 //! - `--inspect <file>`
 //! - `--convert <in_file> <out_file>`
 //! - `--verify-bundle <dir>`
-//! - `--screen <dir> [--out <report.json|report.csv>] [--script <rhai>] [--recursive] [--strict] [--max-ops <N>]`
+//! - `--screen <dir> [--out <report.json|report.csv>] [--script <rhai>] [--recursive] [--strict] [--jobs <N>] [--max-ops <N>]`
 //! - `--bench [--iters <N>]`
 
 use crate::eval_vm;
 use molforge_core::cdxml::{write_cdxml, CdxmlExportOptions};
 use molforge_core::chemistry::validate_chemistry;
 use molforge_core::io::{
-    export_mforge_bytes, infer_bonds_spatial, open_by_extension, write_gjf, write_mol2,
-    write_mol_v2000, write_orca_inp, write_pdb, write_poscar, write_xtb_input, write_xyz,
+    export_mforge_bytes, infer_bonds_spatial, open_by_extension, parse_mol_v2000,
+    split_sdf_records, write_gjf, write_mol2, write_mol_v2000, write_orca_inp, write_pdb,
+    write_poscar, write_xtb_input, write_xyz,
 };
 use molforge_core::linter::lint_molecule;
 use molforge_core::model::Molecule;
@@ -241,10 +242,150 @@ fn render_screen_csv(rows: &[serde_json::Value]) -> String {
     csv
 }
 
+enum ScreenWorkSource {
+    File(std::path::PathBuf),
+    SdfRecord { chunk: String, fallback_name: String },
+}
+
+struct ScreenWorkItem {
+    label: String,
+    source: ScreenWorkSource,
+}
+
+enum ScreenOutcomeKind {
+    Passed,
+    ParseFailed,
+    EvalFailed,
+}
+
+struct ScreenRowOutcome {
+    kind: ScreenOutcomeKind,
+    row: serde_json::Value,
+}
+
+fn expand_screen_work_items(entries: &[ScreenEntry]) -> (Vec<ScreenWorkItem>, usize) {
+    let mut items: Vec<ScreenWorkItem> = Vec::with_capacity(entries.len());
+    let mut sdf_records_expanded = 0usize;
+
+    for entry in entries {
+        let is_sdf = entry
+            .path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("sdf"))
+            .unwrap_or(false);
+        if is_sdf {
+            if let Ok(text) = fs::read_to_string(&entry.path) {
+                let records = split_sdf_records(&text);
+                if records.len() > 1 {
+                    sdf_records_expanded += records.len();
+                    for (idx, chunk) in records.into_iter().enumerate() {
+                        let label = format!("{}#{}", entry.rel_name, idx + 1);
+                        let header_title = chunk.lines().next().map(str::trim).unwrap_or("");
+                        let fallback_name = if !header_title.is_empty() {
+                            header_title.to_string()
+                        } else {
+                            label.clone()
+                        };
+                        items.push(ScreenWorkItem {
+                            label,
+                            source: ScreenWorkSource::SdfRecord {
+                                chunk: chunk.to_string(),
+                                fallback_name,
+                            },
+                        });
+                    }
+                    continue;
+                }
+            }
+        }
+        items.push(ScreenWorkItem {
+            label: entry.rel_name.clone(),
+            source: ScreenWorkSource::File(entry.path.clone()),
+        });
+    }
+
+    (items, sdf_records_expanded)
+}
+
+fn screen_single_item(
+    item: &ScreenWorkItem,
+    eval_script: Option<&str>,
+    max_ops: u64,
+) -> ScreenRowOutcome {
+    let loaded = match &item.source {
+        ScreenWorkSource::File(path) => {
+            let p_str = path.to_string_lossy().to_string();
+            load_molecule_from_path(&p_str)
+        }
+        ScreenWorkSource::SdfRecord {
+            chunk,
+            fallback_name,
+        } => parse_mol_v2000(chunk, fallback_name)
+            .map_err(|e| format!("failed to parse '{}': {e}", item.label)),
+    };
+
+    match loaded {
+        Ok(mut mol) => {
+            let (adj, edges) = build_covalent_graph(&mol);
+            let rings = perceive_rings(&adj, &edges).len();
+            let (charge, mult, _) = resolve_spin_state(&mol);
+            let val = validate_chemistry(&mol);
+            let lint = lint_molecule(&mol, &[]);
+            let (kind, row_ok, stage, eval_val, err_msg) = match eval_script {
+                Some(sc) => match eval_vm::eval_mol_script(sc, &mut mol, Some(max_ops)) {
+                    Ok(o) => (ScreenOutcomeKind::Passed, true, "ok", Some(o.value), None),
+                    Err(d) => {
+                        let msg = format!("[{}] {}", d.code, d.message);
+                        (
+                            ScreenOutcomeKind::EvalFailed,
+                            false,
+                            "eval",
+                            Some(d.to_json()),
+                            Some(msg),
+                        )
+                    }
+                },
+                None => (ScreenOutcomeKind::Passed, true, "ok", None, None),
+            };
+            ScreenRowOutcome {
+                kind,
+                row: json!({
+                    "file": item.label,
+                    "ok": row_ok,
+                    "stage": stage,
+                    "name": mol.name,
+                    "formula": formula(&mol),
+                    "molecular_weight": (molecular_weight(&mol) * 1000.0).round() / 1000.0,
+                    "atom_count": mol.atoms.len(),
+                    "bond_count": mol.bonds.len(),
+                    "ring_count": rings,
+                    "geometry_shape": analyze_geometry_shape(&mol),
+                    "charge": charge,
+                    "multiplicity": mult,
+                    "chemistry_valid": val.valid,
+                    "lint_issues": lint.issues.len(),
+                    "eval": eval_val,
+                    "error": err_msg
+                }),
+            }
+        }
+        Err(err) => ScreenRowOutcome {
+            kind: ScreenOutcomeKind::ParseFailed,
+            row: json!({
+                "file": item.label,
+                "ok": false,
+                "stage": "parse",
+                "error": err
+            }),
+        },
+    }
+}
+
 fn run_screen_cli(args: &[String]) -> i32 {
     let Some(dir_arg) = args.get(1) else {
         eprintln!(
-            "usage: molforge-server --screen <dir> [--out <report.json|report.csv>] [--script <rhai>] [--recursive] [--strict] [--max-ops <N>]"
+            "usage: molforge-server --screen <dir> [--out <report.json|report.csv>] [--script <rhai>] [--recursive] [--strict] [--jobs <N>] [--max-ops <N>]"
         );
         return 2;
     };
@@ -252,6 +393,7 @@ fn run_screen_cli(args: &[String]) -> i32 {
     let mut eval_script: Option<String> = None;
     let mut recursive = false;
     let mut strict = false;
+    let mut jobs: usize = 1;
     let mut max_ops: u64 = 200_000;
     let mut i = 2;
     while i < args.len() {
@@ -277,6 +419,27 @@ fn run_screen_cli(args: &[String]) -> i32 {
                     return 2;
                 };
                 eval_script = Some(s.clone());
+                i += 2;
+                continue;
+            }
+            "--jobs" | "-j" => {
+                let Some(raw) = args.get(i + 1) else {
+                    print_json(&json!({
+                        "ok": false,
+                        "error": "missing value for --jobs"
+                    }));
+                    return 2;
+                };
+                match raw.parse::<usize>() {
+                    Ok(v) if v >= 1 => jobs = v.clamp(1, 16),
+                    _ => {
+                        print_json(&json!({
+                            "ok": false,
+                            "error": format!("invalid positive integer for --jobs: '{raw}'")
+                        }));
+                        return 2;
+                    }
+                }
                 i += 2;
                 continue;
             }
@@ -331,69 +494,62 @@ fn run_screen_cli(args: &[String]) -> i32 {
         }
     };
 
-    let mut rows: Vec<serde_json::Value> = Vec::with_capacity(entries.len());
+    let (work_items, sdf_records_expanded) = expand_screen_work_items(&entries);
+    let script_ref = eval_script.as_deref();
+
+    let outcomes: Vec<ScreenRowOutcome> = if jobs <= 1 || work_items.len() <= 1 {
+        work_items
+            .iter()
+            .map(|item| screen_single_item(item, script_ref, max_ops))
+            .collect()
+    } else {
+        let next_idx = std::sync::atomic::AtomicUsize::new(0);
+        let worker_count = jobs.min(work_items.len());
+        let mut indexed: Vec<(usize, ScreenRowOutcome)> = Vec::with_capacity(work_items.len());
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
+                handles.push(scope.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = work_items.get(idx) else {
+                            break;
+                        };
+                        local.push((idx, screen_single_item(item, script_ref, max_ops)));
+                    }
+                    local
+                }));
+            }
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    indexed.extend(part);
+                }
+            }
+        });
+        indexed.sort_by_key(|(idx, _)| *idx);
+        indexed.into_iter().map(|(_, o)| o).collect()
+    };
+
+    let mut rows: Vec<serde_json::Value> = Vec::with_capacity(outcomes.len());
     let mut passed = 0usize;
     let mut failed = 0usize;
     let mut parse_failed = 0usize;
     let mut eval_failed = 0usize;
 
-    for entry in &entries {
-        let p_str = entry.path.to_string_lossy().to_string();
-        match load_molecule_from_path(&p_str) {
-            Ok(mut mol) => {
-                let (adj, edges) = build_covalent_graph(&mol);
-                let rings = perceive_rings(&adj, &edges).len();
-                let (charge, mult, _) = resolve_spin_state(&mol);
-                let val = validate_chemistry(&mol);
-                let lint = lint_molecule(&mol, &[]);
-                let (row_ok, stage, eval_val, err_msg) = match eval_script.as_deref() {
-                    Some(sc) => match eval_vm::eval_mol_script(sc, &mut mol, Some(max_ops)) {
-                        Ok(o) => {
-                            passed += 1;
-                            (true, "ok", Some(o.value), None)
-                        }
-                        Err(d) => {
-                            eval_failed += 1;
-                            failed += 1;
-                            let msg = format!("[{}] {}", d.code, d.message);
-                            (false, "eval", Some(d.to_json()), Some(msg))
-                        }
-                    },
-                    None => {
-                        passed += 1;
-                        (true, "ok", None, None)
-                    }
-                };
-                rows.push(json!({
-                    "file": entry.rel_name,
-                    "ok": row_ok,
-                    "stage": stage,
-                    "name": mol.name,
-                    "formula": formula(&mol),
-                    "molecular_weight": (molecular_weight(&mol) * 1000.0).round() / 1000.0,
-                    "atom_count": mol.atoms.len(),
-                    "bond_count": mol.bonds.len(),
-                    "ring_count": rings,
-                    "geometry_shape": analyze_geometry_shape(&mol),
-                    "charge": charge,
-                    "multiplicity": mult,
-                    "chemistry_valid": val.valid,
-                    "lint_issues": lint.issues.len(),
-                    "eval": eval_val,
-                    "error": err_msg
-                }));
-            }
-            Err(err) => {
+    for outcome in outcomes {
+        match outcome.kind {
+            ScreenOutcomeKind::Passed => passed += 1,
+            ScreenOutcomeKind::ParseFailed => {
                 parse_failed += 1;
                 failed += 1;
-                rows.push(json!({
-                    "file": entry.rel_name,
-                    "ok": false,
-                    "stage": "parse",
-                    "error": err
-                }));
+            }
+            ScreenOutcomeKind::EvalFailed => {
+                eval_failed += 1;
+                failed += 1;
             }
         }
+        rows.push(outcome.row);
     }
 
     let elapsed_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0;
@@ -409,6 +565,8 @@ fn run_screen_cli(args: &[String]) -> i32 {
         "directory": dir_arg,
         "recursive": recursive,
         "strict": strict,
+        "jobs": jobs,
+        "sdf_records_expanded": sdf_records_expanded,
         "total": rows.len(),
         "passed": passed,
         "failed": failed,
@@ -444,6 +602,8 @@ fn run_screen_cli(args: &[String]) -> i32 {
             "format": if is_csv { "csv" } else { "json" },
             "recursive": recursive,
             "strict": strict,
+            "jobs": jobs,
+            "sdf_records_expanded": sdf_records_expanded,
             "total": report["total"],
             "passed": passed,
             "failed": failed,

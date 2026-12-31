@@ -347,6 +347,51 @@ pub fn parse_mol_v2000(text: &str, name: &str) -> Result<Molecule> {
     Ok(mol)
 }
 
+/// Split an MDL SDfile (`.sdf`) payload on `$$$$` record delimiters, omitting trailing
+/// whitespace-only blocks. Single-record payloads without `$$$$` return a 1-element slice.
+pub fn split_sdf_records(text: &str) -> Vec<&str> {
+    let mut records: Vec<&str> = Vec::new();
+    let mut start = 0usize;
+    let mut offset = 0usize;
+    for segment in text.split_inclusive('\n') {
+        let line_trimmed = segment.trim_end_matches(&['\r', '\n'][..]).trim();
+        if line_trimmed == "$$$$" {
+            let chunk = &text[start..offset];
+            if !chunk.trim().is_empty() {
+                records.push(chunk);
+            }
+            start = offset + segment.len();
+        }
+        offset += segment.len();
+    }
+    if start < text.len() {
+        let tail = &text[start..];
+        let tail_trimmed = tail.trim();
+        if !tail_trimmed.is_empty() && tail_trimmed != "$$$$" {
+            records.push(tail);
+        }
+    }
+    records
+}
+
+/// Parse every `$$$$`-delimited record in an `.sdf` payload independently so one
+/// malformed entry never aborts subsequent molecules.
+pub fn parse_sdf_records(text: &str, base_name: &str) -> Vec<Result<Molecule>> {
+    split_sdf_records(text)
+        .into_iter()
+        .enumerate()
+        .map(|(idx, chunk)| {
+            let header_title = chunk.lines().next().map(str::trim).unwrap_or("");
+            let rec_name = if !header_title.is_empty() {
+                header_title.to_string()
+            } else {
+                format!("{base_name}#{}", idx + 1)
+            };
+            parse_mol_v2000(chunk, &rec_name)
+        })
+        .collect()
+}
+
 pub fn write_mol_v2000(mol: &Molecule) -> String {
     let mut out = String::new();
     out.push_str(&format!("{}\n  MolForge-Rust\n\n", mol.name));

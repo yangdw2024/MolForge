@@ -2,6 +2,12 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.34.0 (2026-12-30)
+
+- **多分子 `.sdf`（`$$$$` 分隔）拆分与逐条解析 (`molforge-core/src/io.rs`)**: 新增零 panic 纯函数 `split_sdf_records`（支持 LF/CRLF 并跳过末尾空白块）与 `parse_sdf_records`（按记录独立解析，单条畸形记录不会中断同文件其余分子）。
+- **`--screen` 多记录 `.sdf` 自动展开与确定性并发扫描 (`molforge-server/src/cli.rs` + `main.rs`)**: 扫描到多分子 `.sdf` 时自动展开为 `file#1`、`file#2`… 逐条筛选并统计 `sdf_records_expanded`；新增 `--jobs <N>` / `-j <N>`（`1..=16`，基于标准库 `std::thread::scope` 无锁分片并在汇总时按原索引排序，保证多线程与单线程输出顺序 100% 一致）。
+- **核心与 CLI 端到端回归测试**: `security_malformed_inputs.rs` 新增多记录含坏条目 SDF 隔离测试，`cli_smoke_v021.rs` 新增多记录 SDF 展开/`--strict` 与 `--jobs 4` vs `--jobs 1` 确定性等价测试（Rust 全量测试 103 → 106）。
+
 ## v0.33.0 (2026-12-30)
 
 - **斜交（三斜）`.cub` 解析器安全加固与三线性上边界精度修复 (`desktop/src/engine/cubeIsosurface.ts`)**: `parseGaussianCube` 新增 `MAX_CUBE_VOXELS`（`64,000,000`）与 `MAX_CUBE_ATOMS`（`100,000`）防 OOM 上限，对原点、轴向量、格点数与原子行做有限性校验，fail-closed 拒绝含 `NaN`/非法体素值及多轨道打包（`N_MO > 1`）的畸形 `.cub`（不再静默丢弃并错位后续体素），并支持跨行 DSET_IDS MO 头；`sampleCubeTrilinear` 消除 `nx - 1.0001` 导致的格点上边界 `1e-4` 偏差并拦截非有限查询坐标。

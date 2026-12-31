@@ -10,8 +10,8 @@
 use molforge_core::cdxml::{parse_cdxml, write_cdxml, CdxmlExportOptions};
 use molforge_core::chemistry::validate_chemistry;
 use molforge_core::io::{
-    export_mforge_bytes, import_mforge_bytes, parse_mol_v2000, parse_pdb, parse_xyz,
-    write_mol_v2000,
+    export_mforge_bytes, import_mforge_bytes, parse_mol_v2000, parse_pdb, parse_sdf_records,
+    parse_xyz, split_sdf_records, write_mol_v2000,
 };
 use molforge_core::layout2d::declash_aliphatic_only_2d;
 use molforge_core::linter::lint_molecule;
@@ -171,4 +171,33 @@ fn parse_pdb_malformed_never_panics() {
     for case in cases {
         let _ = parse_pdb(case, "fallback");
     }
+}
+
+#[test]
+fn parse_sdf_multi_record_and_corrupt_middle_record_isolated() {
+    let mut m1 = Molecule::new("methane");
+    m1.push_atom(6, [0.0, 0.0, 0.0], [0.0, 0.0]);
+    let mut m2 = Molecule::new("water");
+    m2.push_atom(8, [0.0, 0.0, 0.0], [0.0, 0.0]);
+    m2.push_atom(1, [0.96, 0.0, 0.0], [0.96, 0.0]);
+
+    let sdf = format!(
+        "{}\r\n$$$$\r\ncorrupt_record\r\n\r\n\r\n$$$$\r\n{}\r\n$$$$\r\n",
+        write_mol_v2000(&m1),
+        write_mol_v2000(&m2)
+    );
+    let chunks = split_sdf_records(&sdf);
+    assert_eq!(chunks.len(), 3);
+
+    let parsed = parse_sdf_records(&sdf, "lib");
+    assert_eq!(parsed.len(), 3);
+    assert!(parsed[0].is_ok());
+    assert!(parsed[1].is_err());
+    assert!(parsed[2].is_ok());
+    assert_eq!(parsed[0].as_ref().map(|m| m.atoms.len()).unwrap_or(0), 1);
+    assert_eq!(parsed[2].as_ref().map(|m| m.atoms.len()).unwrap_or(0), 2);
+
+    // Empty / delimiter-only SDF never panics
+    assert!(split_sdf_records("").is_empty());
+    assert!(split_sdf_records("$$$$\n$$$$\n").is_empty());
 }

@@ -439,3 +439,121 @@ fn cli_screen_recursive_nested_directories_sorted() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn cli_screen_multi_record_sdf_expands_and_isolates_corrupt_record() {
+    let tmp = std::env::temp_dir().join(format!(
+        "molforge_screen_sdf_v034_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir tmp");
+
+    let mut mol_blocks: Vec<String> = Vec::new();
+    for preset in ["benzene", "caffeine"] {
+        let out = Command::new(bin())
+            .args(["--eval", &format!(r#"load_preset("{preset}"); export_mol()"#)])
+            .output()
+            .expect("export mol");
+        assert!(out.status.success());
+        let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+        mol_blocks.push(v["value"].as_str().expect("mol").to_string());
+    }
+
+    let multi_sdf = format!(
+        "{}\n$$$$\ncorrupt_middle_entry\n\n\n$$$$\n{}\n$$$$\n",
+        mol_blocks[0], mol_blocks[1]
+    );
+    fs::write(tmp.join("library.sdf"), multi_sdf).expect("write multi sdf");
+
+    let out = Command::new(bin())
+        .args(["--screen", tmp.to_str().expect("dir")])
+        .output()
+        .expect("run --screen multi sdf");
+    assert!(out.status.success());
+    let j: Value = serde_json::from_slice(&out.stdout).expect("screen json");
+    assert_eq!(j["ok"], true);
+    assert_eq!(j["total"], 3);
+    assert_eq!(j["passed"], 2);
+    assert_eq!(j["failed"], 1);
+    assert_eq!(j["parse_failed"], 1);
+    assert_eq!(j["eval_failed"], 0);
+    assert_eq!(j["sdf_records_expanded"], 3);
+    assert_eq!(j["rows"][0]["file"], "library.sdf#1");
+    assert_eq!(j["rows"][0]["formula"], "C6H6");
+    assert_eq!(j["rows"][1]["file"], "library.sdf#2");
+    assert_eq!(j["rows"][1]["stage"], "parse");
+    assert_eq!(j["rows"][2]["file"], "library.sdf#3");
+    assert_eq!(j["rows"][2]["formula"], "C8H10N4O2");
+
+    // --strict fails because middle SDF record failed to parse
+    let strict = Command::new(bin())
+        .args(["--screen", tmp.to_str().expect("dir"), "--strict"])
+        .output()
+        .expect("run --screen --strict");
+    assert!(!strict.status.success());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_screen_parallel_jobs_matches_sequential_deterministically() {
+    let tmp = std::env::temp_dir().join(format!(
+        "molforge_screen_jobs_v034_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("mkdir tmp");
+
+    let mut mol_blocks: Vec<String> = Vec::new();
+    for preset in ["benzene", "caffeine"] {
+        let out = Command::new(bin())
+            .args(["--eval", &format!(r#"load_preset("{preset}"); export_mol()"#)])
+            .output()
+            .expect("export mol");
+        let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+        mol_blocks.push(v["value"].as_str().expect("mol").to_string());
+    }
+    let multi_sdf = format!(
+        "{}\n$$$$\n{}\n$$$$\n{}\n$$$$\n{}\n$$$$\n",
+        mol_blocks[0], mol_blocks[1], mol_blocks[0], mol_blocks[1]
+    );
+    fs::write(tmp.join("01_batch.sdf"), multi_sdf).expect("write sdf");
+
+    let seq = Command::new(bin())
+        .args([
+            "--screen",
+            tmp.to_str().expect("dir"),
+            "--script",
+            "atom_count()",
+            "--jobs",
+            "1",
+            "--strict",
+        ])
+        .output()
+        .expect("run --jobs 1");
+    assert!(seq.status.success());
+    let seq_json: Value = serde_json::from_slice(&seq.stdout).expect("seq json");
+
+    let par = Command::new(bin())
+        .args([
+            "--screen",
+            tmp.to_str().expect("dir"),
+            "--script",
+            "atom_count()",
+            "--jobs",
+            "4",
+            "--strict",
+        ])
+        .output()
+        .expect("run --jobs 4");
+    assert!(par.status.success());
+    let par_json: Value = serde_json::from_slice(&par.stdout).expect("par json");
+
+    assert_eq!(par_json["jobs"], 4);
+    assert_eq!(par_json["total"], 4);
+    assert_eq!(par_json["passed"], 4);
+    assert_eq!(par_json["rows"], seq_json["rows"]);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
