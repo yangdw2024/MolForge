@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.33.0 (2026-12-30)
+
+- **斜交（三斜）`.cub` 解析器安全加固与三线性上边界精度修复 (`desktop/src/engine/cubeIsosurface.ts`)**: `parseGaussianCube` 新增 `MAX_CUBE_VOXELS`（`64,000,000`）与 `MAX_CUBE_ATOMS`（`100,000`）防 OOM 上限，对原点、轴向量、格点数与原子行做有限性校验，fail-closed 拒绝含 `NaN`/非法体素值及多轨道打包（`N_MO > 1`）的畸形 `.cub`（不再静默丢弃并错位后续体素），并支持跨行 DSET_IDS MO 头；`sampleCubeTrilinear` 消除 `nx - 1.0001` 导致的格点上边界 `1e-4` 偏差并拦截非有限查询坐标。
+- **三斜晶胞端到端保真回归套件 (`desktop/tests/webgpu_engine_bench.test.ts`)**: 新增 4 项确定性回归测试（前端测试 51 → 55），覆盖真实三斜 `.cub` 文本序列化与解析 + `A^{-T}` 物理空间球面法向精度（`avg |dot| > 0.99`）、三斜晶胞内部与精确上边界角点三线性 ESP 采样及 BWR 映射网格、负轴向格点数（直接 Å 约定）以及畸形头/DoS 超限/`NaN` 体素与查询的 fail-closed 拦截。
+
 ## v0.32.0 (2026-12-30)
 
 - **高通量批筛 CLI 容错、结构化诊断与严格门禁模式 (`molforge-server/src/cli.rs` + `main.rs`)**: 重构并加固 `molforge-server --screen <dir>`：新增 `--recursive` / `-r`（深度上限 16、跳过符号链接、按规范化 `/` 相对路径确定性排序）、`--strict` / `--fail-on-error`（存在解析/脚本失败或空目录时返回 `ok: false` 与退出码 `1`，面向 CI/HPC 批筛流水线）与 `--max-ops <N>`（`1,000..=5,000,000` Rhai 步数预算）；严格隔离解析失败与 `--script` 运行期失败（输出 `parse_failed` / `eval_failed` / `skipped` / `elapsed_ms` 与逐条 `stage: "ok" | "parse" | "eval"`，不再把失败脚本误计入 `passed`）；升级 RFC-4180 CSV 导出（正确转义 `\r`、补充 `stage` 与 `eval` 列）。

@@ -402,4 +402,45 @@
 2. **`--screen` 多记录 `.sdf`（`$$$$` 分隔）拆分与并行化**：支持单个多分子 `.sdf` 文件自动展开为逐条记录筛选，并引入可控并发度加速千级分子库扫描。
 3. **Electron E2E 自动化门禁实跑**：补齐参数化表单、历史持久化与表面遥测 HUD 的端到端真机回归。
 
+---
+
+## 12. Sprint 9 记录（v0.32.0 → v0.33.0）
+
+### 12.1 诊断（Sprint 起点问题清单）
+
+1. **`.cub` 解析器缺少 DoS 上限、有限性校验与非法体素拦截**：`parseGaussianCube` 未校验格点总数上限与原点/轴向量有限性，且在遇到 `NaN`/非法体素 token 时静默跳过导致后续所有体素索引错位；多轨道打包（`N_MO > 1`）与跨行 DSET_IDS MO 头也未显式拦截或处理。
+2. **`sampleCubeTrilinear` 存在上边界 `1e-4` 偏差与非有限查询泄漏**：原 `Math.min(nx - 1.0001, fi)` 在格点精确上表面引入 `0.0001` 体素偏移，且未拦截 `NaN`/`Infinity` 坐标查询。
+3. **缺少真实三斜（斜交）`.cub` 文本端到端回归**：此前 `A^{-T}` 仅覆盖程序构造的正交各向异性网格，未验证「三斜 `.cub` 文本序列化 → 解析 → 三线性 ESP 采样 → `A^{-T}` 物理法向」全链路。
+
+### 12.2 变更
+
+1. **`desktop/src/engine/cubeIsosurface.ts`**：新增 `MAX_CUBE_VOXELS`（`64,000,000`）与 `MAX_CUBE_ATOMS`（`100,000`）防 OOM 守卫；对原点、轴向量、格点数与原子行做严格有限性检查；fail-closed 拒绝含 `NaN`/非法体素值及多轨道打包（`N_MO > 1`）文件并支持跨行 DSET_IDS MO 头；修复 `sampleCubeTrilinear` 上边界钳制（精确命中 `nx - 1` 无 `1e-4` 偏移）并拦截非有限查询坐标。
+2. **`desktop/tests/webgpu_engine_bench.test.ts`**：新增 4 项确定性回归测试（前端测试 51 → 55），覆盖三斜 `.cub`（含 MO 头）解析与 `A^{-T}` 球面物理法向（`avg |dot| > 0.99`）、三斜晶胞内部及精确上边界角点三线性 ESP 采样与 `buildEspSurfaceMesh` BWR 映射、负轴向格点数（直接 Å 约定）以及畸形头/DoS 超限/`NaN` 体素与查询的 fail-closed 防护。
+3. **版本与文档同步**：5 份清单 + 锁文件统一至 `0.33.0`（严格 `v0.x`），更新 `CHANGELOG.md`、`README.md`、`README_ZH.md`。
+
+### 12.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.33.0）** |
+| Rust 全量测试 | `cargo test --workspace --jobs 2` | **全绿（103/103 passed）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **55/55 通过（7 test files，含 4 项三斜 `.cub` 新测试）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 475.78 kB / gzip 131.65 kB（无 >500 kB 告警）** |
+
+### 12.4 学到的工程模式
+
+1. **体素解析必须 fail-closed 禁止静默跳过**：一旦允许静默忽略非法 token，整个三维张量都会发生 1-element 错位而毫无报错，科学可视化中这类「静默错误」比显式报错危害更大。
+2. **三线性上边界用 `i0 = Math.min(n - 2, Math.floor(f))` 替代 `n - 1.0001`**：既避免越界索引，又保证精确上表面 `t = 1.0` 零偏差采样。
+
+### 12.5 下一阶段候选里程碑（v0.34.0 高杠杆项）
+
+1. **`--screen` 多分子 `.sdf`（`$$$$` 分隔）自动拆分与可控并发扫描**：在 `molforge-server/src/cli.rs` 支持单个多记录 `.sdf` 展开为逐条记录筛选（`file#rec_idx`），并引入可控线程并发加速大分子库批筛。
+2. **Electron E2E 自动化门禁实跑**：在桌面端实跑 `run-electron-e2e.mjs`，回归参数化表单、历史持久化与表面遥测 HUD。
+3. **WebGPU 表面提取性能基准**：对 `>1.5M` 网格的 `stride=1` vs `stride=2` 耗时与显存建立确定性对比，指导默认阈值调优。
+
+
 

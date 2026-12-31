@@ -7,6 +7,10 @@ export const HARTREE_TO_KCAL_MOL = 627.5094740631;
 /** Voxel-count ceiling above which isosurface extraction halves its sampling stride. */
 export const ADAPTIVE_STRIDE_VOXEL_THRESHOLD = 1_500_000;
 
+/** Hard safety ceiling on parsed cube voxel count to prevent OOM on malformed headers. */
+export const MAX_CUBE_VOXELS = 64_000_000;
+const MAX_CUBE_ATOMS = 100_000;
+
 /**
  * Return the isosurface extraction stride for a grid: `2` above the adaptive
  * threshold, otherwise `1`. Non-positive or non-finite dimensions safely resolve to `1`.
@@ -65,11 +69,17 @@ export function parseGaussianCube(text: string): GaussianCubeData {
   }
   const hasMoHeader = rawNAtoms < 0;
   const nAtoms = Math.abs(rawNAtoms);
+  if (nAtoms > MAX_CUBE_ATOMS) {
+    throw new Error(`无效 .cub 原子数超出上限 (${MAX_CUBE_ATOMS}): ${nAtoms}`);
+  }
   const originAngstrom: [number, number, number] = [
     parseFloat(headerParts[1]) * BOHR_TO_ANGSTROM,
     parseFloat(headerParts[2]) * BOHR_TO_ANGSTROM,
     parseFloat(headerParts[3]) * BOHR_TO_ANGSTROM,
   ];
+  if (originAngstrom.some((v) => !Number.isFinite(v))) {
+    throw new Error("无效 .cub 原点坐标：包含非有限数值");
+  }
 
   const dims: [number, number, number] = [0, 0, 0];
   const axesAngstrom: [
@@ -84,44 +94,68 @@ export function parseGaussianCube(text: string): GaussianCubeData {
 
   for (let i = 0; i < 3; i++) {
     const p = lines[3 + i].trim().split(/\s+/);
-    const n = Math.abs(parseInt(p[0], 10));
-    dims[i] = n;
     const rawN = parseInt(p[0], 10);
+    const n = Math.abs(rawN);
+    if (!Number.isFinite(rawN) || n <= 0) {
+      throw new Error(`无效 .cub 轴向格点数 (轴 ${i}): ${p[0]}`);
+    }
+    dims[i] = n;
     // Gaussian convention: negative axis count already means Angstrom, positive means Bohr
     const scale = rawN < 0 ? 1.0 : BOHR_TO_ANGSTROM;
-    axesAngstrom[i] = [
+    const ax: [number, number, number] = [
       parseFloat(p[1]) * scale,
       parseFloat(p[2]) * scale,
       parseFloat(p[3]) * scale,
     ];
+    if (ax.some((v) => !Number.isFinite(v))) {
+      throw new Error(`无效 .cub 轴向量 (轴 ${i})：包含非有限数值`);
+    }
+    axesAngstrom[i] = ax;
+  }
+
+  const total = dims[0] * dims[1] * dims[2];
+  if (!Number.isFinite(total) || total <= 0 || total > MAX_CUBE_VOXELS) {
+    throw new Error(`.cub 格点总数超出安全上限 (${MAX_CUBE_VOXELS}): ${total}`);
   }
 
   const atoms: GaussianCubeData["atoms"] = [];
   for (let i = 0; i < nAtoms; i++) {
     const line = lines[6 + i]?.trim();
-    if (!line) continue;
+    if (!line) {
+      throw new Error(`.cub 原子坐标行缺失 (第 ${i + 1} 个原子)`);
+    }
     const p = line.split(/\s+/);
-    atoms.push({
-      z: parseInt(p[0], 10),
-      charge: parseFloat(p[1]),
-      posAngstrom: [
-        parseFloat(p[2]) * BOHR_TO_ANGSTROM,
-        parseFloat(p[3]) * BOHR_TO_ANGSTROM,
-        parseFloat(p[4]) * BOHR_TO_ANGSTROM,
-      ],
-    });
+    const z = parseInt(p[0], 10);
+    const charge = parseFloat(p[1]);
+    const posAngstrom: [number, number, number] = [
+      parseFloat(p[2]) * BOHR_TO_ANGSTROM,
+      parseFloat(p[3]) * BOHR_TO_ANGSTROM,
+      parseFloat(p[4]) * BOHR_TO_ANGSTROM,
+    ];
+    if (!Number.isFinite(z) || !Number.isFinite(charge) || posAngstrom.some((v) => !Number.isFinite(v))) {
+      throw new Error(`无效 .cub 原子行 (第 ${i + 1} 个原子)`);
+    }
+    atoms.push({ z, charge, posAngstrom });
   }
 
   let dataStartLine = 6 + nAtoms;
   if (hasMoHeader && dataStartLine < lines.length) {
-    // Check if next line holds integer MO metadata (e.g. `1  142`)
-    const toks = lines[dataStartLine].trim().split(/\s+/);
-    if (toks.length >= 2 && toks.every((t) => /^-?\d+$/.test(t))) {
-      dataStartLine += 1;
+    // Gaussian DSET_IDS header: N_MO followed by N_MO integer orbital IDs (may wrap across lines)
+    const firstToks = lines[dataStartLine].trim().split(/\s+/);
+    if (firstToks.length >= 2 && firstToks.every((t) => /^-?\d+$/.test(t))) {
+      const nMo = parseInt(firstToks[0], 10);
+      if (nMo > 1) {
+        throw new Error(`暂不支持多轨道打包 .cub (N_MO=${nMo})，请导出单轨道 cube 文件`);
+      }
+      let remaining = 1 + Math.max(0, nMo);
+      while (dataStartLine < lines.length && remaining > 0) {
+        const toks = lines[dataStartLine].trim().split(/\s+/).filter(Boolean);
+        remaining -= toks.length;
+        dataStartLine += 1;
+      }
     }
   }
 
-  const total = dims[0] * dims[1] * dims[2];
   const values = new Float32Array(total);
   let k = 0;
   let minVal = Infinity;
@@ -133,11 +167,12 @@ export function parseGaussianCube(text: string): GaussianCubeData {
     const toks = trimmed.split(/\s+/);
     for (let t = 0; t < toks.length && k < total; t++) {
       const v = parseFloat(toks[t]);
-      if (Number.isFinite(v)) {
-        values[k++] = v;
-        if (v < minVal) minVal = v;
-        if (v > maxVal) maxVal = v;
+      if (!Number.isFinite(v)) {
+        throw new Error(`.cub 第 ${k + 1} 个体素值非法: ${toks[t]}`);
       }
+      values[k++] = v;
+      if (v < minVal) minVal = v;
+      if (v > maxVal) maxVal = v;
     }
   }
   if (k < total) {
@@ -160,6 +195,16 @@ export function parseGaussianCube(text: string): GaussianCubeData {
 /** Sample scalar value at continuous world coordinates (Angstrom) via trilinear interpolation. */
 export function sampleCubeTrilinear(cube: GaussianCubeData, x: number, y: number, z: number): number {
   const [nx, ny, nz] = cube.dims;
+  if (
+    nx <= 0 ||
+    ny <= 0 ||
+    nz <= 0 ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(z)
+  ) {
+    return 0;
+  }
   const o = cube.originAngstrom;
   const [a0, a1, a2] = cube.axesAngstrom;
 
@@ -172,7 +217,7 @@ export function sampleCubeTrilinear(cube: GaussianCubeData, x: number, y: number
   const c01 = a1[2] * a2[0] - a1[0] * a2[2];
   const c02 = a1[0] * a2[1] - a1[1] * a2[0];
   const det = a0[0] * c00 + a0[1] * c01 + a0[2] * c02;
-  if (Math.abs(det) < 1e-18) return 0;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-18) return 0;
 
   let fi = (dx * c00 + dy * c01 + dz * c02) / det;
   let fj =
@@ -186,19 +231,19 @@ export function sampleCubeTrilinear(cube: GaussianCubeData, x: number, y: number
       dz * (a0[0] * a1[1] - a0[1] * a1[0])) /
     det;
 
-  fi = Math.max(0, Math.min(nx - 1.0001, fi));
-  fj = Math.max(0, Math.min(ny - 1.0001, fj));
-  fk = Math.max(0, Math.min(nz - 1.0001, fk));
+  fi = Math.max(0, Math.min(nx - 1, fi));
+  fj = Math.max(0, Math.min(ny - 1, fj));
+  fk = Math.max(0, Math.min(nz - 1, fk));
 
-  const i0 = Math.floor(fi);
-  const j0 = Math.floor(fj);
-  const k0 = Math.floor(fk);
+  const i0 = nx > 1 ? Math.min(nx - 2, Math.floor(fi)) : 0;
+  const j0 = ny > 1 ? Math.min(ny - 2, Math.floor(fj)) : 0;
+  const k0 = nz > 1 ? Math.min(nz - 2, Math.floor(fk)) : 0;
   const i1 = Math.min(nx - 1, i0 + 1);
   const j1 = Math.min(ny - 1, j0 + 1);
   const k1 = Math.min(nz - 1, k0 + 1);
-  const tx = fi - i0;
-  const ty = fj - j0;
-  const tz = fk - k0;
+  const tx = nx > 1 ? fi - i0 : 0;
+  const ty = ny > 1 ? fj - j0 : 0;
+  const tz = nz > 1 ? fk - k0 : 0;
 
   const idx = (i: number, j: number, k: number) => (i * ny + j) * nz + k;
   const v000 = cube.values[idx(i0, j0, k0)];
