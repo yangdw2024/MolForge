@@ -1326,4 +1326,72 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
       doctorSpy.mockRestore();
     }
   });
+
+  it("supports drag-and-drop file loading with visual drop zone highlight and size guard", async () => {
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      version: "0.45.0",
+      status: "ok",
+      engines: {},
+      code_mode_catalog: CATALOG,
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => {
+        expect(
+          screen.getByText(`Code Mode (Rhai · ${CATALOG.length} Host Fns)`)
+        ).toBeTruthy();
+      });
+
+      fireEvent.click(screen.getByText("API Catalog"));
+      fireEvent.click(screen.getByLabelText("Configure import_xyz"));
+
+      const dropZone = screen.getByLabelText("Drop zone for import_xyz text");
+      const textarea = screen.getByLabelText(
+        "Parameter import_xyz text"
+      ) as HTMLTextAreaElement;
+      expect(dropZone.getAttribute("data-drag-active")).toBe("false");
+
+      // Drag over highlights drop zone and shows hint; drag leave resets it.
+      fireEvent.dragOver(dropZone, { dataTransfer: { files: [] } });
+      expect(dropZone.getAttribute("data-drag-active")).toBe("true");
+      expect(screen.getByText("Drop file to load into text")).toBeTruthy();
+
+      fireEvent.dragLeave(dropZone, { relatedTarget: null });
+      expect(dropZone.getAttribute("data-drag-active")).toBe("false");
+
+      // Dropping a valid .xyz file loads normalized content and clears drag state.
+      const xyzContent = "3\r\nwater\r\nO 0.0 0.0 0.0\r\nH 0.96 0.0 0.0\r\nH -0.24 0.93 0.0\r\n";
+      const xyzFile = new File([xyzContent], "water.xyz", { type: "text/plain" });
+      fireEvent.dragOver(dropZone, { dataTransfer: { files: [xyzFile] } });
+      expect(dropZone.getAttribute("data-drag-active")).toBe("true");
+
+      fireEvent.drop(dropZone, { dataTransfer: { files: [xyzFile] } });
+      expect(dropZone.getAttribute("data-drag-active")).toBe("false");
+      await waitFor(() => {
+        expect(textarea.value).toBe(
+          "3\nwater\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+        );
+      });
+      expect(screen.getByRole("status").textContent).toContain("Loaded water.xyz");
+
+      // Dropping an oversized file shows alert and preserves the loaded XYZ payload.
+      const hugeFile = new File(
+        ["H 0 0 0\n".repeat(Math.ceil((CODE_MODE_PARAM_FILE_MAX_BYTES + 16) / 8))],
+        "oversized.xyz",
+        { type: "text/plain" }
+      );
+      fireEvent.drop(dropZone, { dataTransfer: { files: [hugeFile] } });
+      await waitFor(() => {
+        expect(screen.getByRole("alert").textContent).toContain("512 KB");
+      });
+      expect(textarea.value).toBe(
+        "3\nwater\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+      );
+
+      unmount();
+    } finally {
+      doctorSpy.mockRestore();
+    }
+  });
 });

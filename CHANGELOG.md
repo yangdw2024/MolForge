@@ -5,6 +5,9 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Desktop Code Mode
+- **Multiline Parameter Drag & Drop File Loading (`CodeModeConsole.tsx`)**:
+  - Extracted shared `loadParamFile` pipeline and wired `onDragOver` / `onDragLeave` / `onDrop` drop zones around multiline molecular parameter fields (`screen_sdf`, `load_sdf_record`, `export_sdf_subset`, `import_xyz`, `import_mol`, `import_pdb`, `import_cdxml`), with dashed visual highlight (`data-drag-active`), inline drop hint, CRLF-to-LF normalization, and fail-closed 512 KiB size-cap validation.
+  - Added Vitest regression test covering drag-over/drag-leave highlight state, valid `.xyz` drop loading, and oversized drop rejection without clobbering existing input (`code_mode_console.test.tsx` `32 -> 33`, Desktop total `76 -> 77`).
 - **Multiline Parameter Local File Loader (`CodeModeConsole.tsx` & `codeModeCatalog.ts`)**:
   - Added a **`Load File`** action and inline status/error feedback inside multiline molecular parameter forms (`screen_sdf`, `load_sdf_record`, `export_sdf_subset`, `import_xyz`, `import_mol`, `import_pdb`, `import_cdxml`), with per-function file-extension filters (`multilineParamFileAccept`), CRLF-to-LF normalization, and fail-closed empty / 512 KiB size-cap validation (`validateMultilineParamFile`).
   - Added 2 Vitest regression tests covering extension filters, size-cap boundaries, local `.sdf` loading, and fail-closed empty/oversized rejection without clobbering existing input (Desktop tests `72 -> 74`).

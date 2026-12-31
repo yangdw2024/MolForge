@@ -924,6 +924,35 @@
 2. **Code Mode 批筛表筛选/排序偏好持久化与列显隐切换**：跨次运行保留用户筛选偏好，支持按关键指标列快速隐藏/显示。
 3. **CLI `molforge doctor --verify-bundle` 退出码与结构化 JSON 摘要测试补强**：确保命令行调用在零制品与畸形摘要场景下返回非零退出码并输出完整诊断。
 
+## 27. Sprint 24 记录（v0.45.0，2026-12-31）
+
+### 27.1 诊断与单一垂直切片选型
+- **基线状态**：`master` 分支 `d426d62`（`v0.45.0`），工作区干净、0 个运行中后台任务；Rust 112/112、Desktop 76/76、架构与版本门禁全绿。
+- **本轮切入点**：针对 Sprint 22 落地多行分子参数 `Load File` 按钮后仍需打开系统文件对话框的交互断层，补齐 **`CodeModeConsole` 多行参数表单拖拽上传（Drag & Drop）与可视化拖放区**，实现化学家直接将本地 `.sdf` / `.xyz` / `.mol` / `.pdb` / `.cdxml` 文件拖入参数框即可自动读取、规范化换行并走统一 512 KiB 安全校验。
+
+### 27.2 核心实现与改动清单
+- `desktop/src/components/common/CodeModeConsole.tsx`：
+  - 抽取统一文件加载管线 `loadParamFile(paramName, file)`，复用 `validateMultilineParamFile`（空文件与 512 KiB 上限 fail-closed 拦截）、`FileReader` 读取与 `\r\n → \n` 规范化逻辑，由 `handleParamFileChange` 与拖拽事件共享。
+  - 新增 `dragActiveParam` 状态与 `handleParamDragOver` / `handleParamDragLeave` / `handleParamDrop` 处理器（并在切换/收起 `toggleConfigure` 时复位），为所有 `isMultilineParam` 表单项外层容器挂载无障碍拖放区（`aria-label="Drop zone for <fn> <param>"`、`data-drag-active`），拖入时展示虚线高亮边框与 `"Drop file to load into <param>"` 提示，超限/空文件拖拽拒绝时保持现有文本框内容不被覆盖。
+- `desktop/tests/code_mode_console.test.tsx`：
+  - 新增组件回归测试 `supports drag-and-drop file loading with visual drop zone highlight and size guard`，覆盖 `dragOver` 高亮与提示、`dragLeave` 复位、合法 `.xyz` 拖放读取与换行规范化（`role="status"`）、以及超限文件拖放拦截（`role="alert"` 且不覆盖已有内容），单测数 `32 → 33`（Desktop 总计 `76 → 77`）。
+- `CHANGELOG.md`：在 `v0.45.0` → `### Desktop Code Mode` 补充拖拽上传条目（严格锁定 `v0.45.0`，不跨版本升号）。
+
+### 27.3 8 项独立门禁实测结果
+1. `python scripts/ci/verify_architecture_gates.py`：PASS（0 violations）
+2. `python scripts/ci/sync_versions.py --check`：PASS（5 份清单 == `0.45.0`，strict `v0.x`）
+3. `cargo test --workspace --jobs 2`：PASS（`112/112` passed）
+4. `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：PASS（0 warnings / 0 errors）
+5. `desktop: npm run typecheck`：PASS（exit 0）
+6. `desktop: npm run lint`：PASS（exit 0）
+7. `desktop: npm test`：PASS（`9/9` files，`77/77` passed，0 `act(...)` warnings）
+8. `desktop: npm run build`：PASS（`3.52s`，主入口 `dist/assets/index-BFN4FpHT.js` `76.50 kB` / gzip `23.35 kB`；`AiCopilotLayer` `38.75 kB` / gzip `11.26 kB`）
+
+### 27.4 下一轮（Sprint 25）候选切片
+1. **CLI `molforge doctor --verify-bundle` 退出码与结构化 JSON 摘要回归测试**：在 `cli_smoke_v021.rs` 中补齐零制品与畸形 SHA-256 场景的 CLI 非零退出码与 JSON 诊断断言。
+2. **Code Mode 参数表单多行载荷拖拽拒绝非文本二进制扩展名（`.png` / `.zip` / `.exe`）提示与一键清空按钮**：进一步提升大载荷操作容错与清理效率。
+3. **OPV Bundle 校验历史记录与一键复制诊断报告（Markdown/JSON）**：方便 HPC 排障直接附带核验摘要提交工单或归档。
+
 
 
 

@@ -142,6 +142,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     type: "ok" | "error";
     message: string;
   } | null>(null);
+  const [dragActiveParam, setDragActiveParam] = useState<string | null>(null);
   const [history, setHistory] = useState<CodeModeHistoryEntry[]>(() => loadPersistedHistory());
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyImportError, setHistoryImportError] = useState<string | null>(null);
@@ -306,6 +307,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
 
   const toggleConfigure = (spec: HostFunctionSpec) => {
     setParamFileStatus(null);
+    setDragActiveParam(null);
     if (configured?.name === spec.name) {
       setConfigured(null);
       return;
@@ -322,13 +324,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     setConfiguredValues((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleParamFileChange = (
-    paramName: string,
-    event: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  const loadParamFile = (paramName: string, file: File) => {
     const validationError = validateMultilineParamFile(file);
     if (validationError) {
       setParamFileStatus({ paramName, type: "error", message: validationError });
@@ -353,6 +349,50 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
       });
     };
     reader.readAsText(file);
+  };
+
+  const handleParamFileChange = (
+    paramName: string,
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    loadParamFile(paramName, file);
+  };
+
+  const handleParamDragOver = (
+    paramName: string,
+    event: React.DragEvent<HTMLDivElement>
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (dragActiveParam !== paramName) {
+      setDragActiveParam(paramName);
+    }
+  };
+
+  const handleParamDragLeave = (
+    paramName: string,
+    event: React.DragEvent<HTMLDivElement>
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDragActiveParam((prev) => (prev === paramName ? null : prev));
+    }
+  };
+
+  const handleParamDrop = (
+    paramName: string,
+    event: React.DragEvent<HTMLDivElement>
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragActiveParam(null);
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    loadParamFile(paramName, file);
   };
 
   const handleInsertCall = () => {
@@ -681,7 +721,20 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                                 className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
                               />
                             ) : isMultilineParam(fn.name, p.name) ? (
-                              <div className="min-w-0 flex-1">
+                              <div
+                                aria-label={`Drop zone for ${fn.name} ${p.name}`}
+                                data-drag-active={
+                                  dragActiveParam === p.name ? "true" : "false"
+                                }
+                                onDragOver={(e) => handleParamDragOver(p.name, e)}
+                                onDragLeave={(e) => handleParamDragLeave(p.name, e)}
+                                onDrop={(e) => handleParamDrop(p.name, e)}
+                                className={`min-w-0 flex-1 rounded transition-colors ${
+                                  dragActiveParam === p.name
+                                    ? "border border-dashed border-sky-400 bg-sky-950/30 p-1"
+                                    : ""
+                                }`}
+                              >
                                 <textarea
                                   rows={4}
                                   aria-label={`Parameter ${fn.name} ${p.name}`}
@@ -689,8 +742,12 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                                   onChange={(e) =>
                                     updateParamValue(p.name, e.target.value)
                                   }
-                                  placeholder="Paste multiline SDF / XYZ / MOL / PDB / CDXML or load a local file..."
-                                  className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
+                                  placeholder="Paste multiline SDF / XYZ / MOL / PDB / CDXML, drag & drop, or load a local file..."
+                                  className={`w-full rounded border bg-slate-950 px-1.5 py-1 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none ${
+                                    dragActiveParam === p.name
+                                      ? "border-sky-400"
+                                      : "border-slate-700"
+                                  }`}
                                 />
                                 <div className="mt-1 flex flex-wrap items-center gap-2">
                                   <label className="cursor-pointer rounded border border-slate-600/70 bg-slate-800 px-2 py-0.5 text-[10px] text-sky-200 hover:border-sky-400">
@@ -705,21 +762,27 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                                       className="sr-only"
                                     />
                                   </label>
-                                  {paramFileStatus?.paramName === p.name && (
-                                    <span
-                                      role={
-                                        paramFileStatus.type === "error"
-                                          ? "alert"
-                                          : "status"
-                                      }
-                                      className={
-                                        paramFileStatus.type === "error"
-                                          ? "text-[10px] text-rose-300"
-                                          : "text-[10px] text-emerald-300"
-                                      }
-                                    >
-                                      {paramFileStatus.message}
+                                  {dragActiveParam === p.name ? (
+                                    <span className="text-[10px] font-medium text-sky-300">
+                                      Drop file to load into {p.name}
                                     </span>
+                                  ) : (
+                                    paramFileStatus?.paramName === p.name && (
+                                      <span
+                                        role={
+                                          paramFileStatus.type === "error"
+                                            ? "alert"
+                                            : "status"
+                                        }
+                                        className={
+                                          paramFileStatus.type === "error"
+                                            ? "text-[10px] text-rose-300"
+                                            : "text-[10px] text-emerald-300"
+                                        }
+                                      >
+                                        {paramFileStatus.message}
+                                      </span>
+                                    )
                                   )}
                                 </div>
                               </div>
