@@ -102,7 +102,10 @@ def write_cargo_lock(old: str, new: str) -> None:
 def write_package_lock(old: str, new: str) -> None:
     text = PACKAGE_LOCK.read_text(encoding="utf-8")
     pattern = rf'"version"\s*:\s*"{re.escape(old)}"'
-    new_text, n = re.subn(pattern, f'"version": "{new}"', text)
+    # Only the two root entries (top-level `version` and `packages[""]`) carry
+    # the project version. A transitive dependency may coincidentally share the
+    # same SemVer (e.g. `scheduler@0.28.0`), so cap the replacement at 2.
+    new_text, n = re.subn(pattern, f'"version": "{new}"', text, count=2)
     if n != 2:
         raise ValueError(f"expected exactly 2 root version entries in {PACKAGE_LOCK}, found {n}")
     PACKAGE_LOCK.write_text(new_text, encoding="utf-8")

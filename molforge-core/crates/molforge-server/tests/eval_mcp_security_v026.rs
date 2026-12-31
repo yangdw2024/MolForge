@@ -47,6 +47,44 @@ fn host_api_catalog_has_exactly_33_unique_well_formed_functions() {
 }
 
 #[test]
+fn host_catalog_signature_is_reconstructed_from_params_and_return_type() {
+    let allowed_types: &[&str] = &["string", "int", "float", "bool"];
+    for spec in host_api_catalog() {
+        let args = spec
+            .params
+            .iter()
+            .map(|p| format!("{}: {}", p.name, p.param_type))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let reconstructed = format!("{}({}) -> {}", spec.name, args, spec.return_type);
+        assert_eq!(
+            reconstructed, spec.signature,
+            "signature mismatch for {}",
+            spec.name
+        );
+        assert!(
+            !spec.return_type.is_empty(),
+            "{} has an empty return_type",
+            spec.name
+        );
+        for p in spec.params {
+            assert!(
+                allowed_types.contains(&p.param_type),
+                "{}:{} has unsupported param_type '{}'",
+                spec.name,
+                p.name,
+                p.param_type
+            );
+            assert!(
+                !p.name.is_empty(),
+                "{} has a parameter with an empty name",
+                spec.name
+            );
+        }
+    }
+}
+
+#[test]
 fn every_catalogued_function_resolves_in_the_real_rhai_engine() {
     // Correct arity/type with dummy values: the engine must NOT report
     // `EVAL_UNKNOWN_HOST_FN`, otherwise we have an orphan doc or a missing
@@ -404,6 +442,50 @@ fn doctor_cli_outputs_the_code_mode_catalog() {
 }
 
 #[test]
+fn doctor_cli_catalog_entries_carry_params_and_return_type() {
+    let out = std::process::Command::new(bin())
+        .arg("--doctor")
+        .output()
+        .expect("run --doctor");
+    assert!(out.status.success());
+    let parsed: Value = serde_json::from_slice(&out.stdout).expect("doctor json");
+    let catalog = parsed["code_mode_catalog"].as_array().expect("catalog array");
+
+    // Every catalogue entry exposes both the structured parameter list and the
+    // return type (an empty `params` array for zero-argument functions).
+    for entry in catalog {
+        assert!(
+            entry.get("params").is_some(),
+            "{} is missing its params field",
+            entry["name"]
+        );
+        assert!(
+            entry.get("return_type").is_some(),
+            "{} is missing its return_type field",
+            entry["name"]
+        );
+        assert!(entry["return_type"].as_str().is_some_and(|s| !s.is_empty()));
+    }
+
+    // Spot-check the 5-argument Gaussian exporter: each parameter must carry a
+    // default value so the desktop form can pre-fill and generate a legal call.
+    let gjf = catalog
+        .iter()
+        .find(|e| e["name"] == "export_gjf")
+        .expect("export_gjf entry");
+    let params = gjf["params"].as_array().expect("export_gjf params");
+    assert_eq!(params.len(), 5, "export_gjf must expose exactly 5 parameters");
+    for p in params {
+        assert!(
+            p.get("default_value").is_some() && p["default_value"].is_string(),
+            "export_gjf parameter is missing a default_value: {p}"
+        );
+    }
+    assert_eq!(gjf["return_type"], "string");
+}
+
+
+#[test]
 fn mcp_stdio_rejects_invalid_json_rpc_with_parse_error() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
@@ -462,6 +544,20 @@ fn http_doctor_endpoint_returns_code_mode_catalog_and_requires_auth() {
     let parsed: Value = serde_json::from_str(body.trim()).expect("doctor json");
     assert_eq!(parsed["mcp"]["code_mode"]["host_function_count"], 33);
     assert_eq!(parsed["code_mode_catalog"].as_array().map(|a| a.len()), Some(33));
+
+    // The HTTP contract mirrors the CLI: structured params + return_type per
+    // catalogue entry, with a 5-argument export_gjf carrying defaults.
+    let catalog = parsed["code_mode_catalog"].as_array().expect("catalog array");
+    let gjf = catalog
+        .iter()
+        .find(|e| e["name"] == "export_gjf")
+        .expect("export_gjf entry");
+    assert_eq!(gjf["params"].as_array().map(|a| a.len()), Some(5));
+    assert!(gjf["params"]
+        .as_array()
+        .map(|a| a.iter().all(|p| p.get("default_value").is_some()))
+        .unwrap_or(false));
+    assert_eq!(gjf["return_type"], "string");
 
     let unauth = http_get(port, "/api/ai/doctor", None).expect("unauth response");
     assert!(unauth.contains("unauthorized"));

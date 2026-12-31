@@ -41,12 +41,21 @@ import type {
   XlsxExportStats,
 } from "../types/studio";
 
+export interface HostParamSpec {
+  name: string;
+  param_type: string;
+  default_value: string;
+}
+
 export interface HostFunctionSpec {
   name: string;
   category: string;
   signature: string;
   summary: string;
   mutates: boolean;
+  // Present only on v0.29.0+ servers; optional so older backends stay compatible.
+  params?: HostParamSpec[];
+  return_type?: string;
 }
 
 export type BundleFileStatus = "ok" | "mismatch" | "missing" | "unreadable";

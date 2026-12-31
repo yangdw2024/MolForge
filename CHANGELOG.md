@@ -2,6 +2,14 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.29.0 (2026-12-30)
+
+- **Signature-Driven Parameterized Code Mode (`molforge-server/src/eval_vm.rs`)**: Added `HostParamSpec { name, param_type, default_value }` and `params` / `return_type` fields to `HostFunctionSpec`, completing all 33 Rhai host functions so every `name(param: type, ...) -> return` signature can be reconstructed verbatim from its structured parameters. The catalogue remains the single source of truth consumed by `--doctor`, `GET /api/ai/doctor`, MCP `molforge_doctor`, and the desktop API Catalog (existing `name`/`category`/`signature`/`summary`/`mutates` fields are unchanged).
+- **Rust Contract & Invariant Tests (`molforge-server/tests/eval_mcp_security_v026.rs`)**: Added a signature-reconstruction + `param_type` / non-empty `return_type` invariant test, plus `--doctor` CLI and HTTP `/api/ai/doctor` assertions that every catalogue entry carries `params` (with `default_value`) and `return_type` (spot-checking the 5-argument `export_gjf`).
+- **Desktop Parameterized Call Form & Run History (`desktop/src/components/common/`)**: Added a zero-orphan pure-function module `codeModeCatalog.ts` (`resolveFunctionParams`, `formatRhaiLiteral`, `buildParameterizedCall`) and upgraded `CodeModeConsole.tsx` with a per-function `Configure` form (checkbox / number / text inputs pre-filled from defaults, live Rhai call preview, `Insert Call` / `Run Call`), plus a collapsible 12-entry session run history with `Load` / `Re-run` / `Clear History`.
+- **Frontend Contract & Regression Tests (`desktop/tests/`)**: Extended `code_mode_console.test.tsx` (pure-function escaping/legalization, signature-fallback parsing, parameterized form, run history) and `api_parity_contract.test.ts` (`params` / `return_type` contract coverage).
+- **Version Sync Hardening (`scripts/ci/sync_versions.py`)**: Capped `package-lock.json` root-version replacement at 2 entries so a coincidental transitive dependency version (e.g. `scheduler@0.28.0`) can no longer break a version transition.
+
 ## v0.28.0 (2026-12-30)
 
 - **Fail-Closed OPV / DynaMol Bundle SHA-256 Verifier (`molforge-core/src/opv_ecosystem.rs`)**: Added zero-panic `verify_dynamol_run_bundle(bundle_dir)` with `BundleVerificationReport` and `BundleFileCheck` (`ok` / `mismatch` / `missing` / `unreadable`), validating `dynamol.run_bundle.v1`, `provenance.v1`, `molnova.scene.v1`, and `opv.qc_couplings.v1` schemas, blocking path traversal (`..` / absolute paths escaping the bundle root), and recomputing SHA-256 digests against recorded `sha256_chain` & manifest entries.

@@ -90,6 +90,38 @@ describe("API Parity Contract Verification", () => {
     expect(apiTsContent).toContain("HostFunctionSpec");
   });
 
+  it("ensures code_mode_catalog carries structured params and return_type", () => {
+    // Rust single source of truth in eval_vm.rs exposes HostParamSpec + defaults.
+    const evalVmPath = path.resolve(
+      __dirname,
+      "../../molforge-core/crates/molforge-server/src/eval_vm.rs"
+    );
+    expect(fs.existsSync(evalVmPath)).toBe(true);
+    const evalVmSrc = fs.readFileSync(evalVmPath, "utf-8");
+    expect(evalVmSrc).toContain("HostParamSpec");
+    expect(evalVmSrc).toContain("default_value");
+    expect(evalVmSrc).toContain("return_type");
+
+    // Frontend contract types keep the same field names (optional for parity
+    // with older backends).
+    const apiTsPath = path.resolve(__dirname, "../src/services/api.ts");
+    const apiTsContent = fs.readFileSync(apiTsPath, "utf-8");
+    expect(apiTsContent).toContain("HostParamSpec");
+    expect(apiTsContent).toContain("params?: HostParamSpec[]");
+    expect(apiTsContent).toContain("return_type?: string");
+
+    // The pure-function module is wired to the console (no orphan module).
+    const catalogModule = path.resolve(
+      __dirname,
+      "../src/components/common/codeModeCatalog.ts"
+    );
+    expect(fs.existsSync(catalogModule)).toBe(true);
+    const catalogSrc = fs.readFileSync(catalogModule, "utf-8");
+    expect(catalogSrc).toContain("resolveFunctionParams");
+    expect(catalogSrc).toContain("formatRhaiLiteral");
+    expect(catalogSrc).toContain("buildParameterizedCall");
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });

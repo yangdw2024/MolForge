@@ -48,7 +48,20 @@ pub struct HostFunctionSpec {
     pub category: &'static str,
     pub signature: &'static str,
     pub summary: &'static str,
+    pub params: &'static [HostParamSpec],
+    pub return_type: &'static str,
     pub mutates: bool,
+}
+
+/// Structured, deterministic descriptor for one Rhai host-function argument.
+/// `param_type` is restricted to `string` / `int` / `float` / `bool`, and
+/// `default_value` is a safe raw literal the frontend parameter form pre-fills
+/// before generating a legal Rhai call expression.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HostParamSpec {
+    pub name: &'static str,
+    pub param_type: &'static str,
+    pub default_value: &'static str,
 }
 
 /// The complete, ordered catalogue of the 33 registered Rhai host functions.
@@ -57,39 +70,39 @@ pub struct HostFunctionSpec {
 /// `edit` (mutate in place), `geometry` (spatial analysis), `export`
 /// (format serialization) and `qc` (quantum-chemistry input generation).
 pub const HOST_API_CATALOG: &[HostFunctionSpec] = &[
-    HostFunctionSpec { name: "atom_count", category: "inspect", signature: "atom_count() -> int", summary: "Total number of atoms in the active molecule.", mutates: false },
-    HostFunctionSpec { name: "bond_count", category: "inspect", signature: "bond_count() -> int", summary: "Total number of bonds in the active molecule.", mutates: false },
-    HostFunctionSpec { name: "mol_name", category: "inspect", signature: "mol_name() -> string", summary: "Current molecule display name.", mutates: false },
-    HostFunctionSpec { name: "mol_info", category: "inspect", signature: "mol_info() -> map", summary: "Name, formula, weight, atom/bond counts and element list.", mutates: false },
-    HostFunctionSpec { name: "list_presets", category: "inspect", signature: "list_presets() -> array", summary: "List available built-in molecular preset IDs.", mutates: false },
-    HostFunctionSpec { name: "load_preset", category: "build", signature: "load_preset(id: string) -> map", summary: "Replace the active molecule with a built-in preset and return its summary.", mutates: true },
-    HostFunctionSpec { name: "formula", category: "inspect", signature: "formula() -> string", summary: "Molecular formula (Hill-like ordering).", mutates: false },
-    HostFunctionSpec { name: "molecular_weight", category: "inspect", signature: "molecular_weight() -> float", summary: "Molecular weight in g/mol.", mutates: false },
-    HostFunctionSpec { name: "geometry_shape", category: "geometry", signature: "geometry_shape() -> string", summary: "Coarse 3D geometry shape classification.", mutates: false },
-    HostFunctionSpec { name: "planarity", category: "geometry", signature: "planarity() -> map", summary: "Planarity metrics (MPP / RMSD from best-fit plane).", mutates: false },
-    HostFunctionSpec { name: "spin_state", category: "inspect", signature: "spin_state() -> map", summary: "Charge, multiplicity and spin label.", mutates: false },
-    HostFunctionSpec { name: "lint", category: "inspect", signature: "lint() -> map", summary: "Chemistry/style lint report.", mutates: false },
-    HostFunctionSpec { name: "validate_chemistry", category: "inspect", signature: "validate_chemistry() -> map", summary: "Chemical validity report (valences etc.).", mutates: false },
-    HostFunctionSpec { name: "perceive_aromaticity", category: "edit", signature: "perceive_aromaticity() -> map", summary: "Perceive aromatic rings and update the active molecule.", mutates: true },
-    HostFunctionSpec { name: "stereocenters", category: "inspect", signature: "stereocenters() -> array", summary: "List detected stereocenters.", mutates: false },
-    HostFunctionSpec { name: "check_2d_3d_sync", category: "inspect", signature: "check_2d_3d_sync() -> map", summary: "2D/3D geometry consistency report.", mutates: false },
-    HostFunctionSpec { name: "infer_bonds", category: "edit", signature: "infer_bonds() -> int", summary: "Infer bonds from 3D coordinates; returns the new bond count.", mutates: true },
-    HostFunctionSpec { name: "ring_count", category: "inspect", signature: "ring_count() -> int", summary: "Number of rings (SSSR) in the molecule.", mutates: false },
-    HostFunctionSpec { name: "torsions", category: "geometry", signature: "torsions() -> map", summary: "Torsion angles report.", mutates: false },
-    HostFunctionSpec { name: "declash_2d", category: "edit", signature: "declash_2d(max_passes: int) -> map", summary: "Run 2D declash layout and return the layout report.", mutates: true },
-    HostFunctionSpec { name: "import_xyz", category: "build", signature: "import_xyz(text: string, name: string) -> map", summary: "Import a molecule from XYZ text.", mutates: true },
-    HostFunctionSpec { name: "import_mol", category: "build", signature: "import_mol(text: string, name: string) -> map", summary: "Import a molecule from V2000 MOL/SDF text.", mutates: true },
-    HostFunctionSpec { name: "import_pdb", category: "build", signature: "import_pdb(text: string, name: string) -> map", summary: "Import a molecule from PDB text.", mutates: true },
-    HostFunctionSpec { name: "import_cdxml", category: "build", signature: "import_cdxml(xml: string, name: string) -> map", summary: "Import a molecule from CDXML text.", mutates: true },
-    HostFunctionSpec { name: "export_xyz", category: "export", signature: "export_xyz() -> string", summary: "Serialize the molecule as XYZ text.", mutates: false },
-    HostFunctionSpec { name: "export_mol", category: "export", signature: "export_mol() -> string", summary: "Serialize the molecule as V2000 MOL text.", mutates: false },
-    HostFunctionSpec { name: "export_pdb", category: "export", signature: "export_pdb() -> string", summary: "Serialize the molecule as PDB text.", mutates: false },
-    HostFunctionSpec { name: "export_mol2", category: "export", signature: "export_mol2() -> string", summary: "Serialize the molecule as MOL2 text.", mutates: false },
-    HostFunctionSpec { name: "export_poscar", category: "export", signature: "export_poscar() -> string", summary: "Serialize the molecule as POSCAR/VASP text.", mutates: false },
-    HostFunctionSpec { name: "export_cdxml", category: "export", signature: "export_cdxml() -> string", summary: "Serialize the molecule as CDXML text.", mutates: false },
-    HostFunctionSpec { name: "export_gjf", category: "qc", signature: "export_gjf(method: string, basis: string, charge: int, mult: int, optimize: bool) -> string", summary: "Generate a Gaussian input file (.gjf).", mutates: false },
-    HostFunctionSpec { name: "export_orca", category: "qc", signature: "export_orca(method: string, basis: string, charge: int, mult: int, optimize: bool) -> string", summary: "Generate an ORCA input file.", mutates: false },
-    HostFunctionSpec { name: "export_xtb", category: "qc", signature: "export_xtb(method: string, charge: int, mult: int) -> string", summary: "Generate an xTB input file.", mutates: false },
+    HostFunctionSpec { name: "atom_count", category: "inspect", signature: "atom_count() -> int", summary: "Total number of atoms in the active molecule.", params: &[], return_type: "int", mutates: false },
+    HostFunctionSpec { name: "bond_count", category: "inspect", signature: "bond_count() -> int", summary: "Total number of bonds in the active molecule.", params: &[], return_type: "int", mutates: false },
+    HostFunctionSpec { name: "mol_name", category: "inspect", signature: "mol_name() -> string", summary: "Current molecule display name.", params: &[], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "mol_info", category: "inspect", signature: "mol_info() -> map", summary: "Name, formula, weight, atom/bond counts and element list.", params: &[], return_type: "map", mutates: false },
+    HostFunctionSpec { name: "list_presets", category: "inspect", signature: "list_presets() -> array", summary: "List available built-in molecular preset IDs.", params: &[], return_type: "array", mutates: false },
+    HostFunctionSpec { name: "load_preset", category: "build", signature: "load_preset(id: string) -> map", summary: "Replace the active molecule with a built-in preset and return its summary.", params: &[HostParamSpec { name: "id", param_type: "string", default_value: "caffeine" }], return_type: "map", mutates: true },
+    HostFunctionSpec { name: "formula", category: "inspect", signature: "formula() -> string", summary: "Molecular formula (Hill-like ordering).", params: &[], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "molecular_weight", category: "inspect", signature: "molecular_weight() -> float", summary: "Molecular weight in g/mol.", params: &[], return_type: "float", mutates: false },
+    HostFunctionSpec { name: "geometry_shape", category: "geometry", signature: "geometry_shape() -> string", summary: "Coarse 3D geometry shape classification.", params: &[], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "planarity", category: "geometry", signature: "planarity() -> map", summary: "Planarity metrics (MPP / RMSD from best-fit plane).", params: &[], return_type: "map", mutates: false },
+    HostFunctionSpec { name: "spin_state", category: "inspect", signature: "spin_state() -> map", summary: "Charge, multiplicity and spin label.", params: &[], return_type: "map", mutates: false },
+    HostFunctionSpec { name: "lint", category: "inspect", signature: "lint() -> map", summary: "Chemistry/style lint report.", params: &[], return_type: "map", mutates: false },
+    HostFunctionSpec { name: "validate_chemistry", category: "inspect", signature: "validate_chemistry() -> map", summary: "Chemical validity report (valences etc.).", params: &[], return_type: "map", mutates: false },
+    HostFunctionSpec { name: "perceive_aromaticity", category: "edit", signature: "perceive_aromaticity() -> map", summary: "Perceive aromatic rings and update the active molecule.", params: &[], return_type: "map", mutates: true },
+    HostFunctionSpec { name: "stereocenters", category: "inspect", signature: "stereocenters() -> array", summary: "List detected stereocenters.", params: &[], return_type: "array", mutates: false },
+    HostFunctionSpec { name: "check_2d_3d_sync", category: "inspect", signature: "check_2d_3d_sync() -> map", summary: "2D/3D geometry consistency report.", params: &[], return_type: "map", mutates: false },
+    HostFunctionSpec { name: "infer_bonds", category: "edit", signature: "infer_bonds() -> int", summary: "Infer bonds from 3D coordinates; returns the new bond count.", params: &[], return_type: "int", mutates: true },
+    HostFunctionSpec { name: "ring_count", category: "inspect", signature: "ring_count() -> int", summary: "Number of rings (SSSR) in the molecule.", params: &[], return_type: "int", mutates: false },
+    HostFunctionSpec { name: "torsions", category: "geometry", signature: "torsions() -> map", summary: "Torsion angles report.", params: &[], return_type: "map", mutates: false },
+    HostFunctionSpec { name: "declash_2d", category: "edit", signature: "declash_2d(max_passes: int) -> map", summary: "Run 2D declash layout and return the layout report.", params: &[HostParamSpec { name: "max_passes", param_type: "int", default_value: "3" }], return_type: "map", mutates: true },
+    HostFunctionSpec { name: "import_xyz", category: "build", signature: "import_xyz(text: string, name: string) -> map", summary: "Import a molecule from XYZ text.", params: &[HostParamSpec { name: "text", param_type: "string", default_value: "" }, HostParamSpec { name: "name", param_type: "string", default_value: "Imported" }], return_type: "map", mutates: true },
+    HostFunctionSpec { name: "import_mol", category: "build", signature: "import_mol(text: string, name: string) -> map", summary: "Import a molecule from V2000 MOL/SDF text.", params: &[HostParamSpec { name: "text", param_type: "string", default_value: "" }, HostParamSpec { name: "name", param_type: "string", default_value: "Imported" }], return_type: "map", mutates: true },
+    HostFunctionSpec { name: "import_pdb", category: "build", signature: "import_pdb(text: string, name: string) -> map", summary: "Import a molecule from PDB text.", params: &[HostParamSpec { name: "text", param_type: "string", default_value: "" }, HostParamSpec { name: "name", param_type: "string", default_value: "Imported" }], return_type: "map", mutates: true },
+    HostFunctionSpec { name: "import_cdxml", category: "build", signature: "import_cdxml(xml: string, name: string) -> map", summary: "Import a molecule from CDXML text.", params: &[HostParamSpec { name: "xml", param_type: "string", default_value: "" }, HostParamSpec { name: "name", param_type: "string", default_value: "Imported" }], return_type: "map", mutates: true },
+    HostFunctionSpec { name: "export_xyz", category: "export", signature: "export_xyz() -> string", summary: "Serialize the molecule as XYZ text.", params: &[], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "export_mol", category: "export", signature: "export_mol() -> string", summary: "Serialize the molecule as V2000 MOL text.", params: &[], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "export_pdb", category: "export", signature: "export_pdb() -> string", summary: "Serialize the molecule as PDB text.", params: &[], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "export_mol2", category: "export", signature: "export_mol2() -> string", summary: "Serialize the molecule as MOL2 text.", params: &[], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "export_poscar", category: "export", signature: "export_poscar() -> string", summary: "Serialize the molecule as POSCAR/VASP text.", params: &[], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "export_cdxml", category: "export", signature: "export_cdxml() -> string", summary: "Serialize the molecule as CDXML text.", params: &[], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "export_gjf", category: "qc", signature: "export_gjf(method: string, basis: string, charge: int, mult: int, optimize: bool) -> string", summary: "Generate a Gaussian input file (.gjf).", params: &[HostParamSpec { name: "method", param_type: "string", default_value: "B3LYP" }, HostParamSpec { name: "basis", param_type: "string", default_value: "6-31G(d)" }, HostParamSpec { name: "charge", param_type: "int", default_value: "0" }, HostParamSpec { name: "mult", param_type: "int", default_value: "1" }, HostParamSpec { name: "optimize", param_type: "bool", default_value: "true" }], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "export_orca", category: "qc", signature: "export_orca(method: string, basis: string, charge: int, mult: int, optimize: bool) -> string", summary: "Generate an ORCA input file.", params: &[HostParamSpec { name: "method", param_type: "string", default_value: "B3LYP" }, HostParamSpec { name: "basis", param_type: "string", default_value: "def2-SVP" }, HostParamSpec { name: "charge", param_type: "int", default_value: "0" }, HostParamSpec { name: "mult", param_type: "int", default_value: "1" }, HostParamSpec { name: "optimize", param_type: "bool", default_value: "true" }], return_type: "string", mutates: false },
+    HostFunctionSpec { name: "export_xtb", category: "qc", signature: "export_xtb(method: string, charge: int, mult: int) -> string", summary: "Generate an xTB input file.", params: &[HostParamSpec { name: "method", param_type: "string", default_value: "GFN2-xTB" }, HostParamSpec { name: "charge", param_type: "int", default_value: "0" }, HostParamSpec { name: "mult", param_type: "int", default_value: "1" }], return_type: "string", mutates: false },
 ];
 
 /// Returns the full structured host-function catalogue (single source of truth).

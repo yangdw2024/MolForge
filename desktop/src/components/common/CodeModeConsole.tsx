@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { molApi, type HostFunctionSpec } from "../../services/api";
+import {
+  buildParameterizedCall,
+  resolveFunctionParams,
+} from "./codeModeCatalog";
 
 export interface CodeModeRecipe {
   id: string;
@@ -37,6 +41,16 @@ let report = lint();
 ];
 
 const CATEGORIES = ["inspect", "build", "edit", "geometry", "export", "qc"] as const;
+
+const HISTORY_LIMIT = 12;
+
+interface HistoryEntry {
+  id: string;
+  script: string;
+  ok: boolean;
+  summary: string;
+  timestamp: number;
+}
 
 /** Derive a click-to-insert call template from a catalogue signature. */
 function functionCallTemplate(spec: HostFunctionSpec): string {
@@ -79,6 +93,12 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   const [filterText, setFilterText] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
 
+  // Parameterized call form (one function configured at a time) + run history.
+  const [configured, setConfigured] = useState<HostFunctionSpec | null>(null);
+  const [configuredValues, setConfiguredValues] = useState<Record<string, string>>({});
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
     molApi
@@ -110,15 +130,30 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     });
   }, [catalog, filterText, filterCategory]);
 
-  const handleRun = async () => {
+  const recordRun = (code: string, ok: boolean, summary: string) => {
+    const entry: HistoryEntry = {
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      script: code,
+      ok,
+      summary: summary.slice(0, 160),
+      timestamp: Date.now(),
+    };
+    setHistory((prev) => [entry, ...prev].slice(0, HISTORY_LIMIT));
+  };
+
+  const runScript = async (code: string) => {
     setRunning(true);
     setDiagnostic(null);
     try {
-      const res = await molApi.evalCodeMode(script);
+      const res = await molApi.evalCodeMode(code);
+      let ok = true;
+      let summary = "";
       if (!res.ok && res.diagnostic) {
+        ok = false;
         setDiagnostic(res.diagnostic);
         setOutputJson("");
         setLogs(res.diagnostic.logs ?? []);
+        summary = `${res.diagnostic.code}: ${res.diagnostic.message}`;
       } else {
         setOutputJson(JSON.stringify(res.value ?? null, null, 2));
         setLogs(res.logs ?? []);
@@ -126,25 +161,65 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
           setActiveSummary(
             `${res.active_molecule.name} (${res.active_molecule.formula}) · ${res.active_molecule.atom_count} atoms`
           );
+          summary = `${res.active_molecule.name} (${res.active_molecule.formula})`;
+        } else {
+          summary = JSON.stringify(res.value ?? null);
         }
         onDocumentMutated?.();
       }
+      recordRun(code, ok, summary);
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       setDiagnostic({
         code: "REQUEST_ERROR",
-        message: err instanceof Error ? err.message : String(err),
+        message,
         line: null,
         column: null,
         how_to_fix: "Ensure molforge-server is running and reachable.",
       });
+      recordRun(code, false, `REQUEST_ERROR: ${message}`);
     } finally {
       setRunning(false);
     }
   };
 
+  const handleRun = () => {
+    void runScript(script);
+  };
+
   const handleInsert = (spec: HostFunctionSpec) => {
     const template = functionCallTemplate(spec);
     setScript((prev) => (prev.trim() ? `${prev}\n${template}` : template));
+  };
+
+  const toggleConfigure = (spec: HostFunctionSpec) => {
+    if (configured?.name === spec.name) {
+      setConfigured(null);
+      return;
+    }
+    setConfigured(spec);
+    const next: Record<string, string> = {};
+    for (const p of resolveFunctionParams(spec)) {
+      next[p.name] = p.default_value;
+    }
+    setConfiguredValues(next);
+  };
+
+  const updateParamValue = (name: string, value: string) => {
+    setConfiguredValues((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const handleInsertCall = () => {
+    if (!configured) return;
+    const call = buildParameterizedCall(configured, configuredValues);
+    setScript((prev) => (prev.trim() ? `${prev}\n${call}` : call));
+  };
+
+  const handleRunCall = () => {
+    if (!configured) return;
+    const call = buildParameterizedCall(configured, configuredValues);
+    setScript(call);
+    void runScript(call);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -160,6 +235,8 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     setDiagnostic(null);
     setActiveSummary("");
   };
+
+  const clearHistory = () => setHistory([]);
 
   return (
     <section
@@ -231,29 +308,126 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
               aria-label="Host function catalog"
               className="max-h-56 space-y-1 overflow-auto pr-1"
             >
-              {filtered.map((fn) => (
-                <li key={fn.name}>
-                  <button
-                    type="button"
-                    aria-label={`Insert ${fn.name}`}
-                    onClick={() => handleInsert(fn)}
-                    className="w-full rounded border border-slate-700/60 bg-slate-900 px-2 py-1 text-left hover:border-sky-400"
-                  >
-                    <span className="font-mono text-[11px] text-sky-300">
-                      {fn.name}
-                    </span>
-                    <span className="ml-1 rounded bg-slate-800 px-1 text-[10px] text-slate-400">
-                      {fn.category}
-                    </span>
-                    <span className="ml-2 font-mono text-[10px] text-slate-400">
-                      {fn.signature}
-                    </span>
-                    <span className="block text-[10px] text-slate-500">
-                      {fn.summary}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {filtered.map((fn) => {
+                const params = resolveFunctionParams(fn);
+                const preview = buildParameterizedCall(fn, configuredValues);
+                return (
+                  <li key={fn.name}>
+                    <div className="flex items-stretch gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Insert ${fn.name}`}
+                        onClick={() => handleInsert(fn)}
+                        className="min-w-0 flex-1 rounded border border-slate-700/60 bg-slate-900 px-2 py-1 text-left hover:border-sky-400"
+                      >
+                        <span className="font-mono text-[11px] text-sky-300">
+                          {fn.name}
+                        </span>
+                        <span className="ml-1 rounded bg-slate-800 px-1 text-[10px] text-slate-400">
+                          {fn.category}
+                        </span>
+                        <span className="ml-2 font-mono text-[10px] text-slate-400">
+                          {fn.signature}
+                        </span>
+                        <span className="block text-[10px] text-slate-500">
+                          {fn.summary}
+                        </span>
+                      </button>
+                      {params.length > 0 && (
+                        <button
+                          type="button"
+                          aria-label={`Configure ${fn.name}`}
+                          aria-expanded={configured?.name === fn.name}
+                          onClick={() => toggleConfigure(fn)}
+                          className="shrink-0 rounded border border-slate-600/70 bg-slate-800 px-2 py-1 text-[10px] text-amber-200 hover:border-amber-400"
+                        >
+                          {configured?.name === fn.name ? "Hide" : "Configure"}
+                        </button>
+                      )}
+                    </div>
+
+                    {configured?.name === fn.name && (
+                      <div
+                        aria-label={`Parameter form ${fn.name}`}
+                        className="mt-1 rounded border border-slate-700/60 bg-slate-900/80 p-2"
+                      >
+                        {params.map((p) => (
+                          <label
+                            key={p.name}
+                            className="mb-1 flex items-center gap-2"
+                          >
+                            <span className="w-24 shrink-0 font-mono text-[10px] text-slate-300">
+                              {p.name}{" "}
+                              <span className="text-slate-500">({p.param_type})</span>
+                            </span>
+                            {p.param_type === "bool" ? (
+                              <input
+                                type="checkbox"
+                                aria-label={`Parameter ${fn.name} ${p.name}`}
+                                checked={configuredValues[p.name] === "true"}
+                                onChange={(e) =>
+                                  updateParamValue(
+                                    p.name,
+                                    e.target.checked ? "true" : "false"
+                                  )
+                                }
+                                className="h-3.5 w-3.5 accent-sky-400"
+                              />
+                            ) : p.param_type === "int" || p.param_type === "float" ? (
+                              <input
+                                type="number"
+                                aria-label={`Parameter ${fn.name} ${p.name}`}
+                                value={configuredValues[p.name] ?? p.default_value}
+                                onChange={(e) =>
+                                  updateParamValue(p.name, e.target.value)
+                                }
+                                className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
+                              />
+                            ) : (
+                              <input
+                                type="text"
+                                aria-label={`Parameter ${fn.name} ${p.name}`}
+                                value={configuredValues[p.name] ?? p.default_value}
+                                onChange={(e) =>
+                                  updateParamValue(p.name, e.target.value)
+                                }
+                                className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100 focus:border-sky-400 focus:outline-none"
+                              />
+                            )}
+                          </label>
+                        ))}
+                        <div className="mt-1 flex items-center justify-between gap-2">
+                          <code
+                            aria-label={`Call preview ${fn.name}`}
+                            className="min-w-0 flex-1 truncate rounded bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300"
+                          >
+                            {preview}
+                          </code>
+                          <div className="flex shrink-0 gap-1">
+                            <button
+                              type="button"
+                              aria-label={`Insert Call ${fn.name}`}
+                              onClick={handleInsertCall}
+                              className="rounded border border-slate-600/70 bg-slate-800 px-2 py-0.5 text-[10px] text-sky-200 hover:border-sky-400"
+                            >
+                              Insert Call
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Run Call ${fn.name}`}
+                              disabled={running}
+                              onClick={handleRunCall}
+                              className="rounded border border-slate-600/70 bg-slate-800 px-2 py-0.5 text-[10px] text-emerald-200 hover:border-emerald-400 disabled:opacity-40"
+                            >
+                              Run Call
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
               {filtered.length === 0 && (
                 <li className="text-[11px] text-slate-500">No matching functions.</li>
               )}
@@ -293,6 +467,87 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
             {running ? "Running..." : "Run Script"}
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <button
+          type="button"
+          aria-expanded={historyOpen}
+          aria-label="Toggle run history"
+          onClick={() => setHistoryOpen((v) => !v)}
+          className="self-start rounded border border-slate-600/70 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200 hover:border-slate-400"
+        >
+          History ({history.length})
+        </button>
+        {historyOpen && (
+          <div
+            aria-label="Run history panel"
+            className="flex flex-col gap-1 rounded border border-slate-700/70 bg-slate-950/50 p-2"
+          >
+            {history.length === 0 ? (
+              <span className="text-[11px] text-slate-500">No runs recorded yet.</span>
+            ) : (
+              <>
+                <ul
+                  aria-label="Run history list"
+                  className="max-h-40 space-y-1 overflow-auto pr-1"
+                >
+                  {history.map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="rounded border border-slate-700/60 bg-slate-900 px-2 py-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`font-mono text-[10px] ${
+                            entry.ok ? "text-emerald-300" : "text-rose-300"
+                          }`}
+                        >
+                          {entry.ok ? "ok" : "fail"}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400">
+                          {entry.summary}
+                        </span>
+                        <span className="text-[10px] text-slate-600">
+                          {new Date(entry.timestamp).toLocaleTimeString()}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
+                        {entry.script}
+                      </div>
+                      <div className="mt-1 flex gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Load history ${entry.id}`}
+                          onClick={() => setScript(entry.script)}
+                          className="rounded border border-slate-600/70 bg-slate-800 px-1.5 py-0.5 text-[10px] text-sky-200 hover:border-sky-400"
+                        >
+                          Load
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Re-run history ${entry.id}`}
+                          disabled={running}
+                          onClick={() => void runScript(entry.script)}
+                          className="rounded border border-slate-600/70 bg-slate-800 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:border-emerald-400 disabled:opacity-40"
+                        >
+                          Re-run
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  onClick={clearHistory}
+                  className="self-start rounded border border-slate-600/70 bg-slate-800 px-2 py-0.5 text-[10px] text-rose-200 hover:border-rose-400"
+                >
+                  Clear History
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {diagnostic && (

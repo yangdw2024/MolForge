@@ -221,3 +221,47 @@
 2. **等值面自适应 stride（>1.5M 体素）保真回归**：对 `128³` 高分辨体素网格的 `stride=2` 路径补齐拓扑、包围盒与法向保真基准。
 3. **Electron E2E 实跑纳入门禁**：自动化执行 `npm run test:e2e` 覆盖启动→建模→2D/3D→Code Mode→导出主链路。
 
+---
+
+## 8. Sprint 5 记录（v0.28.0 → v0.29.0）
+
+### 8.1 诊断（Sprint 起点问题清单）
+
+1. **`signature` 是唯一可机读的参数信息**：`HostFunctionSpec` 只有 `name/category/signature/summary/mutates`，前端只能从 `signature` 切出裸参数名插入占位模板，无法按类型渲染参数表单、给出安全默认值或做类型合法化。
+2. **版本同步脚本对锁文件过度匹配**：`sync_versions.py` 的 `write_package_lock` 用 `re.subn` 全文替换旧版本号，恰逢传递依赖 `scheduler@0.28.0` 与项目版本同号，导致 `0.28.0 → 0.29.0` 时命中 3 处（2 处根条目 + 1 处依赖）而抛错。
+
+### 8.2 变更
+
+1. **Rust 单一事实源扩展（`eval_vm.rs`）**：新增 `HostParamSpec { name, param_type, default_value }`，为 `HostFunctionSpec` 增加 `params` 与 `return_type`，并把全部 33 个 Rhai 宿主函数补齐结构化参数（无参函数用 `&[]`），使每条 `signature` 都能由 `name + params + return_type` 逐字重建；`--doctor` / `GET /api/ai/doctor` / MCP `molforge_doctor` 自动随序列化携带新字段。
+2. **Rust 契约与不变量测试（`eval_mcp_security_v026.rs`）**：新增「签名逐字重建 + `param_type ∈ {string,int,float,bool}` + `return_type` 非空」不变量，以及 `--doctor` CLI 与 `GET /api/ai/doctor` 响应逐条校验 `params`（含 `default_value`）与 `return_type`（抽查 5 参数 `export_gjf`）。
+3. **前端类型与纯函数模块**：`api.ts` 新增 `HostParamSpec`，并在 `HostFunctionSpec` 上以可选字段 `params?` / `return_type?` 兼容旧服务端；新增零孤儿纯函数模块 `codeModeCatalog.ts`（`resolveFunctionParams` / `formatRhaiLiteral` / `buildParameterizedCall`），被 `CodeModeConsole.tsx` 直接导入。
+4. **桌面端交互升级（`CodeModeConsole.tsx`）**：保留 `Insert ${fn.name}` 与既有行为；为带参函数新增 `Configure` 表单（`bool`→checkbox、`int`/`float`→number、`string`→text，预填默认值）、实时 Rhai 调用预览、`Insert Call` / `Run Call`；新增 12 条会话级运行历史（`Load` / `Re-run` / `Clear History`）。
+5. **前端测试补齐**：`code_mode_console.test.tsx` 保留原 5 测并新增纯函数与参数化表单/历史共 7 测（合计 12）；`api_parity_contract.test.ts` 新增 `params` / `return_type` 契约覆盖（合计 5）。
+6. **版本同步加固与文档同步**：`sync_versions.py` 的 `write_package_lock` 限制 `count=2`（只替换根条目），随后 5 份清单 + `Cargo.lock` + `package-lock.json` + `CHANGELOG.md` + `README.md` / `README_ZH.md` 统一至 `0.29.0`。
+
+### 8.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.29.0）** |
+| Rust 全量测试 | `cargo test --workspace --jobs 2` | **全绿（100 tests，含签名重建 + doctor 契约测试）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **42/42 通过（`code_mode_console` 12 + `api_parity_contract` 5）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 469.25 kB（无 >500 kB 告警）** |
+
+### 8.4 学到的工程模式
+
+1. **签名重建作为不变量测试**：把 `signature` 降级为「派生结果」，用 `params + return_type` 在测试里逐字重建并断言相等，任何参数补齐错误都会立即红，杜绝目录与文档漂移。
+2. **可选字段 + 签名回退双保险**：前端 `params?` / `return_type?` 保持对旧服务端兼容；`resolveFunctionParams` 在缺省时从 `signature` 解析并给安全默认值，使 UI 在新旧后端都能工作。
+3. **纯函数与组件分层**：把 Rhai 字面量转义/参数解析/调用拼接抽成无副作用的 `.ts` 模块，`vitest` 可直接单测字符串边界（引号/换行/±Inf/非法数），无需渲染组件。
+4. **锁文件根条目与传递依赖同号碰撞**：npm lockfile 的根 `version` 可能与传递依赖恰好同号，版本同步必须限定「仅根条目」的替换数量，而不是全文 `re.subn`。
+
+### 8.5 下一阶段候选里程碑（v0.30.0 高杠杆项）
+
+1. **Electron E2E 参数化表单纳入门禁**：在 `run-electron-e2e.mjs` 覆盖「展开 Configure → 改参数 → Run Call → 历史回放」主链路。
+2. **运行历史持久化与导出**：用 `localStorage` 跨会话保留历史，支持一键导出/导入 `.json` 脚本集。
+3. **导入类参数表单的粘贴体验**：为 `import_xyz/mol/pdb/cdxml` 提供多行文本域与文件选择，减少长字符串在单行输入框中的编辑摩擦。
+
