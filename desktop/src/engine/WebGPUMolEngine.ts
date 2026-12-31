@@ -18,6 +18,8 @@ export interface EngineTelemetry {
   uploadMs: number;
   drawMs: number;
   vramBytes: number;
+  surfaceTriangles: number;
+  surfaceStride: number;
 }
 
 export class WebGPUMolEngine {
@@ -78,6 +80,8 @@ export class WebGPUMolEngine {
     uploadMs: 0,
     drawMs: 0,
     vramBytes: 0,
+    surfaceTriangles: 0,
+    surfaceStride: 0,
   };
   private onTelemetry?: (t: EngineTelemetry) => void;
 
@@ -351,8 +355,12 @@ export class WebGPUMolEngine {
       entry.buffer?.destroy();
     }
     this.surfaceEntries = [];
+    let totalTriangles = 0;
+    let maxStride = 0;
     for (const mesh of meshes) {
       if (mesh.vertexCount <= 0) continue;
+      totalTriangles += mesh.triangleCount;
+      if (mesh.stride > maxStride) maxStride = mesh.stride;
       let buffer: GPUBuffer | null = null;
       if (this.device) {
         buffer = this.device.createBuffer({
@@ -363,6 +371,9 @@ export class WebGPUMolEngine {
       }
       this.surfaceEntries.push({ buffer, vertexCount: mesh.vertexCount, mesh });
     }
+    this.telemetry.surfaceTriangles = totalTriangles;
+    this.telemetry.surfaceStride = maxStride;
+    this.onTelemetry?.({ ...this.telemetry });
     this.dirty = true;
   }
 
@@ -371,6 +382,9 @@ export class WebGPUMolEngine {
       entry.buffer?.destroy();
     }
     this.surfaceEntries = [];
+    this.telemetry.surfaceTriangles = 0;
+    this.telemetry.surfaceStride = 0;
+    this.onTelemetry?.({ ...this.telemetry });
     this.dirty = true;
   }
 

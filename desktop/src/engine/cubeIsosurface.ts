@@ -4,6 +4,19 @@
 export const BOHR_TO_ANGSTROM = 0.529177210903;
 export const HARTREE_TO_KCAL_MOL = 627.5094740631;
 
+/** Voxel-count ceiling above which isosurface extraction halves its sampling stride. */
+export const ADAPTIVE_STRIDE_VOXEL_THRESHOLD = 1_500_000;
+
+/**
+ * Return the isosurface extraction stride for a grid: `2` above the adaptive
+ * threshold, otherwise `1`. Non-positive or non-finite dimensions safely resolve to `1`.
+ */
+export function computeAdaptiveStride(dims: readonly [number, number, number]): number {
+  const total = dims[0] * dims[1] * dims[2];
+  if (!Number.isFinite(total) || total <= 0) return 1;
+  return total > ADAPTIVE_STRIDE_VOXEL_THRESHOLD ? 2 : 1;
+}
+
 export type SurfaceColormap = "BWR" | "RWB" | "Viridis";
 
 export interface GaussianCubeData {
@@ -28,6 +41,12 @@ export interface SurfaceMeshData {
   vertices: Float32Array;
   vertexCount: number;
   worldPoints: Float32Array;
+  /** Actual extraction stride used (`1` or `2`). */
+  stride: number;
+  /** Number of rendered triangles (`Math.floor(vertexCount / 3)`). */
+  triangleCount: number;
+  /** Source grid dimensions `[nx, ny, nz]`. */
+  gridDims: [number, number, number];
 }
 
 /** Parse standard Gaussian `.cub` / `.cube` volumetric scalar grid (Bohr -> Angstrom). */
@@ -271,15 +290,31 @@ export function extractMarchingTetrahedra(
   isovalue: number,
   opacity: number,
   colorFn: (pos: [number, number, number], val: number) => [number, number, number],
-  name: string
+  name: string,
+  options?: { stride?: number }
 ): SurfaceMeshData {
   const [nx, ny, nz] = cube.dims;
+  const gridDims: [number, number, number] = [nx, ny, nz];
   if (nx <= 0 || ny <= 0 || nz <= 0 || !Number.isFinite(isovalue)) {
-    return { name, vertices: new Float32Array(0), vertexCount: 0, worldPoints: new Float32Array(0) };
+    return {
+      name,
+      vertices: new Float32Array(0),
+      vertexCount: 0,
+      worldPoints: new Float32Array(0),
+      stride: 1,
+      triangleCount: 0,
+      gridDims,
+    };
   }
-  const totalPts = nx * ny * nz;
+
   // Adaptive stride prevents GPU buffer blowup on huge >1.5M grids while keeping full detail below
-  const stride = totalPts > 1_500_000 ? 2 : 1;
+  let stride: number;
+  if (options?.stride !== undefined) {
+    const raw = options.stride;
+    stride = Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
+  } else {
+    stride = computeAdaptiveStride(cube.dims);
+  }
 
   const o = cube.originAngstrom;
   const [a0, a1, a2] = cube.axesAngstrom;
@@ -292,7 +327,26 @@ export function extractMarchingTetrahedra(
     o[2] + i * a0[2] + j * a1[2] + k * a2[2],
   ];
 
-  // Central-difference gradient in index space mapped via basis norm
+  // Precompute the inverse-transpose of the basis A = [a0 | a1 | a2]. Index-space
+  // gradients (∂f/∂i, ∂f/∂j, ∂f/∂k) map to physical Cartesian space via A^{-T}:
+  //   ∇_r f = A^{-T} ∇_idx f
+  // which for an orthogonal non-uniform grid reduces to dividing each component by
+  // its axis length (|a0|, |a1|, |a2|), and holds verbatim for skewed grids too.
+  const c00 = a1[1] * a2[2] - a1[2] * a2[1];
+  const c01 = a1[2] * a2[0] - a1[0] * a2[2];
+  const c02 = a1[0] * a2[1] - a1[1] * a2[0];
+  const det = a0[0] * c00 + a0[1] * c01 + a0[2] * c02;
+
+  const r10 = a2[1] * a0[2] - a2[2] * a0[1];
+  const r11 = a2[2] * a0[0] - a2[0] * a0[2];
+  const r12 = a2[0] * a0[1] - a2[1] * a0[0];
+  const r20 = a0[1] * a1[2] - a0[2] * a1[1];
+  const r21 = a0[2] * a1[0] - a0[0] * a1[2];
+  const r22 = a0[0] * a1[1] - a0[1] * a1[0];
+  const invertible = Number.isFinite(det) && Math.abs(det) > 1e-18;
+
+  // Central/one-sided difference in index space, normalized by the actual index span
+  // (removes the 2× gradient step at grid boundaries), then mapped to physical space.
   const gradAt = (i: number, j: number, k: number): [number, number, number] => {
     const im = Math.max(0, i - 1);
     const ip = Math.min(nx - 1, i + 1);
@@ -300,11 +354,22 @@ export function extractMarchingTetrahedra(
     const jp = Math.min(ny - 1, j + 1);
     const km = Math.max(0, k - 1);
     const kp = Math.min(nz - 1, k + 1);
-    const gx = -(vals[idx(ip, j, k)] - vals[idx(im, j, k)]);
-    const gy = -(vals[idx(i, jp, k)] - vals[idx(i, jm, k)]);
-    const gz = -(vals[idx(i, j, kp)] - vals[idx(i, j, km)]);
-    const l = Math.hypot(gx, gy, gz);
-    return Number.isFinite(l) && l > 1e-12 ? [gx / l, gy / l, gz / l] : [0, 0, 1];
+    const di = Math.max(1, ip - im);
+    const dj = Math.max(1, jp - jm);
+    const dk = Math.max(1, kp - km);
+    // Negative sign orients the normal outward (from high toward low field value).
+    const gx = -(vals[idx(ip, j, k)] - vals[idx(im, j, k)]) / di;
+    const gy = -(vals[idx(i, jp, k)] - vals[idx(i, jm, k)]) / dj;
+    const gz = -(vals[idx(i, j, kp)] - vals[idx(i, j, km)]) / dk;
+    if (!invertible) {
+      const l = Math.hypot(gx, gy, gz);
+      return Number.isFinite(l) && l > 1e-12 ? [gx / l, gy / l, gz / l] : [0, 0, 1];
+    }
+    const mx = (c00 * gx + r10 * gy + r20 * gz) / det;
+    const my = (c01 * gx + r11 * gy + r21 * gz) / det;
+    const mz = (c02 * gx + r12 * gy + r22 * gz) / det;
+    const l = Math.hypot(mx, my, mz);
+    return Number.isFinite(l) && l > 1e-12 ? [mx / l, my / l, mz / l] : [0, 0, 1];
   };
 
   const outVerts: number[] = [];
@@ -413,11 +478,15 @@ export function extractMarchingTetrahedra(
     }
   }
 
+  const vertexCount = Math.floor(outVerts.length / 10);
   return {
     name,
     vertices: new Float32Array(outVerts),
-    vertexCount: Math.floor(outVerts.length / 10),
+    vertexCount,
     worldPoints: new Float32Array(outWorld),
+    stride,
+    triangleCount: Math.floor(vertexCount / 3),
+    gridDims,
   };
 }
 

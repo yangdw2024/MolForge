@@ -10,7 +10,9 @@ import {
   sanitizeFinite,
 } from "../src/engine/instancePacking";
 import {
+  ADAPTIVE_STRIDE_VOXEL_THRESHOLD,
   buildOrbitalSurfaceMeshes,
+  computeAdaptiveStride,
   extractMarchingTetrahedra,
   type GaussianCubeData,
 } from "../src/engine/cubeIsosurface";
@@ -76,6 +78,47 @@ function makeCube(
       [step, 0, 0],
       [0, step, 0],
       [0, 0, step],
+    ],
+    atoms: [],
+    values,
+    minVal,
+    maxVal,
+  };
+}
+
+function makeGridCube(
+  dims: [number, number, number],
+  origin: [number, number, number],
+  steps: [number, number, number],
+  fill: (i: number, j: number, k: number, x: number, y: number, z: number) => number
+): GaussianCubeData {
+  const [nx, ny, nz] = dims;
+  const [sx, sy, sz] = steps;
+  const values = new Float32Array(nx * ny * nz);
+  let minVal = Infinity;
+  let maxVal = -Infinity;
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < ny; j++) {
+      for (let k = 0; k < nz; k++) {
+        const x = origin[0] + i * sx;
+        const y = origin[1] + j * sy;
+        const z = origin[2] + k * sz;
+        const v = fill(i, j, k, x, y, z);
+        values[(i * ny + j) * nz + k] = v;
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+      }
+    }
+  }
+  return {
+    comment1: "",
+    comment2: "",
+    dims,
+    originAngstrom: origin,
+    axesAngstrom: [
+      [sx, 0, 0],
+      [0, sy, 0],
+      [0, 0, sz],
     ],
     atoms: [],
     values,
@@ -319,5 +362,155 @@ describe("cube isosurface numerical stability", () => {
     for (let i = 0; i < mesh.vertices.length; i++) {
       expect(Number.isFinite(mesh.vertices[i])).toBe(true);
     }
+  });
+});
+
+describe("adaptive stride, physical-space gradients & anisotropic fidelity", () => {
+  it("128^3 Gaussian sphere (>1.5M voxels) degrades to stride=2 with finite, radial-accurate unit normals", () => {
+    const n = 128;
+    const totalVoxels = n * n * n;
+    expect(totalVoxels).toBe(2_097_152);
+    expect(totalVoxels).toBeGreaterThan(ADAPTIVE_STRIDE_VOXEL_THRESHOLD);
+    expect(computeAdaptiveStride([n, n, n])).toBe(2);
+    expect(computeAdaptiveStride([0, 8, 8])).toBe(1);
+    expect(computeAdaptiveStride([32, 32, 32])).toBe(1);
+
+    const sigma = 2.0;
+    const iso = 0.25;
+    const R = sigma * Math.sqrt(-2 * Math.log(iso));
+    const origin: [number, number, number] = [-6, -6, -6];
+    const step = 12 / (n - 1);
+    const cube = makeGridCube([n, n, n], origin, [step, step, step], (_i, _j, _k, x, y, z) => {
+      const r2 = x * x + y * y + z * z;
+      return Math.exp(-r2 / (2 * sigma * sigma));
+    });
+
+    const mesh = extractMarchingTetrahedra(cube, iso, 0.8, () => [1, 0, 0], "sphere128");
+    expect(mesh.stride).toBe(2);
+    expect(mesh.gridDims).toEqual([n, n, n]);
+    expect(mesh.vertexCount % 3).toBe(0);
+    expect(mesh.triangleCount).toBe(mesh.vertexCount / 3);
+    expect(mesh.vertexCount).toBeGreaterThan(0);
+
+    const v = mesh.vertices;
+    for (let i = 0; i < v.length; i++) {
+      expect(Number.isFinite(v[i])).toBe(true);
+    }
+
+    let radialErrSum = 0;
+    let dotSum = 0;
+    let count = 0;
+    for (let p = 0; p < mesh.vertexCount; p++) {
+      const x = v[p * 10];
+      const y = v[p * 10 + 1];
+      const z = v[p * 10 + 2];
+      const nx = v[p * 10 + 3];
+      const ny = v[p * 10 + 4];
+      const nz = v[p * 10 + 5];
+      const nLen = Math.hypot(nx, ny, nz);
+      expect(Math.abs(nLen - 1)).toBeLessThan(1e-3);
+      const r = Math.hypot(x, y, z);
+      radialErrSum += Math.abs(r - R);
+      const rHat = r > 1e-12 ? [x / r, y / r, z / r] : [0, 0, 1];
+      dotSum += Math.abs(nx * rHat[0] + ny * rHat[1] + nz * rHat[2]);
+      count++;
+    }
+    expect(count).toBeGreaterThan(0);
+    expect(radialErrSum / count).toBeLessThan(step);
+    expect(dotSum / count).toBeGreaterThan(0.98);
+
+    const budget = estimateSceneVramBytes({
+      atomCount: 0,
+      bondCount: 0,
+      cellVertexCount: 0,
+      surfaceVertexBytes: mesh.vertices.byteLength,
+    });
+    expect(Number.isFinite(budget.totalBytes)).toBe(true);
+    expect(budget.totalBytes).toBeGreaterThan(0);
+    expect(budget.surfaceBufferBytes).toBe(mesh.vertices.byteLength);
+  }, 30000);
+
+  it("maps physical-space normals correctly on a strongly anisotropic orthogonal grid", () => {
+    const dims: [number, number, number] = [33, 17, 9];
+    const origin: [number, number, number] = [-4, -4, -4];
+    const steps: [number, number, number] = [0.25, 0.5, 1.0];
+    const cube = makeGridCube(dims, origin, steps, (_i, _j, _k, x, y, z) => -(x * x + y * y + z * z));
+    const mesh = extractMarchingTetrahedra(cube, -4.0, 0.8, () => [1, 0, 0], "aniso-sphere");
+    expect(mesh.vertexCount).toBeGreaterThan(0);
+
+    const v = mesh.vertices;
+    let dotSum = 0;
+    let count = 0;
+    for (let p = 0; p < mesh.vertexCount; p++) {
+      const x = v[p * 10];
+      const y = v[p * 10 + 1];
+      const z = v[p * 10 + 2];
+      const nx = v[p * 10 + 3];
+      const ny = v[p * 10 + 4];
+      const nz = v[p * 10 + 5];
+      const nLen = Math.hypot(nx, ny, nz);
+      expect(Math.abs(nLen - 1)).toBeLessThan(1e-3);
+      const r = Math.hypot(x, y, z);
+      if (r < 1e-12) continue;
+      dotSum += Math.abs((nx * x + ny * y + nz * z) / r);
+      count++;
+    }
+    expect(count).toBeGreaterThan(0);
+    expect(dotSum / count).toBeGreaterThan(0.99);
+  });
+
+  it("explicit stride override halves vertex count with controlled bounding-box drift on a 32^3 orbital", () => {
+    const n = 32;
+    const cube = makeCube(n, (_i, _j, _k, x, y, z) => {
+      const r2 = x * x + y * y + z * z;
+      return x * Math.exp(-r2 / (2 * 2));
+    });
+    const iso = 0.08;
+    const stride1 = extractMarchingTetrahedra(cube, iso, 0.8, () => [1, 0, 0], "s1", { stride: 1 });
+    const stride2 = extractMarchingTetrahedra(cube, iso, 0.8, () => [1, 0, 0], "s2", { stride: 2 });
+
+    expect(stride1.stride).toBe(1);
+    expect(stride2.stride).toBe(2);
+    expect(stride1.vertexCount).toBeGreaterThan(0);
+    expect(stride2.vertexCount).toBeGreaterThan(0);
+    expect(stride2.vertexCount).toBeLessThan(stride1.vertexCount * 0.5);
+
+    const bounds = (m: ReturnType<typeof extractMarchingTetrahedra>) => {
+      let cx = 0;
+      let cy = 0;
+      let cz = 0;
+      let minX = Infinity;
+      let minY = Infinity;
+      let minZ = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      let maxZ = -Infinity;
+      for (let p = 0; p < m.vertexCount; p++) {
+        const x = m.worldPoints[p * 3];
+        const y = m.worldPoints[p * 3 + 1];
+        const z = m.worldPoints[p * 3 + 2];
+        cx += x;
+        cy += y;
+        cz += z;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (z < minZ) minZ = z;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+        if (z > maxZ) maxZ = z;
+      }
+      cx /= m.vertexCount;
+      cy /= m.vertexCount;
+      cz /= m.vertexCount;
+      const radius = 0.5 * Math.hypot(maxX - minX, maxY - minY, maxZ - minZ);
+      return { center: [cx, cy, cz] as [number, number, number], radius };
+    };
+
+    const b1 = bounds(stride1);
+    const b2 = bounds(stride2);
+    expect(
+      Math.hypot(b2.center[0] - b1.center[0], b2.center[1] - b1.center[1], b2.center[2] - b1.center[2])
+    ).toBeLessThan(1.0);
+    expect(Math.abs(b2.radius - b1.radius)).toBeLessThan(1.0);
   });
 });

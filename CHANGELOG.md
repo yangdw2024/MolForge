@@ -2,6 +2,12 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.30.0 (2026-12-30)
+
+- **物理空间 Cube 等值面法向修复与自适应步长元数据 (`desktop/src/engine/cubeIsosurface.ts`)**: 新增 `ADAPTIVE_STRIDE_VOXEL_THRESHOLD`（`1,500,000` 体素）与 `computeAdaptiveStride(dims)` 纯函数；`extractMarchingTetrahedra` 的中心差分/单侧差分按实际索引跨度归一化（消除网格边界的 2× 梯度阶跃），并用基矩阵 `A = [a0 | a1 | a2]` 的逆转置 `A^{-T}` 把索引空间梯度精确映射到物理笛卡尔空间（正交非等距网格即分量除以轴长，斜交网格同样严格成立，`|det(A)| < 1e-18` 退化时回退到索引空间归一化梯度）；新增可选 `options.stride` 覆盖（钳制为 `>= 1` 有限整数），并在 `SurfaceMeshData` 补齐 `stride` / `triangleCount` / `gridDims`（空网格早退分支亦同步填充）。
+- **WebGPU 表面遥测闭环 (`WebGPUMolEngine.ts` + `Viewport3D.tsx`)**: `EngineTelemetry` 新增 `surfaceTriangles`（总三角形数）与 `surfaceStride`（最大步长，无表面时为 `0`），`setSurfaceMeshes` 同步更新并上报、`clearSurfaces` 归零；视口 HUD 在 `surfaceTriangles > 0` 时紧凑展示三角形数，并在 `surfaceStride > 1` 时显示 `stride ×N` 徽章提示自适应降采样已生效。
+- **确定性高分辨率与各向异性保真基准 (`desktop/tests/webgpu_engine_bench.test.ts`)**: 新增 3 个回归测试——`128³`（`2,097,152` 体素）高斯球体 `stride=2` 保真（全有限顶点、单位法向、径向半径误差 < 1 体素步长、法向与径向 `|dot| > 0.98`、显存估算有限）、显著各向异性正交网格（`0.25/0.5/1.0 Å`）物理法向精度（`|dot| > 0.99`，永久防回归旧索引空间梯度畸变）、显式 `stride=2` 覆盖双轨对比（顶点数 `< 0.5×`，包围盒中心/半径漂移可控）。
+
 ## v0.29.0 (2026-12-30)
 
 - **Signature-Driven Parameterized Code Mode (`molforge-server/src/eval_vm.rs`)**: Added `HostParamSpec { name, param_type, default_value }` and `params` / `return_type` fields to `HostFunctionSpec`, completing all 33 Rhai host functions so every `name(param: type, ...) -> return` signature can be reconstructed verbatim from its structured parameters. The catalogue remains the single source of truth consumed by `--doctor`, `GET /api/ai/doctor`, MCP `molforge_doctor`, and the desktop API Catalog (existing `name`/`category`/`signature`/`summary`/`mutates` fields are unchanged).

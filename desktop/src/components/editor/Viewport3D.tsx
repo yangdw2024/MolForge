@@ -91,6 +91,8 @@ export const Viewport3D: React.FC<Props> = ({
     uploadMs: 0,
     drawMs: 0,
     vramBytes: 0,
+    surfaceTriangles: 0,
+    surfaceStride: 0,
   });
 
   const [viewSize, setViewSize] = useState({ w: 800, h: 600 });
@@ -586,6 +588,24 @@ export const Viewport3D: React.FC<Props> = ({
           <span className="mono-num hidden md:inline" style={{ color: "var(--text-muted)" }}>
             {telemetry.vramBytes > 0 ? `${(telemetry.vramBytes / 1048576).toFixed(1)} MB` : "—"}
           </span>
+          {telemetry.surfaceTriangles > 0 && (
+            <span
+              className="mono-num hidden md:inline"
+              style={{ color: "var(--text-muted)" }}
+              title="表面三角形数"
+            >
+              △ {telemetry.surfaceTriangles.toLocaleString()}
+            </span>
+          )}
+          {telemetry.surfaceStride > 1 && (
+            <span
+              className="mono-num hidden md:inline rounded px-1 py-0.5 text-[9.5px]"
+              style={{ backgroundColor: "var(--accent-primary)", color: "var(--accent-contrast)" }}
+              title="自适应降采样已生效"
+            >
+              stride ×{telemetry.surfaceStride}
+            </span>
+          )}
         </div>
 
         <button

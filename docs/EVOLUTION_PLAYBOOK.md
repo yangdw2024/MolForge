@@ -265,3 +265,59 @@
 2. **运行历史持久化与导出**：用 `localStorage` 跨会话保留历史，支持一键导出/导入 `.json` 脚本集。
 3. **导入类参数表单的粘贴体验**：为 `import_xyz/mol/pdb/cdxml` 提供多行文本域与文件选择，减少长字符串在单行输入框中的编辑摩擦。
 
+---
+
+## 9. Sprint 6 记录（v0.29.0 → v0.30.0）
+
+### 9.1 诊断（Sprint 起点问题清单）
+
+1. **各向异性/斜交 `.cub` 网格法向畸变**：旧 `gradAt` 只在索引空间做负中心差分并归一化，既未按实际索引跨度归一（网格边界单侧差分会引入 2× 梯度阶跃），也从未用基矩阵 `A = [a0 | a1 | a2]` 的逆转置 `A^{-T}` 映射回物理笛卡尔空间——非等距/斜交网格下法向显著偏离真实径向。
+2. **>1.5M 体素网格缺保真回归**：`stride=2` 自适应路径已存在但无确定性基准，无法证明降采样不破坏等值面拓扑、包围盒与法向精度。
+3. **表面遥测缺失**：渲染引擎没有暴露三角形数/实际步长，HUD 无法提示自适应降采样是否已生效，也无法定位大网格 GPU 缓冲膨胀。
+
+### 9.2 变更
+
+1. **`desktop/src/engine/cubeIsosurface.ts`**：新增 `ADAPTIVE_STRIDE_VOXEL_THRESHOLD`（`1_500_000`）与 `computeAdaptiveStride(dims)`；`extractMarchingTetrahedra` 的 `gradAt` 按 `di/dj/dk = max(1, ip-im)` 归一中心/单侧差分（消除边界 2× 阶跃），再用 `A^{-T}` 把索引空间梯度精确映射到物理空间（`|det(A)| < 1e-18` 时优雅回退到索引空间归一化梯度）；新增可选末参 `options?: { stride?: number }`（钳制为 `>= 1` 有限整数），并在 `SurfaceMeshData` 补齐 `stride` / `triangleCount` / `gridDims`（空网格早退分支亦同步填充）。
+2. **`WebGPUMolEngine.ts` + `Viewport3D.tsx`**：`EngineTelemetry` 新增 `surfaceTriangles`（总三角形数）与 `surfaceStride`（最大步长，无表面时为 `0`），`setSurfaceMeshes` 计算并随既有 `vramBytes` 一起上报、`clearSurfaces` 归零；HUD 在 `surfaceTriangles > 0` 时紧凑展示三角形数，并在 `surfaceStride > 1` 时显示 `stride ×N` 徽章。
+3. **`desktop/tests/webgpu_engine_bench.test.ts`**：新增 3 个确定性回归测试——`128³`（`2,097,152` 体素）高斯球体 `stride=2` 保真、显著各向异性正交网格（`0.25/0.5/1.0 Å`）物理法向精度（永久防回归旧索引空间梯度畸变）、显式 `stride=2` 覆盖双轨对比。
+4. **版本与文档同步**：5 份清单 + `Cargo.lock` + `package-lock.json` + `CHANGELOG.md` + `README.md` / `README_ZH.md` 统一至 `0.30.0`。
+
+### 9.3 门禁实测数据（本地实跑）
+
+| 门禁 | 命令 | 结果 |
+| --- | --- | --- |
+| P2 架构门禁 | `python scripts/ci/verify_architecture_gates.py` | **PASSED（0 violations）** |
+| 版本同步检查 | `python scripts/ci/sync_versions.py --check` | **OK（5 清单 == 0.30.0）** |
+| Rust 全量测试 | `cargo test --workspace --jobs 2` | **全绿（100 tests）** |
+| Rust Clippy | `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` | **0 warnings / 0 errors** |
+| 前端类型检查 | `npm run typecheck` | **exit 0** |
+| 前端 Lint | `npm run lint` | **exit 0** |
+| 前端测试 | `npm test` | **45/45 通过（含 3 个新增保真测试）** |
+| 前端生产构建 | `npm run build` | **exit 0，主 chunk 470.89 kB（无 >500 kB 告警）** |
+
+### 9.4 `128³` 与各向异性实测指标（本地实跑）
+
+| 指标 | 值 |
+| --- | --- |
+| `128³` 体素数 | `2,097,152`（> `1.5M` 阈值） |
+| `computeAdaptiveStride([128,128,128])` | `2` |
+| `128³` 提取顶点 / 三角形 | `104,760` 顶点 / `34,920` 三角形 |
+| `128³` 径向半径平均误差 | `0.00125 Å`（max `0.00706 Å`，体素步长 `0.0945 Å`） |
+| `128³` 解析半径 `R`（σ=2.0, iso=0.25） | `3.3302 Å` |
+| `128³` 法向 vs 径向 `avg |dot|` | `1.00000` |
+| 各向异性（`0.25/0.5/1.0 Å`）顶点 | `6,408` |
+| 各向异性 `avg |dot(n, r̂)|` | `0.99977` |
+
+### 9.5 学到的工程模式
+
+1. **`A^{-T}` 是物理空间法向的唯一正确映射**：对正交非等距网格退化为「分量除以轴长」，但用逆转置统一实现后斜交网格无需特判，一套代码覆盖两种情形。
+2. **退化回退必须显式**：`|det(A)| < 1e-18` 时回退到索引空间归一化梯度，避免奇异基矩阵经除法泄漏 NaN/Inf。
+3. **保真基准用解析场 + 几何不变量**：高斯球/二次球面 + `|dot(n, r̂)|` 与径向误差断言，能永久防回归旧索引空间梯度畸变，且无需真实 `.cub` 样本即可确定性复现。
+4. **遥测字段与 GPU 缓冲生命周期分离**：三角形数/步长在 `setSurfaceMeshes` 计算并随既有遥测快照上报，`clearSurfaces` 归零，HUD 仅在 `>0`/`>1` 时显示，避免无表面时的噪声。
+
+### 9.6 下一阶段候选里程碑（v0.31.0 高杠杆项）
+
+1. **Electron E2E 等值面与遥测纳入门禁**：在 `run-electron-e2e.mjs` 覆盖「加载 `.cub` → 自适应 `stride` 徽章出现 → 高清 PNG 导出」主链路。
+2. **斜交（非正交）网格真实样本测试**：用真实 VASP/Gaussian 斜交 `.cub` 验证 `A^{-T}` 映射在真实数据上的法向精度，补一条端到端样本。
+3. **表面提取性能基准**：对 >1.5M 网格的 `stride=1` vs `stride=2` 提取耗时与显存做确定性对比，指导默认阈值调优。
+
