@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState, useEffect } from "react";
+import React, { lazy, Suspense, useMemo, useRef, useState, useEffect } from "react";
 import {
   BarChart3,
   Bot,
@@ -21,14 +21,14 @@ import { Viewport3D } from "../components/editor/Viewport3D";
 import { PeriodicTableModal } from "../components/editor/PeriodicTableModal";
 import { ChemicalToolRail } from "../components/editor/ChemicalToolRail";
 import { LinterPanel } from "../components/editor/LinterPanel";
-import { PolymerStudioModal } from "../components/editor/PolymerStudioModal";
-import { OpvPipelineModal } from "../components/editor/OpvPipelineModal";
 import { MotifLibraryDrawer } from "../components/editor/MotifLibraryDrawer";
 import { FragmentsLayer } from "../components/layers/FragmentsLayer";
-import { CoordinatesTableModal } from "../components/layers/CoordinatesTableModal";
-import { CalculationSetupModal } from "../components/layers/CalculationSetupModal";
-import { OrbitalLadderModal } from "../components/layers/OrbitalLadderModal";
-import { AiCopilotLayer } from "../components/layers/AiCopilotLayer";
+const OpvPipelineModal = lazy(() => import("../components/editor/OpvPipelineModal").then((m) => ({ default: m.OpvPipelineModal })));
+const PolymerStudioModal = lazy(() => import("../components/editor/PolymerStudioModal").then((m) => ({ default: m.PolymerStudioModal })));
+const CalculationSetupModal = lazy(() => import("../components/layers/CalculationSetupModal").then((m) => ({ default: m.CalculationSetupModal })));
+const OrbitalLadderModal = lazy(() => import("../components/layers/OrbitalLadderModal").then((m) => ({ default: m.OrbitalLadderModal })));
+const CoordinatesTableModal = lazy(() => import("../components/layers/CoordinatesTableModal").then((m) => ({ default: m.CoordinatesTableModal })));
+const AiCopilotLayer = lazy(() => import("../components/layers/AiCopilotLayer").then((m) => ({ default: m.AiCopilotLayer })));
 
 export const EditorView: React.FC = () => {
   const theme = useStudioStore((s) => s.theme);
@@ -696,14 +696,19 @@ export const EditorView: React.FC = () => {
         }}
       />
 
-      <PolymerStudioModal
-        open={polymerOpen}
-        onClose={() => setPolymerOpen(false)}
-        moleculeName={summary?.name ?? "Monomer"}
-        onAssemble={(ra, rb, brk, opts) =>
+      {polymerOpen && (
+        <Suspense fallback={null}>
+          <PolymerStudioModal
+            open={polymerOpen}
+            onClose={() => setPolymerOpen(false)}
+            moleculeName={summary?.name ?? "Monomer"}
+            onAssemble={(ra, rb, brk, opts) =>
           void runTask("拼接聚合物", () => molApi.assemblePolymer2D(ra, rb, brk, opts))
-        }
-      />
+            }
+          />
+
+        </Suspense>
+      )}
 
       <MotifLibraryDrawer
         open={motifOpen}
@@ -733,14 +738,34 @@ export const EditorView: React.FC = () => {
         }}
       />
 
-      <OpvPipelineModal open={opvHubOpen} onClose={() => setOpvHubOpen(false)} />
+      {opvHubOpen && (
+        <Suspense fallback={null}>
+          <OpvPipelineModal open onClose={() => setOpvHubOpen(false)} />
+        </Suspense>
+      )}
 
       {/* Floating Scientific HUD Layers */}
       <FragmentsLayer isOpen={fragmentsOpen} onClose={() => setFragmentsOpen(false)} />
-      <CoordinatesTableModal isOpen={coordinatesOpen} onClose={() => setCoordinatesOpen(false)} />
-      <CalculationSetupModal isOpen={calculationOpen} onClose={() => setCalculationOpen(false)} />
-      <OrbitalLadderModal isOpen={orbitalsOpen} onClose={() => setOrbitalsOpen(false)} />
-      <AiCopilotLayer isOpen={aiCopilotOpen} onClose={() => setAiCopilotOpen(false)} />
+      {coordinatesOpen && (
+        <Suspense fallback={null}>
+          <CoordinatesTableModal isOpen onClose={() => setCoordinatesOpen(false)} />
+        </Suspense>
+      )}
+      {calculationOpen && (
+        <Suspense fallback={null}>
+          <CalculationSetupModal isOpen onClose={() => setCalculationOpen(false)} />
+        </Suspense>
+      )}
+      {orbitalsOpen && (
+        <Suspense fallback={null}>
+          <OrbitalLadderModal isOpen onClose={() => setOrbitalsOpen(false)} />
+        </Suspense>
+      )}
+      {aiCopilotOpen && (
+        <Suspense fallback={null}>
+          <AiCopilotLayer isOpen onClose={() => setAiCopilotOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 };

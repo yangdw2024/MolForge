@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.42.0 (2026-12-31)
+
+- **桌面端前端路由与重型弹窗代码拆分 (`desktop/src/App.tsx` + `desktop/src/views/EditorView.tsx`)**: 将 `App.tsx` 中 8 个顶层视图（`OverviewView`、`LibraryView`、`EditorView`、`AnalysisView`、`HubView`、`JobsView`、`ReportsView`、`SettingsView`）全部迁移为 `React.lazy` 动态导入并包裹主题适配的 `<Suspense fallback={<RouteLoading />}>`；将 `EditorView.tsx` 中 6 个重型条件弹窗与浮层（`OpvPipelineModal`、`PolymerStudioModal`、`CalculationSetupModal`、`OrbitalLadderModal`、`CoordinatesTableModal`、`AiCopilotLayer`）改为仅在打开态时通过 `<Suspense fallback={null}>` 按需挂载，使 `katex`（`261.81 kB` JS / `29.90 kB` CSS）彻底退出首屏主包。生产构建主入口 `dist/assets/index-*.js` 从 **`485.00 kB`（gzip `134.31 kB`）降至 `76.50 kB`（gzip `23.35 kB`，降幅 `-84.2%`）**，拆出 14 个独立异步 chunk，彻底消除逼近 Vite `500 kB` 阈值的膨胀风险。
+- **异步路由切换与零警告回归测试 (`desktop/tests/lazy_routes.test.tsx`)**: 新增异步路由加载单测验证默认 `overview` 路由渲染以及切换至 `analysis`、`settings` 的 `React.lazy` + `Suspense` 异步解析行为，并断言零 React `act(...)` 警告（前端全量测试 67 → 68；Rust 全量测试 110/110 保持全绿）。
+
 ## v0.41.0 (2026-12-31)
 
 - **第 35 个 Rhai 宿主 API `load_sdf_record(text, index) -> bool` (`molforge-core/crates/molforge-server/src/eval_vm.rs`)**: 在单一事实源 `HOST_API_CATALOG` 中新增 `load_sdf_record`（`category: "build"`、`mutates: true`），支持按 1-based 索引从 `$$$$` 分隔的多记录 SDF 载荷中零 panic 解析并载入单个分子至当前活动画布，避免 `screen_sdf` 响应夹带完整 MOL 块导致 MCP 输出预算膨胀；越界索引或损坏记录安全返回 `false` 且不污染当前分子；同步将 CLI `--help`、MCP `molforge_eval`、`lib.rs` 及全链路契约测试从 `34 → 35` 对齐（Rust 全量测试 109 → 110）。

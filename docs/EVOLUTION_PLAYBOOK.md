@@ -760,6 +760,33 @@
 2. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs`，在真机路径回归 OPV 独立溯源包核验与 Code Mode `Multi-SDF Screen` 表格 `Load` / 筛选 / 切片 CSV 导出。
 3. **Code Mode OPV 内置脚本模板与历史包兼容性扩展**：新增 OPV 描述符/拓扑自检模板并补齐历史包跨版本 schema 兼容性单测。
 
+---
+
+## 21. Sprint 18 记录（v0.41.0 → v0.42.0，2026-12-31）
+
+### 21.1 客观体检与垂直切片选型
+- **诊断发现**：在 `v0.41.0` 基线中，桌面端 Vite 生产构建主入口 `dist/assets/index-*.js` 已增至 **`485.00 kB`（gzip `134.31 kB`）**，逼近 Vite `500 kB` 体积警告阈值。静态检查 `desktop/src/App.tsx` 与 `desktop/src/views/EditorView.tsx` 确认：8 个顶层路由视图以及 6 个重型条件弹窗/浮层（含仅在 AI Copilot 打开时才使用的 `katex` 渲染依赖）全部采用静态顶层 `import`，导致 Electron 冷启动首屏一次性解析全量视图与弹窗代码。
+- **切片拍板（由 `codex-cli` 执行代码实现，主控总管独立验收全部 8 项门禁）**：实施 **桌面端前端路由与重型弹窗代码拆分（Code Splitting & Lazy Loading）**，在不改动 Rust 后端与既有 UI 交互的前提下，将主入口包压缩至远低于 `350 kB`。
+
+### 21.2 核心交付
+1. **顶层路由懒加载 (`desktop/src/App.tsx`)**：将 `OverviewView`、`LibraryView`、`EditorView`、`AnalysisView`、`HubView`、`JobsView`、`ReportsView`、`SettingsView` 全部改为 `React.lazy` 动态加载，并新增主题适配的无障碍 `<RouteLoading />` `Suspense` 占位组件。
+2. **重型条件弹窗按需挂载 (`desktop/src/views/EditorView.tsx`)**：将 `OpvPipelineModal`、`PolymerStudioModal`、`CalculationSetupModal`、`OrbitalLadderModal`、`CoordinatesTableModal`、`AiCopilotLayer` 改为 `React.lazy` 且仅在 `open`/`isOpen` 为真时通过 `<Suspense fallback={null}>` 挂载，`katex` 彻底脱离首屏依赖。
+3. **回归单测 (`desktop/tests/lazy_routes.test.tsx`)**：新增异步路由切换测试（`overview → analysis → settings`）并断言零 `act(...)` 警告。
+
+### 21.3 门禁与实测指标（8/8 全绿）
+- `python scripts/ci/sync_versions.py --check`：5 处清单与 lockfile 严格同步至 `0.42.0`（Strict `v0.x`）。
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations，生产源码零 `.unwrap()`/`.expect()`/`panic!`）。
+- `cargo test --workspace --jobs 2`：**110/110 passed**。
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：**0 warnings / 0 errors**。
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 0 问题、`npm test` **9/9 文件 68/68 通过**（0 `act(...)` 警告）、`npm run build` 1.53s 零警告：
+  - 主入口 `dist/assets/index-*.js`：**`485.00 kB → 76.50 kB`（`-84.2%`）**；gzip：**`134.31 kB → 23.35 kB`（`-82.6%`）**。
+  - 共拆出 14 个独立异步 chunk（`EditorView` 163.54 kB、`OpvPipelineModal` 59.24 kB、`AnalysisView` 41.79 kB、`AiCopilotLayer` 34.45 kB + 懒加载 `katex` 261.81 kB 等）。
+
+### 21.4 Sprint 19（v0.43.0）优先候选
+1. **Code Mode 表格导出 JSONL / SDF 命中子集导出**：在 `screen_sdf` 过滤/排序表格视图旁补充「导出命中记录为多记录 `.sdf`」或 `.jsonl` 能力，打通筛选 → 导出 → 下游 OPV/MD 管线闭环。
+2. **OPV Pipeline / DynaMol 跨版本历史溯源包兼容性单测与 Code Mode OPV 内置脚本模板**：补齐 `dynamol.run_bundle.v1` 历史字段兼容测试与一键 OPV 描述符/拓扑自检脚本模板。
+3. **EditorView 2D/3D 子模块按需拆分**：进一步评估将 `EditorView`（`163.54 kB`）内重量级子面板或 WebGPU 管线按需拆分的收益。
+
 
 
 

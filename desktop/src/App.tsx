@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { molApi } from "./services/api";
 import { useStudioStore } from "./store/useStudioStore";
 import { StudioHeader } from "./components/shell/StudioHeader";
@@ -7,14 +7,27 @@ import { InspectorPanel } from "./components/shell/InspectorPanel";
 import { StatusBar } from "./components/shell/StatusBar";
 import { CommandPalette } from "./components/shell/CommandPalette";
 import { NotificationsDrawer } from "./components/shell/NotificationsDrawer";
-import { OverviewView } from "./views/OverviewView";
-import { LibraryView } from "./views/LibraryView";
-import { EditorView } from "./views/EditorView";
-import { AnalysisView } from "./views/AnalysisView";
-import { HubView } from "./views/HubView";
-import { JobsView } from "./views/JobsView";
-import { ReportsView } from "./views/ReportsView";
-import { SettingsView } from "./views/SettingsView";
+const OverviewView = lazy(() => import("./views/OverviewView").then((m) => ({ default: m.OverviewView })));
+const LibraryView = lazy(() => import("./views/LibraryView").then((m) => ({ default: m.LibraryView })));
+const EditorView = lazy(() => import("./views/EditorView").then((m) => ({ default: m.EditorView })));
+const AnalysisView = lazy(() => import("./views/AnalysisView").then((m) => ({ default: m.AnalysisView })));
+const HubView = lazy(() => import("./views/HubView").then((m) => ({ default: m.HubView })));
+const JobsView = lazy(() => import("./views/JobsView").then((m) => ({ default: m.JobsView })));
+const ReportsView = lazy(() => import("./views/ReportsView").then((m) => ({ default: m.ReportsView })));
+const SettingsView = lazy(() => import("./views/SettingsView").then((m) => ({ default: m.SettingsView })));
+
+function RouteLoading() {
+  return (
+    <div
+      className="h-full w-full flex items-center justify-center text-xs"
+      style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-muted)" }}
+      role="status"
+      aria-live="polite"
+    >
+      Loading workspace…
+    </div>
+  );
+}
 
 export function App() {
   const activeRoute = useStudioStore((s) => s.activeRoute);
@@ -135,14 +148,16 @@ export function App() {
         <NavigationRail />
 
         <main className="flex-1 min-w-0 min-h-0 overflow-hidden">
-          {activeRoute === "overview" && <OverviewView />}
-          {activeRoute === "library" && <LibraryView />}
-          {activeRoute === "editor" && <EditorView />}
-          {activeRoute === "analysis" && <AnalysisView />}
-          {activeRoute === "hub" && <HubView />}
-          {activeRoute === "jobs" && <JobsView />}
-          {activeRoute === "reports" && <ReportsView />}
-          {activeRoute === "settings" && <SettingsView />}
+          <Suspense fallback={<RouteLoading />}>
+            {activeRoute === "overview" && <OverviewView />}
+            {activeRoute === "library" && <LibraryView />}
+            {activeRoute === "editor" && <EditorView />}
+            {activeRoute === "analysis" && <AnalysisView />}
+            {activeRoute === "hub" && <HubView />}
+            {activeRoute === "jobs" && <JobsView />}
+            {activeRoute === "reports" && <ReportsView />}
+            {activeRoute === "settings" && <SettingsView />}
+          </Suspense>
         </main>
 
         <InspectorPanel />
