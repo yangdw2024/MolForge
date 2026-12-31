@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "molforge-core"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "encoding_rs",
  "serde",
@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "molforge-server"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "base64",
  "molforge-core",

@@ -9,6 +9,7 @@ import {
   resolveFunctionParams,
   savePersistedHistory,
   serializeHistoryPack,
+  serializeOutputCsv,
   type CodeModeHistoryEntry,
 } from "./codeModeCatalog";
 
@@ -82,6 +83,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   const [script, setScript] = useState<string>(CODE_MODE_RECIPES[0].script);
   const [running, setRunning] = useState(false);
   const [outputJson, setOutputJson] = useState<string>("");
+  const [outputValue, setOutputValue] = useState<unknown>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [activeSummary, setActiveSummary] = useState<string>("");
   const [diagnostic, setDiagnostic] = useState<{
@@ -123,6 +125,8 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     };
   }, []);
 
+  const outputCsv = useMemo(() => serializeOutputCsv(outputValue), [outputValue]);
+
   const filtered = useMemo(() => {
     if (!catalog) return [];
     const q = filterText.trim().toLowerCase();
@@ -163,10 +167,12 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
         ok = false;
         setDiagnostic(res.diagnostic);
         setOutputJson("");
+        setOutputValue(null);
         setLogs(res.diagnostic.logs ?? []);
         summary = `${res.diagnostic.code}: ${res.diagnostic.message}`;
       } else {
         setOutputJson(JSON.stringify(res.value ?? null, null, 2));
+        setOutputValue(res.value ?? null);
         setLogs(res.logs ?? []);
         if (res.active_molecule) {
           setActiveSummary(
@@ -242,6 +248,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
 
   const clearOutput = () => {
     setOutputJson("");
+    setOutputValue(null);
     setLogs([]);
     setDiagnostic(null);
     setActiveSummary("");
@@ -253,19 +260,43 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     savePersistedHistory([]);
   };
 
-  const handleExportHistory = () => {
-    if (history.length === 0) return;
-    const blob = new Blob([serializeHistoryPack(history)], {
-      type: "application/json;charset=utf-8",
-    });
+  const triggerBlobDownload = (content: string, mime: string, filename: string) => {
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "molforge-code-mode-history.json";
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportHistory = () => {
+    if (history.length === 0) return;
+    triggerBlobDownload(
+      serializeHistoryPack(history),
+      "application/json;charset=utf-8",
+      "molforge-code-mode-history.json"
+    );
+  };
+
+  const handleExportOutputJson = () => {
+    if (!outputJson) return;
+    triggerBlobDownload(
+      `${outputJson}\n`,
+      "application/json;charset=utf-8",
+      "molforge-code-mode-output.json"
+    );
+  };
+
+  const handleExportOutputCsv = () => {
+    if (!outputCsv) return;
+    triggerBlobDownload(
+      outputCsv,
+      "text/csv;charset=utf-8",
+      "molforge-code-mode-output.csv"
+    );
   };
 
   const handleImportHistoryFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -670,12 +701,34 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
       )}
 
       {outputJson && (
-        <pre
-          aria-label="Code Mode Output"
-          className="max-h-48 overflow-auto rounded border border-slate-700/70 bg-slate-950 p-2 font-mono text-[11px] text-sky-100"
-        >
-          {outputJson}
-        </pre>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              aria-label="Export Output JSON"
+              onClick={handleExportOutputJson}
+              className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:bg-slate-700"
+            >
+              Export JSON
+            </button>
+            {outputCsv !== null && (
+              <button
+                type="button"
+                aria-label="Export Output CSV"
+                onClick={handleExportOutputCsv}
+                className="rounded border border-emerald-700/70 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/70"
+              >
+                Export CSV
+              </button>
+            )}
+          </div>
+          <pre
+            aria-label="Code Mode Output"
+            className="max-h-48 overflow-auto rounded border border-slate-700/70 bg-slate-950 p-2 font-mono text-[11px] text-sky-100"
+          >
+            {outputJson}
+          </pre>
+        </div>
       )}
 
       {logs.length > 0 && (

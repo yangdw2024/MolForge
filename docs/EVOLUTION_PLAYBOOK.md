@@ -564,6 +564,46 @@
 2. **OPV / DynaMol 产物校验器桌面端联动**：在桌面端 UI 直接调用 `molforge-server --verify-bundle` / 后端 HTTP 校验接口展示 `dynamol.run_bundle.v1` 完整性徽章。
 3. **Code Mode 结果一键导出 JSON/CSV**：为 `CodeModeConsole` 输出面板增加导出按钮，让 `screen_sdf` 的筛选结果可直接下载为结构化文件。
 
+---
+
+## 16. Sprint 13 记录（v0.36.0 → v0.37.0）
+
+- **日期**：2026-12-31
+- **垂直切片目标**：为桌面端 Code Mode 输出面板落地结构化 **JSON 与严格 RFC-4180 CSV 一键导出**，打通 `screen_sdf` 多分子批筛结果直接下载分析的最后一公里。
+- **执行方式**：豆包 CLI 本月付费额度耗尽（`paid_quota_exhausted`），按策略由编排总管通过本地代理桥接直接完成端到端实现与全量八重门禁验证。
+
+### 16.1 核心改动
+
+1. **纯函数表格识别与 RFC-4180 CSV 序列化（`desktop/src/components/common/codeModeCatalog.ts`）**
+   - 新增 `escapeCsvCell`、`extractTabularRows` 与 `serializeOutputCsv`，零额外依赖支持两类表格载荷：`screen_sdf` 返回的 `{ rows: Record<string, unknown>[] }` 以及直接对象数组 `Record<string, unknown>[]`。
+   - 按首次出现顺序确定性计算所有行的字段并集（优雅处理 `screen_sdf` 中成功行与失败行字段不一致的情况），对包含逗号、双引号、`\r`/`\n` 的值及嵌套对象/数组严格按 RFC-4180 双引号转义，并输出标准 `\r\n` 行尾；标量、空数组或非表格对象返回 `null`。
+2. **输出面板导出工具条与共享下载封装（`desktop/src/components/common/CodeModeConsole.tsx`）**
+   - 新增 `outputValue` 状态与 `useMemo(() => serializeOutputCsv(outputValue), [outputValue])`，在 `runScript` 与 `clearOutput` 中同步维护。
+   - 抽取共享 `triggerBlobDownload` 辅助函数（统一供历史导出、`Export JSON` 与 `Export CSV` 复用并即时 `URL.revokeObjectURL` 防内存泄漏）。
+   - 输出面板顶部新增紧凑工具条：任意非空输出提供 `Export JSON`（`molforge-code-mode-output.json`），表格型输出自动显示 `Export CSV`（`molforge-code-mode-output.csv`）。
+3. **测试与文档同步（`desktop/tests/code_mode_console.test.tsx` + 5 处版本清单 + `CHANGELOG.md` / `README.md` / `README_ZH.md`）**
+   - 新增 RFC-4180 CSV 边界单测与 `CodeModeConsole` 导出交互组件测试（覆盖 `screen_sdf` 双按钮展示与 Blob 下载、非表格输出隐藏 CSV 按钮，前端测试 57 → 59，零 `act(...)` 警告）。
+   - 严格锁定 `v0.x`：`sync_versions.py 0.37.0` 同步五处版本清单及锁文件。
+
+### 16.2 外环八重门禁验收结果
+
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations）
+- `python scripts/ci/sync_versions.py --check`：OK（all 5 manifests == `0.37.0`，strict `v0.x` verified）
+- `cargo test --workspace --jobs 2`：108/108 passed
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 0 errors/warnings、`npm test` 7/7 文件 59/59 通过（0 `act(...)` 警告）、`npm run build` 通过（主 chunk `477.97 kB` / gzip `132.34 kB`）
+
+### 16.3 本轮经验沉淀
+
+1. **RFC-4180 严格行尾与 Windows Excel 兼容性**：CSV 序列化必须使用 `\r\n` 行尾并在末行保留终止 `\r\n`，同时对混合 schema 行按首次出现顺序求字段并集，确保 `screen_sdf` 成功/失败混合结果无需二次清洗即可直接导入 Excel 或 pandas。
+2. **jsdom 环境下的 `URL.createObjectURL` 桩测试规范**：jsdom 默认不定义 `URL.createObjectURL`/`URL.revokeObjectURL`，单测应使用带显式函数签名的 `vi.fn<...>` 临时替换并在 `finally` 还原，避免 `vi.spyOn` 报错或触发 `@typescript-eslint/no-unused-vars`。
+
+### 16.4 下一阶段候选里程碑（v0.38.0 高杠杆项）
+
+1. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs` 并在真机路径回归 `Multi-SDF Screen`、JSON/CSV 输出导出与表面遥测 HUD。
+2. **OPV / DynaMol 产物校验器桌面端联动**：在桌面端 UI 直接调用 `molforge-server --verify-bundle` / 后端 HTTP 校验接口展示 `dynamol.run_bundle.v1` 完整性徽章。
+3. **Code Mode 输出筛选表预览与列排序**：在 `CodeModeConsole` 中为 `screen_sdf` 等表格型输出提供可切换的紧凑表格预览视图（Table / Raw JSON）。
+
 
 
 

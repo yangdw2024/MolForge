@@ -219,3 +219,62 @@ export function parseHistoryPack(
   }
   return { ok: true, entries };
 }
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Escape a single cell value according to RFC-4180 CSV rules. */
+export function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  const raw =
+    typeof value === "string"
+      ? value
+      : typeof value === "number" || typeof value === "boolean"
+        ? String(value)
+        : JSON.stringify(value);
+  if (/[",\r\n]/.test(raw)) {
+    return `"${raw.replace(/"/g, '""')}"`;
+  }
+  return raw;
+}
+
+/**
+ * Extract tabular rows from a Code Mode output value (supports both `screen_sdf`
+ * `{ rows: [...] }` payloads and direct arrays of plain objects).
+ */
+export function extractTabularRows(value: unknown): Record<string, unknown>[] | null {
+  let candidate: unknown = null;
+  if (Array.isArray(value)) {
+    candidate = value;
+  } else if (isPlainRecord(value) && Array.isArray(value.rows)) {
+    candidate = value.rows;
+  }
+  if (!Array.isArray(candidate) || candidate.length === 0) return null;
+  if (!candidate.every((item) => isPlainRecord(item))) return null;
+  return candidate;
+}
+
+/** Serialize tabular Code Mode output (`screen_sdf` rows or object array) into RFC-4180 CSV. */
+export function serializeOutputCsv(value: unknown): string | null {
+  const rows = extractTabularRows(value);
+  if (!rows) return null;
+
+  const columns: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    for (const key of Object.keys(row)) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        columns.push(key);
+      }
+    }
+  }
+  if (columns.length === 0) return null;
+
+  const lines: string[] = [columns.map((c) => escapeCsvCell(c)).join(",")];
+  for (const row of rows) {
+    lines.push(columns.map((col) => escapeCsvCell(row[col])).join(","));
+  }
+  return `${lines.join("\r\n")}\r\n`;
+}

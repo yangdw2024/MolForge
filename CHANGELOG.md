@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.37.0 (2026-12-31)
+
+- **Code Mode 结构化结果一键导出 JSON 与 RFC-4180 CSV (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增纯函数 `escapeCsvCell`、`extractTabularRows` 与 `serializeOutputCsv`，自动识别 `screen_sdf` 返回的 `{ rows: [...] }` 批筛表或直接对象数组，按首次出现顺序求字段并集并严格遵循 RFC-4180 规则转义逗号、双引号、CRLF 与嵌套对象；`CodeModeConsole` 输出面板新增紧凑导出工具条，支持任意输出一键下载 `molforge-code-mode-output.json`，表格型输出自动显示 `Export CSV` 一键下载 `molforge-code-mode-output.csv`（复用共享 `triggerBlobDownload` 辅助函数并自动清理 Object URL）。
+- **前端组件与 CSV 序列化单测覆盖 (`desktop/tests/code_mode_console.test.tsx`)**: 新增 `serializeOutputCsv` / `escapeCsvCell` / `extractTabularRows` 边界单测（覆盖 `screen_sdf` 正常/坏记录混合字段并集、直接对象数组、特殊字符转义及标量/普通对象返回 `null`），以及 `CodeModeConsole` 导出交互组件测试（验证表格型输出同时展示 JSON/CSV 按钮并触发 Blob 下载，非表格输出仅展示 JSON 按钮，前端全量测试 57 → 59，零 `act(...)` 警告）。
+
 ## v0.36.0 (2026-12-31)
 
 - **Code Mode 动态宿主函数计数与内置 `Multi-SDF Screen` 一键批筛 Recipe (`desktop/src/components/common/CodeModeConsole.tsx`)**: 消除标题栏硬编码的 `33 Host Fns` 漂移，改为动态绑定实时 `/api/ai/doctor` 返回的 `catalog.length`（断连回退 `34`）；在 `CODE_MODE_RECIPES` 中新增第 4 个只读内置模板 `Multi-SDF Screen`，将当前活动分子与内置水分子 V2000 拼装为 `$$$$` 分隔的多记录 SDF 载荷并直接调用 `screen_sdf(payload, 50)`，零副作用演示批筛工作流。

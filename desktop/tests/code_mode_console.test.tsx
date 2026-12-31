@@ -8,6 +8,8 @@ import {
   CODE_MODE_HISTORY_SCHEMA,
   CODE_MODE_HISTORY_STORAGE_KEY,
   buildParameterizedCall,
+  escapeCsvCell,
+  extractTabularRows,
   formatRhaiLiteral,
   isMultilineParam,
   loadPersistedHistory,
@@ -15,6 +17,7 @@ import {
   resolveFunctionParams,
   savePersistedHistory,
   serializeHistoryPack,
+  serializeOutputCsv,
 } from "../src/components/common/codeModeCatalog";
 import { molApi, type HostFunctionSpec } from "../src/services/api";
 
@@ -537,6 +540,90 @@ describe("CodeModeConsole run history", () => {
     // Existing valid history remains intact on failed import.
     expect(screen.getByLabelText("Run history list").children.length).toBe(1);
   });
+
+  it("exports tabular screen_sdf output as CSV and JSON, and hides CSV for non-tabular output", async () => {
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectUrlSpy = vi.fn<(obj: Blob | MediaSource) => string>(
+      () => "blob:molforge-test"
+    );
+    const revokeObjectUrlSpy = vi.fn<(url: string) => void>(() => undefined);
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = revokeObjectUrlSpy;
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    try {
+      const evalSpy = vi.spyOn(molApi, "evalCodeMode");
+      evalSpy.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          total_in_payload: 2,
+          processed: 2,
+          passed: 1,
+          failed: 1,
+          truncated: false,
+          rows: [
+            {
+              index: 0,
+              name: "Water, pure",
+              ok: true,
+              formula: "H2O",
+              mw: 18.015,
+            },
+            {
+              index: 1,
+              name: "Broken",
+              ok: false,
+              error: 'Bad "MOL" record',
+            },
+          ],
+        },
+        logs: [],
+      });
+
+      render(<CodeModeConsole />);
+      await waitFor(() => {
+        expect(screen.getByText(`Code Mode (Rhai · ${CATALOG.length} Host Fns)`)).toBeTruthy();
+      });
+
+      fireEvent.click(screen.getByText("Run Script"));
+      await waitFor(() => {
+        expect(screen.getByLabelText("Export Output JSON")).toBeTruthy();
+        expect(screen.getByLabelText("Export Output CSV")).toBeTruthy();
+      });
+
+      fireEvent.click(screen.getByLabelText("Export Output CSV"));
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:molforge-test");
+      const csvBlob = createObjectUrlSpy.mock.calls[0][0] as Blob;
+      expect(csvBlob.type).toContain("text/csv");
+
+      // Non-tabular output should offer JSON export only.
+      evalSpy.mockResolvedValueOnce({
+        ok: true,
+        value: { formula: "C6H6", mw: 78.11 },
+        logs: [],
+      });
+      fireEvent.click(screen.getByText("Run Script"));
+      await waitFor(() => {
+        expect(screen.getByLabelText("Code Mode Output").textContent).toContain("C6H6");
+      });
+      expect(screen.getByLabelText("Export Output JSON")).toBeTruthy();
+      expect(screen.queryByLabelText("Export Output CSV")).toBeNull();
+
+      fireEvent.click(screen.getByLabelText("Export Output JSON"));
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(2);
+      const jsonBlob = createObjectUrlSpy.mock.calls[1][0] as Blob;
+      expect(jsonBlob.type).toContain("application/json");
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      clickSpy.mockRestore();
+    }
+  });
 });
 
 describe("codeModeCatalog persistence & multiline helpers", () => {
@@ -615,5 +702,48 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
     expect(
       parseHistoryPack(JSON.stringify({ schema: CODE_MODE_HISTORY_SCHEMA, entries: [] })).ok
     ).toBe(false);
+  });
+
+  it("serializes tabular screen_sdf and object-array outputs to RFC-4180 CSV", () => {
+    expect(escapeCsvCell(null)).toBe("");
+    expect(escapeCsvCell(undefined)).toBe("");
+    expect(escapeCsvCell(42)).toBe("42");
+    expect(escapeCsvCell('a, "b"\nc')).toBe('"a, ""b""\nc"');
+    expect(escapeCsvCell({ ring: 1 })).toBe('"{""ring"":1}"');
+
+    expect(extractTabularRows(null)).toBeNull();
+    expect(extractTabularRows(123)).toBeNull();
+    expect(extractTabularRows({ formula: "H2O" })).toBeNull();
+    expect(extractTabularRows([])).toBeNull();
+    expect(extractTabularRows(["a", "b"])).toBeNull();
+    expect(serializeOutputCsv({ formula: "H2O" })).toBeNull();
+
+    const screenPayload = {
+      total_in_payload: 2,
+      processed: 2,
+      passed: 1,
+      failed: 1,
+      truncated: false,
+      rows: [
+        { index: 0, name: "Water, pure", ok: true, formula: "H2O", mw: 18.015 },
+        { index: 1, name: "Broken", ok: false, error: 'Bad "MOL"\nline' },
+      ],
+    };
+    const csv = serializeOutputCsv(screenPayload);
+    expect(csv).toBe(
+      [
+        "index,name,ok,formula,mw,error",
+        '0,"Water, pure",true,H2O,18.015,',
+        '1,Broken,false,,,"Bad ""MOL""\nline"',
+      ].join("\r\n") + "\r\n"
+    );
+
+    const directCsv = serializeOutputCsv([
+      { id: "m1", score: 0.91 },
+      { id: "m2", score: 0.42, note: "flagged, check" },
+    ]);
+    expect(directCsv).toBe(
+      ["id,score,note", "m1,0.91,", 'm2,0.42,"flagged, check"'].join("\r\n") + "\r\n"
+    );
   });
 });
