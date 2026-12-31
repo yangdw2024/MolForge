@@ -9,8 +9,10 @@ import {
   CODE_MODE_HISTORY_STORAGE_KEY,
   buildParameterizedCall,
   escapeCsvCell,
+  extractTableModel,
   extractTabularRows,
   formatRhaiLiteral,
+  formatTableCell,
   isMultilineParam,
   loadPersistedHistory,
   parseHistoryPack,
@@ -18,6 +20,7 @@ import {
   savePersistedHistory,
   serializeHistoryPack,
   serializeOutputCsv,
+  sortTableRows,
 } from "../src/components/common/codeModeCatalog";
 import { molApi, type HostFunctionSpec } from "../src/services/api";
 
@@ -624,6 +627,72 @@ describe("CodeModeConsole run history", () => {
       clickSpy.mockRestore();
     }
   });
+
+  it("renders tabular screen_sdf output in a sortable Table view with Raw JSON toggle", async () => {
+    const evalSpy = vi.spyOn(molApi, "evalCodeMode");
+    evalSpy.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        total_in_payload: 3,
+        processed: 3,
+        passed: 2,
+        failed: 1,
+        truncated: false,
+        rows: [
+          { index: 0, name: "Benzene", ok: true, mw: 78.114 },
+          { index: 1, name: "Water", ok: true, mw: 18.015 },
+          { index: 2, name: "Broken", ok: false, error: "bad header" },
+        ],
+      },
+      logs: [],
+    });
+
+    render(<CodeModeConsole />);
+    await waitFor(() => {
+      expect(screen.getByText(`Code Mode (Rhai · ${CATALOG.length} Host Fns)`)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("Run Script"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Code Mode Output Table")).toBeTruthy();
+    });
+    expect(screen.getByLabelText("Show Table Output").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByLabelText("Code Mode Output")).toBeNull();
+
+    const getRowNames = () => {
+      const table = screen.getByLabelText("Code Mode Output Table");
+      return Array.from(table.querySelectorAll("tbody tr")).map(
+        (tr) => tr.querySelectorAll("td")[1]?.textContent ?? ""
+      );
+    };
+    expect(getRowNames()).toEqual(["Benzene", "Water", "Broken"]);
+
+    const sortMwBtn = screen.getByLabelText("Sort by mw");
+    fireEvent.click(sortMwBtn);
+    expect(sortMwBtn.closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+    expect(getRowNames()).toEqual(["Water", "Benzene", "Broken"]);
+
+    fireEvent.click(sortMwBtn);
+    expect(sortMwBtn.closest("th")?.getAttribute("aria-sort")).toBe("descending");
+    expect(getRowNames()).toEqual(["Benzene", "Water", "Broken"]);
+
+    fireEvent.click(screen.getByLabelText("Show Raw JSON Output"));
+    expect(screen.queryByLabelText("Code Mode Output Table")).toBeNull();
+    expect(screen.getByLabelText("Code Mode Output").textContent).toContain("Benzene");
+
+    // Non-tabular output hides the view toggle and renders raw JSON directly.
+    evalSpy.mockResolvedValueOnce({
+      ok: true,
+      value: { formula: "CH4", atoms: 5 },
+      logs: [],
+    });
+    fireEvent.click(screen.getByText("Run Script"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Code Mode Output").textContent).toContain("CH4");
+    });
+    expect(screen.queryByLabelText("Output View Mode")).toBeNull();
+    expect(screen.queryByLabelText("Code Mode Output Table")).toBeNull();
+  });
 });
 
 describe("codeModeCatalog persistence & multiline helpers", () => {
@@ -745,5 +814,35 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
     expect(directCsv).toBe(
       ["id,score,note", "m1,0.91,", 'm2,0.42,"flagged, check"'].join("\r\n") + "\r\n"
     );
+  });
+
+  it("extracts table models, sorts columns deterministically with nulls last, and formats cells", () => {
+    expect(extractTableModel({ formula: "H2O" })).toBeNull();
+    expect(extractTableModel([{}])).toBeNull();
+
+    const rows = [
+      { id: "m2", mw: 78.1149, ok: true },
+      { id: "m1", mw: 18.015, ok: true },
+      { id: "m3", ok: false, error: "bad" },
+    ];
+    const model = extractTableModel({ rows });
+    expect(model?.columns).toEqual(["id", "mw", "ok", "error"]);
+
+    const asc = sortTableRows(rows, "mw", "asc");
+    expect(asc.map((r) => r.id)).toEqual(["m1", "m2", "m3"]);
+    const desc = sortTableRows(rows, "mw", "desc");
+    expect(desc.map((r) => r.id)).toEqual(["m2", "m1", "m3"]);
+    // Input array must not be mutated.
+    expect(rows.map((r) => r.id)).toEqual(["m2", "m1", "m3"]);
+
+    const byBool = sortTableRows(rows, "ok", "asc");
+    expect(byBool.map((r) => r.id)).toEqual(["m3", "m2", "m1"]);
+
+    expect(formatTableCell(null)).toBe("—");
+    expect(formatTableCell(undefined)).toBe("—");
+    expect(formatTableCell(true)).toBe("true");
+    expect(formatTableCell(12)).toBe("12");
+    expect(formatTableCell(78.1149)).toBe("78.115");
+    expect(formatTableCell({ a: 1 })).toBe('{"a":1}');
   });
 });

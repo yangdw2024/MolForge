@@ -255,8 +255,18 @@ export function extractTabularRows(value: unknown): Record<string, unknown>[] | 
   return candidate;
 }
 
-/** Serialize tabular Code Mode output (`screen_sdf` rows or object array) into RFC-4180 CSV. */
-export function serializeOutputCsv(value: unknown): string | null {
+export interface CodeModeTableModel {
+  columns: string[];
+  rows: Record<string, unknown>[];
+}
+
+export type TableSortDirection = "asc" | "desc";
+
+/**
+ * Extract a deterministic column-union table model from a Code Mode output value
+ * (`screen_sdf` `{ rows: [...] }` or a direct array of plain objects).
+ */
+export function extractTableModel(value: unknown): CodeModeTableModel | null {
   const rows = extractTabularRows(value);
   if (!rows) return null;
 
@@ -271,10 +281,66 @@ export function serializeOutputCsv(value: unknown): string | null {
     }
   }
   if (columns.length === 0) return null;
+  return { columns, rows };
+}
 
-  const lines: string[] = [columns.map((c) => escapeCsvCell(c)).join(",")];
-  for (const row of rows) {
-    lines.push(columns.map((col) => escapeCsvCell(row[col])).join(","));
+/**
+ * Deterministically sort table rows by a column without mutating the input array.
+ * Null/undefined cells always sort to the end regardless of direction.
+ */
+export function sortTableRows(
+  rows: Record<string, unknown>[],
+  column: string,
+  direction: TableSortDirection
+): Record<string, unknown>[] {
+  const factor = direction === "asc" ? 1 : -1;
+  return rows
+    .map((row, idx) => ({ row, idx }))
+    .sort((a, b) => {
+      const av = a.row[column];
+      const bv = b.row[column];
+      const aMissing = av === null || av === undefined;
+      const bMissing = bv === null || bv === undefined;
+      if (aMissing && bMissing) return a.idx - b.idx;
+      if (aMissing) return 1;
+      if (bMissing) return -1;
+
+      if (typeof av === "number" && typeof bv === "number" && Number.isFinite(av) && Number.isFinite(bv)) {
+        if (av !== bv) return (av - bv) * factor;
+        return a.idx - b.idx;
+      }
+      if (typeof av === "boolean" && typeof bv === "boolean") {
+        if (av !== bv) return (Number(av) - Number(bv)) * factor;
+        return a.idx - b.idx;
+      }
+      const as = typeof av === "string" ? av : JSON.stringify(av);
+      const bs = typeof bv === "string" ? bv : JSON.stringify(bv);
+      const cmp = as.localeCompare(bs, undefined, { numeric: true, sensitivity: "base" });
+      return cmp !== 0 ? cmp * factor : a.idx - b.idx;
+    })
+    .map((item) => item.row);
+}
+
+/** Format a single cell value concisely for inline table preview. */
+export function formatTableCell(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return String(value);
+    return Number.isInteger(value) ? String(value) : Number(value.toFixed(3)).toString();
+  }
+  if (typeof value === "string") return value;
+  return JSON.stringify(value);
+}
+
+/** Serialize tabular Code Mode output (`screen_sdf` rows or object array) into RFC-4180 CSV. */
+export function serializeOutputCsv(value: unknown): string | null {
+  const table = extractTableModel(value);
+  if (!table) return null;
+
+  const lines: string[] = [table.columns.map((c) => escapeCsvCell(c)).join(",")];
+  for (const row of table.rows) {
+    lines.push(table.columns.map((col) => escapeCsvCell(row[col])).join(","));
   }
   return `${lines.join("\r\n")}\r\n`;
 }

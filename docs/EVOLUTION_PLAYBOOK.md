@@ -604,6 +604,45 @@
 2. **OPV / DynaMol 产物校验器桌面端联动**：在桌面端 UI 直接调用 `molforge-server --verify-bundle` / 后端 HTTP 校验接口展示 `dynamol.run_bundle.v1` 完整性徽章。
 3. **Code Mode 输出筛选表预览与列排序**：在 `CodeModeConsole` 中为 `screen_sdf` 等表格型输出提供可切换的紧凑表格预览视图（Table / Raw JSON）。
 
+---
+
+## 17. Sprint 14 记录（v0.37.0 → v0.38.0）
+
+- **日期**：2026-12-31
+- **垂直切片目标**：为桌面端 Code Mode 表格型输出落地**默认内联表格预览、点击列头确定性排序与 `Table / JSON` 视图切换**，与 Sprint 11–13 的 `screen_sdf` 批筛模板及 JSON/CSV 导出形成完整端内分析闭环。
+- **执行方式**：豆包 CLI 本月付费额度耗尽（`paid_quota_exhausted`），按降级策略由编排总管通过本地代理桥接完成端到端实现与全量八重门禁验证。
+
+### 17.1 核心改动
+
+1. **共享表格模型与纯函数确定性排序（`desktop/src/components/common/codeModeCatalog.ts`）**
+   - 新增 `extractTableModel`、`sortTableRows` 与 `formatTableCell`，并将 `serializeOutputCsv` 重构为复用 `extractTableModel`，消除字段并集逻辑重复。
+   - `sortTableRows` 不修改原数组，支持数值、布尔与不区分大小写自然字符串排序，以原始索引作为平局决胜键，并强制将缺失值（`null`/`undefined`）在升序与降序下均沉底。
+2. **Code Mode 内联表格预览与视图切换（`desktop/src/components/common/CodeModeConsole.tsx`）**
+   - 新增 `outputViewMode`（`"table" | "json"`）与 `sortState` 状态；当 `evalCodeMode` 返回表格型结果（`screen_sdf` `{ rows: [...] }` 或对象数组）时默认进入 `Table (N)` 预览视图并重置排序状态，非表格输出自动隐藏切换条并直显原始 JSON。
+   - 输出表格支持点击任意列头切换升序/降序（带 `aria-sort` 语义属性与 `↑`/`↓` 视觉指示），对 `ok` 布尔状态列提供祖母绿/玫红语义高亮，并与 `Export JSON` / `Export CSV` 工具条自然整合。
+3. **测试与文档同步（`desktop/tests/code_mode_console.test.tsx` + 5 处版本清单 + `CHANGELOG.md` / `README.md` / `README_ZH.md`）**
+   - 新增 `extractTableModel` / `sortTableRows` / `formatTableCell` 边界单测及 `CodeModeConsole` 表格渲染、列头排序与 `Table / JSON` 切换组件测试（前端测试 59 → 61，零 `act(...)` 警告）。
+   - 严格锁定 `v0.x`：`sync_versions.py 0.38.0` 同步五处版本清单及锁文件。
+
+### 17.2 外环八重门禁验收结果
+
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations）
+- `python scripts/ci/sync_versions.py --check`：OK（all 5 manifests == `0.38.0`，strict `v0.x` verified）
+- `cargo test --workspace --jobs 2`：108/108 passed
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 0 errors/warnings、`npm test` 7/7 文件 61/61 通过（0 `act(...)` 警告）、`npm run build` 通过（主 chunk `481.33 kB` / gzip `133.32 kB`）
+
+### 17.3 本轮经验沉淀
+
+1. **表格预览与 CSV 导出共享单一事实源**：将列并集提取收敛到 `extractTableModel` 后，前端内联表格与导出的 RFC-4180 CSV 列顺序天然 100% 一致，避免两套代码漂移。
+2. **缺失值沉底对混合批筛表至关重要**：`screen_sdf` 同时包含成功分子（带 `mw`/`formula`）与解析失败行（仅带 `error`），排序时让 `null`/`undefined` 在升序与降序下均固定排在末尾，可防止错误行抢占升序榜单顶部。
+
+### 17.4 下一阶段候选里程碑（v0.39.0 高杠杆项）
+
+1. **OPV / DynaMol 产物校验器桌面端联动**：在桌面端 UI 直接调用 `molforge-server --verify-bundle` / 后端 HTTP 校验接口展示 `dynamol.run_bundle.v1` 完整性徽章。
+2. **Electron E2E 自动化门禁实跑与覆盖深化**：实跑 `run-electron-e2e.mjs` 并在真机路径回归 `Multi-SDF Screen` 表格排序、JSON/CSV 输出导出与表面遥测 HUD。
+3. **Code Mode 表格行筛选与快速检索**：在 `Table` 视图顶部增加轻量关键字过滤与 `Passed Only` 切换，方便从百条级 `screen_sdf` 结果中即时定位目标分子。
+
 
 
 

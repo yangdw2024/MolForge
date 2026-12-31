@@ -3,6 +3,8 @@ import { molApi, type HostFunctionSpec } from "../../services/api";
 import {
   CODE_MODE_HISTORY_LIMIT,
   buildParameterizedCall,
+  extractTableModel,
+  formatTableCell,
   isMultilineParam,
   loadPersistedHistory,
   parseHistoryPack,
@@ -10,7 +12,9 @@ import {
   savePersistedHistory,
   serializeHistoryPack,
   serializeOutputCsv,
+  sortTableRows,
   type CodeModeHistoryEntry,
+  type TableSortDirection,
 } from "./codeModeCatalog";
 
 export interface CodeModeRecipe {
@@ -84,6 +88,11 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   const [running, setRunning] = useState(false);
   const [outputJson, setOutputJson] = useState<string>("");
   const [outputValue, setOutputValue] = useState<unknown>(null);
+  const [outputViewMode, setOutputViewMode] = useState<"table" | "json">("table");
+  const [sortState, setSortState] = useState<{
+    column: string;
+    direction: TableSortDirection;
+  } | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [activeSummary, setActiveSummary] = useState<string>("");
   const [diagnostic, setDiagnostic] = useState<{
@@ -125,7 +134,15 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     };
   }, []);
 
+  const outputTable = useMemo(() => extractTableModel(outputValue), [outputValue]);
   const outputCsv = useMemo(() => serializeOutputCsv(outputValue), [outputValue]);
+  const sortedTableRows = useMemo(() => {
+    if (!outputTable) return [];
+    if (!sortState || !outputTable.columns.includes(sortState.column)) {
+      return outputTable.rows;
+    }
+    return sortTableRows(outputTable.rows, sortState.column, sortState.direction);
+  }, [outputTable, sortState]);
 
   const filtered = useMemo(() => {
     if (!catalog) return [];
@@ -168,11 +185,15 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
         setDiagnostic(res.diagnostic);
         setOutputJson("");
         setOutputValue(null);
+        setSortState(null);
         setLogs(res.diagnostic.logs ?? []);
         summary = `${res.diagnostic.code}: ${res.diagnostic.message}`;
       } else {
-        setOutputJson(JSON.stringify(res.value ?? null, null, 2));
-        setOutputValue(res.value ?? null);
+        const nextVal = res.value ?? null;
+        setOutputJson(JSON.stringify(nextVal, null, 2));
+        setOutputValue(nextVal);
+        setSortState(null);
+        setOutputViewMode(extractTableModel(nextVal) ? "table" : "json");
         setLogs(res.logs ?? []);
         if (res.active_molecule) {
           setActiveSummary(
@@ -249,9 +270,20 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   const clearOutput = () => {
     setOutputJson("");
     setOutputValue(null);
+    setSortState(null);
+    setOutputViewMode("table");
     setLogs([]);
     setDiagnostic(null);
     setActiveSummary("");
+  };
+
+  const handleToggleSort = (column: string) => {
+    setSortState((prev) => {
+      if (prev && prev.column === column) {
+        return { column, direction: prev.direction === "asc" ? "desc" : "asc" };
+      }
+      return { column, direction: "asc" };
+    });
   };
 
   const clearHistory = () => {
@@ -702,32 +734,136 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
 
       {outputJson && (
         <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-end gap-1.5">
-            <button
-              type="button"
-              aria-label="Export Output JSON"
-              onClick={handleExportOutputJson}
-              className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:bg-slate-700"
-            >
-              Export JSON
-            </button>
-            {outputCsv !== null && (
+          <div className="flex items-center justify-between gap-1.5">
+            {outputTable ? (
+              <div className="flex items-center gap-1" role="group" aria-label="Output View Mode">
+                <button
+                  type="button"
+                  aria-label="Show Table Output"
+                  aria-pressed={outputViewMode === "table"}
+                  onClick={() => setOutputViewMode("table")}
+                  className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                    outputViewMode === "table"
+                      ? "border-sky-500/80 bg-sky-950/70 text-sky-200"
+                      : "border-slate-700 bg-slate-800/60 text-slate-300 hover:bg-slate-700"
+                  }`}
+                >
+                  Table ({outputTable.rows.length})
+                </button>
+                <button
+                  type="button"
+                  aria-label="Show Raw JSON Output"
+                  aria-pressed={outputViewMode === "json"}
+                  onClick={() => setOutputViewMode("json")}
+                  className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                    outputViewMode === "json"
+                      ? "border-sky-500/80 bg-sky-950/70 text-sky-200"
+                      : "border-slate-700 bg-slate-800/60 text-slate-300 hover:bg-slate-700"
+                  }`}
+                >
+                  JSON
+                </button>
+              </div>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                aria-label="Export Output CSV"
-                onClick={handleExportOutputCsv}
-                className="rounded border border-emerald-700/70 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/70"
+                aria-label="Export Output JSON"
+                onClick={handleExportOutputJson}
+                className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:bg-slate-700"
               >
-                Export CSV
+                Export JSON
               </button>
-            )}
+              {outputCsv !== null && (
+                <button
+                  type="button"
+                  aria-label="Export Output CSV"
+                  onClick={handleExportOutputCsv}
+                  className="rounded border border-emerald-700/70 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/70"
+                >
+                  Export CSV
+                </button>
+              )}
+            </div>
           </div>
-          <pre
-            aria-label="Code Mode Output"
-            className="max-h-48 overflow-auto rounded border border-slate-700/70 bg-slate-950 p-2 font-mono text-[11px] text-sky-100"
-          >
-            {outputJson}
-          </pre>
+
+          {outputTable && outputViewMode === "table" ? (
+            <div className="max-h-56 overflow-auto rounded border border-slate-700/70 bg-slate-950">
+              <table
+                aria-label="Code Mode Output Table"
+                className="w-full border-collapse text-left font-mono text-[11px] text-slate-200"
+              >
+                <thead className="sticky top-0 bg-slate-900/95 text-slate-300">
+                  <tr>
+                    {outputTable.columns.map((col) => {
+                      const active = sortState?.column === col;
+                      const ariaSort = active
+                        ? sortState.direction === "asc"
+                          ? "ascending"
+                          : "descending"
+                        : "none";
+                      return (
+                        <th
+                          key={col}
+                          aria-sort={ariaSort}
+                          className="border-b border-slate-800 px-2 py-1 font-semibold whitespace-nowrap"
+                        >
+                          <button
+                            type="button"
+                            aria-label={`Sort by ${col}`}
+                            onClick={() => handleToggleSort(col)}
+                            className="inline-flex items-center gap-1 hover:text-sky-300"
+                          >
+                            <span>{col}</span>
+                            {active && (
+                              <span aria-hidden="true">
+                                {sortState.direction === "asc" ? "↑" : "↓"}
+                              </span>
+                            )}
+                          </button>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedTableRows.map((row, rowIdx) => (
+                    <tr
+                      key={rowIdx}
+                      className="border-b border-slate-800/60 last:border-b-0 hover:bg-slate-900/60"
+                    >
+                      {outputTable.columns.map((col) => {
+                        const raw = row[col];
+                        const cellColor =
+                          col === "ok" && typeof raw === "boolean"
+                            ? raw
+                              ? "text-emerald-300"
+                              : "text-rose-300"
+                            : "text-sky-100";
+                        return (
+                          <td
+                            key={col}
+                            className={`px-2 py-1 whitespace-nowrap ${cellColor}`}
+                          >
+                            {formatTableCell(raw)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <pre
+              aria-label="Code Mode Output"
+              className="max-h-48 overflow-auto rounded border border-slate-700/70 bg-slate-950 p-2 font-mono text-[11px] text-sky-100"
+            >
+              {outputJson}
+            </pre>
+          )}
         </div>
       )}
 

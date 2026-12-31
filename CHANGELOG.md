@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.38.0 (2026-12-31)
+
+- **Code Mode 表格型输出内联预览、列排序与 `Table / JSON` 视图切换 (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增纯函数 `extractTableModel`、`sortTableRows` 与 `formatTableCell`，并与 `serializeOutputCsv` 共享确定性字段并集逻辑；`sortTableRows` 不修改原数组，支持数值、布尔与不区分大小写字符串排序且始终将缺失值（`null`/`undefined`）沉底；`CodeModeConsole` 对 `screen_sdf` `{ rows: [...] }` 或对象数组输出默认展示带点击列头排序（`aria-sort` + `↑`/`↓` 指示、`ok` 布尔态高亮）的紧凑表格预览，并可在 `Table (N)` 与原始 `JSON` 视图之间一键切换（非表格输出自动隐藏切换条并直显 JSON）。
+- **表格模型与排序交互回归测试 (`desktop/tests/code_mode_console.test.tsx`)**: 新增 `extractTableModel` / `sortTableRows` / `formatTableCell` 边界单测（覆盖升序/降序、缺失值沉底、不可变性与浮点格式化），以及 `CodeModeConsole` 表格默认渲染、点击列头排序与 `Table / JSON` 切换组件测试（前端全量测试 59 → 61，零 `act(...)` 警告）。
+
 ## v0.37.0 (2026-12-31)
 
 - **Code Mode 结构化结果一键导出 JSON 与 RFC-4180 CSV (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增纯函数 `escapeCsvCell`、`extractTabularRows` 与 `serializeOutputCsv`，自动识别 `screen_sdf` 返回的 `{ rows: [...] }` 批筛表或直接对象数组，按首次出现顺序求字段并集并严格遵循 RFC-4180 规则转义逗号、双引号、CRLF 与嵌套对象；`CodeModeConsole` 输出面板新增紧凑导出工具条，支持任意输出一键下载 `molforge-code-mode-output.json`，表格型输出自动显示 `Export CSV` 一键下载 `molforge-code-mode-output.csv`（复用共享 `triggerBlobDownload` 辅助函数并自动清理 Object URL）。
