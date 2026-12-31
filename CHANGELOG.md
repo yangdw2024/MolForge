@@ -2,6 +2,11 @@
 
 All notable changes to **MolForge** are documented in this file.
 
+## v0.44.0 (2026-12-31)
+
+- **第 36 个 Rhai 宿主 API `export_sdf_subset(text, indices_csv) -> string` (`molforge-core/crates/molforge-server/src/eval_vm.rs`)**: 在单一事实源 `HOST_API_CATALOG` 中新增 `export_sdf_subset`（`category: "export"`、`mutates: false`），支持按 1-based 逗号/空白分隔索引列表从 `$$$$` 多记录 SDF 载荷中零 panic 保序去重抽取命中子集（自动忽略非法/0/越界索引，单次上限 500 条防内存膨胀，且不修改当前活动分子）；同步将 CLI `--help`、MCP `molforge_eval`、`lib.rs` 及全链路契约测试从 `35 → 36` 对齐，新增 `export_sdf_subset_preserves_order_deduplicates_and_ignores_invalid_indices` 单元测试（Rust 全量测试 110 → 111）。
+- **Code Mode 批筛表格一键导出多记录 `.sdf` 命中子集 (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增纯函数 `buildExportSdfSubsetScript(script, recordIndices)` 并扩展 `isMultilineParam` 覆盖 `export_sdf_subset.text`；当 `CodeModeConsole` 展示 `screen_sdf` 批筛表且存在有效 `ok: true` 命中行时，操作条自动渲染 **`Export SDF`** 按钮，按当前筛选并排序后的命中行顺序在后台调用 `export_sdf_subset` 下载 `molforge-screened-hits.sdf`（`chemical/x-mdl-sdfile;charset=utf-8`）同时保留当前批筛表；补齐纯函数与组件回归测试（前端全量测试 70 → 72，零 `act(...)` 警告；主入口稳定保持 `76.50 kB`）。
+
 ## v0.43.0 (2026-12-31)
 
 - **Code Mode 表格切片 JSONL（NDJSON）导出与 OPV 拓扑自检模板 (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**: 新增纯函数 `serializeTableJsonl(rows)` 与 `serializeOutputJsonl(value)`（对表格型输出按行序列化为标准 NDJSON，空切片返回 `""`，非表格输出返回 `null`）；在 `CodeModeConsole` 操作条新增 **`Export JSONL`** 按钮（`application/x-ndjson;charset=utf-8`，自动导出当前经过关键字过滤、`Passed Only` 筛选与列排序后的命中行，非表格输出自动隐藏），打通批筛表向 Python / pandas / OPV 下游管线的直接流式衔接；同时在 `CODE_MODE_RECIPES` 中新增第 5 套内置脚本 **`OPV Topology Audit`**，一键审计当前分子的分子式、分子量、环数、自旋态与拓扑 Lint 状态。

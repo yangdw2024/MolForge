@@ -20,9 +20,9 @@ use serde_json::{json, Value};
 // ---------------------------------------------------------------------------
 
 #[test]
-fn host_api_catalog_has_exactly_35_unique_well_formed_functions() {
+fn host_api_catalog_has_exactly_36_unique_well_formed_functions() {
     let catalog = host_api_catalog();
-    assert_eq!(catalog.len(), 35, "catalogue must contain exactly 35 functions");
+    assert_eq!(catalog.len(), 36, "catalogue must contain exactly 36 functions");
 
     let mut seen = std::collections::HashSet::new();
     for spec in &catalog {
@@ -37,13 +37,13 @@ fn host_api_catalog_has_exactly_35_unique_well_formed_functions() {
         assert!(!spec.summary.is_empty(), "{} has empty summary", spec.name);
     }
 
-    // The doctor payload exposes the same 35 names under `host_functions`.
+    // The doctor payload exposes the same 36 names under `host_functions`.
     let report = doctor_report();
     let names = report["mcp"]["code_mode"]["host_functions"]
         .as_array()
         .expect("host_functions array");
-    assert_eq!(names.len(), 35);
-    assert_eq!(report["mcp"]["code_mode"]["host_function_count"], 35);
+    assert_eq!(names.len(), 36);
+    assert_eq!(report["mcp"]["code_mode"]["host_function_count"], 36);
 }
 
 #[test]
@@ -125,6 +125,7 @@ fn every_catalogued_function_resolves_in_the_real_rhai_engine() {
         ("export_xtb", "export_xtb(\"\", 0, 1)"),
         ("screen_sdf", "screen_sdf(\"\", 10)"),
         ("load_sdf_record", "load_sdf_record(\"\", 1)"),
+        ("export_sdf_subset", "export_sdf_subset(\"\", \"1\")"),
     ];
     assert_eq!(invocations.len(), host_api_catalog().len());
 
@@ -360,7 +361,7 @@ fn mcp_initialization_doctor_and_unknown_method_rejection() {
     let resp = handle_jsonrpc_message(&unknown, &mut session).expect("unknown method response");
     assert_eq!(resp["error"]["code"], -32601);
 
-    // molforge_doctor over MCP exposes the 35-entry catalogue.
+    // molforge_doctor over MCP exposes the 36-entry catalogue.
     let doc = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"molforge_doctor","arguments":{}}});
     let resp = handle_jsonrpc_message(&doc, &mut session).expect("doctor response");
     assert_eq!(resp["result"]["isError"], false);
@@ -368,7 +369,7 @@ fn mcp_initialization_doctor_and_unknown_method_rejection() {
         resp["result"]["structuredContent"]["code_mode_catalog"]
             .as_array()
             .map(|a| a.len()),
-        Some(35)
+        Some(36)
     );
 }
 
@@ -473,8 +474,8 @@ fn doctor_cli_outputs_the_code_mode_catalog() {
         .expect("run --doctor");
     assert!(out.status.success());
     let parsed: Value = serde_json::from_slice(&out.stdout).expect("doctor json");
-    assert_eq!(parsed["code_mode_catalog"].as_array().map(|a| a.len()), Some(35));
-    assert_eq!(parsed["mcp"]["code_mode"]["host_function_count"], 35);
+    assert_eq!(parsed["code_mode_catalog"].as_array().map(|a| a.len()), Some(36));
+    assert_eq!(parsed["mcp"]["code_mode"]["host_function_count"], 36);
 }
 
 #[test]
@@ -578,8 +579,8 @@ fn http_doctor_endpoint_returns_code_mode_catalog_and_requires_auth() {
 
     let body = http_get(port, "/api/ai/doctor", Some(token)).expect("doctor response");
     let parsed: Value = serde_json::from_str(body.trim()).expect("doctor json");
-    assert_eq!(parsed["mcp"]["code_mode"]["host_function_count"], 35);
-    assert_eq!(parsed["code_mode_catalog"].as_array().map(|a| a.len()), Some(35));
+    assert_eq!(parsed["mcp"]["code_mode"]["host_function_count"], 36);
+    assert_eq!(parsed["code_mode_catalog"].as_array().map(|a| a.len()), Some(36));
 
     // The HTTP contract mirrors the CLI: structured params + return_type per
     // catalogue entry, with a 5-argument export_gjf carrying defaults.

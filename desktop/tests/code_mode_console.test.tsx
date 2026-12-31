@@ -7,6 +7,7 @@ import {
 import {
   CODE_MODE_HISTORY_SCHEMA,
   CODE_MODE_HISTORY_STORAGE_KEY,
+  buildExportSdfSubsetScript,
   buildLoadSdfRecordScript,
   buildParameterizedCall,
   escapeCsvCell,
@@ -1117,6 +1118,106 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
       doctorSpy.mockRestore();
       evalSpy.mockRestore();
     } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      clickSpy.mockRestore();
+    }
+  });
+
+  it("rewrites trailing screen_sdf scripts into deduplicated export_sdf_subset calls", () => {
+    expect(isMultilineParam("export_sdf_subset", "text")).toBe(true);
+    expect(isMultilineParam("export_sdf_subset", "indices_csv")).toBe(false);
+
+    const script = 'let payload = "A\\n$$$$\\nB\\n$$$$\\n";\nscreen_sdf(payload, 50)';
+    expect(buildExportSdfSubsetScript(script, [2, 0, -1, 1, 2, 1.5])).toBe(
+      'let payload = "A\\n$$$$\\nB\\n$$$$\\n";\nexport_sdf_subset(payload, "2,1")'
+    );
+    expect(buildExportSdfSubsetScript(script, [0, -3])).toBeNull();
+    expect(buildExportSdfSubsetScript("formula()", [1])).toBeNull();
+  });
+
+  it("exports filtered/sorted screen_sdf hits via Export SDF while preserving the table", async () => {
+    const readBlob = (blob: Blob) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+        reader.readAsText(blob);
+      });
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectUrlSpy = vi.fn<(obj: Blob | MediaSource) => string>(
+      () => "blob:molforge-sdf"
+    );
+    const revokeObjectUrlSpy = vi.fn<(url: string) => void>(() => undefined);
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = revokeObjectUrlSpy;
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      version: "0.44.0",
+      status: "ok",
+      engines: {},
+      code_mode_catalog: CATALOG,
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+    const evalSpy = vi.spyOn(molApi, "evalCodeMode");
+    evalSpy
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          rows: [
+            { index: 1, name: "Benzene", ok: true, mw: 78.11 },
+            { index: 2, name: "Water", ok: true, mw: 18.02 },
+            { index: 3, name: "Broken", ok: false, error: "bad header" },
+          ],
+        },
+        logs: [],
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: "Water\nM  END\n$$$$\nBenzene\nM  END\n$$$$\n",
+        logs: [],
+      });
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => {
+        expect(screen.getByText(`Code Mode (Rhai · ${CATALOG.length} Host Fns)`)).toBeTruthy();
+      });
+
+      fireEvent.click(screen.getByText("Multi-SDF Screen"));
+      fireEvent.click(screen.getByText("Run Script"));
+      await waitFor(() => {
+        expect(screen.getByLabelText("Export Screened SDF Subset")).toBeTruthy();
+      });
+
+      // Sort ascending by mw so Water (#2) precedes Benzene (#1), then export SDF hits.
+      fireEvent.click(screen.getByLabelText("Sort by mw"));
+      fireEvent.click(screen.getByLabelText("Export Screened SDF Subset"));
+
+      await waitFor(() => {
+        expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(evalSpy).toHaveBeenCalledTimes(2);
+      expect(evalSpy.mock.calls[1][0]).toContain('export_sdf_subset(payload, "2,1")');
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:molforge-sdf");
+
+      const sdfBlob = createObjectUrlSpy.mock.calls[0][0] as Blob;
+      expect(sdfBlob.type).toContain("chemical/x-mdl-sdfile");
+      const sdfText = await readBlob(sdfBlob);
+      expect(sdfText).toContain("Water");
+      expect(sdfText).toContain("$$$$");
+
+      // The screening table remains visible after exporting hits.
+      expect(screen.getByLabelText("Code Mode Output Table")).toBeTruthy();
+      unmount();
+    } finally {
+      doctorSpy.mockRestore();
+      evalSpy.mockRestore();
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
       clickSpy.mockRestore();

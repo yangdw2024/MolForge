@@ -65,7 +65,7 @@ pub struct HostParamSpec {
     pub default_value: &'static str,
 }
 
-/// The complete, ordered catalogue of the 35 registered Rhai host functions.
+/// The complete, ordered catalogue of the 36 registered Rhai host functions.
 ///
 /// Categories: `inspect` (read-only queries), `build` (load/replace molecule),
 /// `edit` (mutate in place), `geometry` (spatial analysis), `export`
@@ -106,6 +106,7 @@ pub const HOST_API_CATALOG: &[HostFunctionSpec] = &[
     HostFunctionSpec { name: "export_xtb", category: "qc", signature: "export_xtb(method: string, charge: int, mult: int) -> string", summary: "Generate an xTB input file.", params: &[HostParamSpec { name: "method", param_type: "string", default_value: "GFN2-xTB" }, HostParamSpec { name: "charge", param_type: "int", default_value: "0" }, HostParamSpec { name: "mult", param_type: "int", default_value: "1" }], return_type: "string", mutates: false },
     HostFunctionSpec { name: "screen_sdf", category: "inspect", signature: "screen_sdf(text: string, max_records: int) -> map", summary: "Split and screen a multi-record SDF payload ($$$$-delimited) without mutating the active molecule.", params: &[HostParamSpec { name: "text", param_type: "string", default_value: "" }, HostParamSpec { name: "max_records", param_type: "int", default_value: "100" }], return_type: "map", mutates: false },
     HostFunctionSpec { name: "load_sdf_record", category: "build", signature: "load_sdf_record(text: string, index: int) -> bool", summary: "Load a 1-based record from a multi-record SDF payload ($$$$-delimited) into the active molecule.", params: &[HostParamSpec { name: "text", param_type: "string", default_value: "" }, HostParamSpec { name: "index", param_type: "int", default_value: "1" }], return_type: "bool", mutates: true },
+    HostFunctionSpec { name: "export_sdf_subset", category: "export", signature: "export_sdf_subset(text: string, indices_csv: string) -> string", summary: "Extract an ordered, deduplicated multi-record SDF subset by 1-based indices CSV without mutating the active molecule.", params: &[HostParamSpec { name: "text", param_type: "string", default_value: "" }, HostParamSpec { name: "indices_csv", param_type: "string", default_value: "1" }], return_type: "string", mutates: false },
 ];
 
 /// Returns the full structured host-function catalogue (single source of truth).
@@ -421,6 +422,40 @@ pub fn eval_mol_script(
             true
         });
     }
+    engine.register_fn(
+        "export_sdf_subset",
+        move |text: &str, indices_csv: &str| -> String {
+            const MAX_SUBSET_RECORDS: usize = 500;
+            let records = split_sdf_records(text);
+            if records.is_empty() {
+                return String::new();
+            }
+            let mut seen = std::collections::HashSet::new();
+            let mut out = String::new();
+            let mut count = 0usize;
+            for token in indices_csv.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
+                let trimmed = token.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(one_based) = trimmed.parse::<usize>() else {
+                    continue;
+                };
+                if one_based == 0 || !seen.insert(one_based) {
+                    continue;
+                }
+                if let Some(rec) = records.get(one_based - 1) {
+                    out.push_str(rec.trim_end_matches(['\r', '\n']));
+                    out.push_str("\n$$$$\n");
+                    count += 1;
+                    if count >= MAX_SUBSET_RECORDS {
+                        break;
+                    }
+                }
+            }
+            out
+        },
+    );
     {
         let m = Rc::clone(&shared_mol);
         engine.register_fn(
@@ -710,7 +745,7 @@ mod tests {
     #[test]
     fn host_catalog_is_complete_unique_and_well_formed() {
         let catalog = host_api_catalog();
-        assert_eq!(catalog.len(), 35, "expected exactly 35 host functions");
+        assert_eq!(catalog.len(), 36, "expected exactly 36 host functions");
 
         let allowed: &[&str] = &["inspect", "build", "edit", "geometry", "export", "qc"];
         let mut names = std::collections::HashSet::new();
@@ -787,6 +822,35 @@ mod tests {
         assert_eq!(out.value["after_oob_formula"], "H2O");
         assert_eq!(out.value["zero"], false);
         assert_eq!(active.name, "sdf_record_2");
+    }
+
+    #[test]
+    fn export_sdf_subset_preserves_order_deduplicates_and_ignores_invalid_indices() {
+        let mut active = build_preset("caffeine").expect("caffeine preset");
+        let before_atoms = active.atoms.len();
+        let before_name = active.name.clone();
+        let script = r#"
+            load_preset("benzene");
+            let benzene = export_mol();
+            load_preset("water");
+            let water = export_mol();
+            load_preset("caffeine");
+            let payload = benzene + "\n$$$$\n" + water + "\n$$$$\n";
+            let subset = export_sdf_subset(payload, "2, 0, bad, 99, 1, 2");
+            let empty_subset = export_sdf_subset(payload, "0, -1, nope, 99");
+            let rescreened = screen_sdf(subset, 10);
+            #{ subset: subset, empty_subset: empty_subset, rescreened: rescreened }
+        "#;
+        let out = eval_mol_script(script, &mut active, None).expect("subset script");
+        assert_eq!(out.value["empty_subset"], "");
+        let rows = out.value["rescreened"]["rows"]
+            .as_array()
+            .expect("rescreened rows");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["formula"], "H2O");
+        assert_eq!(rows[1]["formula"], "C6H6");
+        assert_eq!(active.atoms.len(), before_atoms);
+        assert_eq!(active.name, before_name);
     }
 
     #[test]

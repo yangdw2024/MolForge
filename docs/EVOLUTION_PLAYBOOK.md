@@ -812,6 +812,31 @@
 2. **OPV / DynaMol 历史溯源包跨版本 schema 兼容性单测**：在 Rust 集成测试中覆盖 `dynamol.run_bundle.v1` 旧版可选字段缺省与扩展字段向后兼容回归。
 3. **EditorView 重量级 2D/3D 面板进一步按需拆分**：评估将 `EditorView`（`163.54 kB`）内 2D/3D 独立子模块拆分的体积收益。
 
+---
+
+## 23. Sprint 20 记录（v0.43.0 → v0.44.0，2026-12-31）
+
+### 23.1 客观体检与垂直切片选型
+- **诊断发现**：Sprint 17–19 已打通 `screen_sdf` 批筛表、一键单分子 `Load` 与筛选切片 CSV / JSONL 导出，但用户在完成 50+ 分子批筛、关键字过滤与按分子量/性质排序后，仍无法将「过滤并排序后的命中分子子集」直接导出为单个多记录 `.sdf` 文件交由下游 OPV / 分子对接 / GROMACS 管线继续处理。本轮 `codex-cli` 仍处于冷却期，由编排总管直接完成全栈 Rust + TypeScript 垂直切片并独立复核全部 8 项门禁。
+- **切片拍板**：实现 **第 36 个 Rhai 宿主函数 `export_sdf_subset(text, indices_csv) -> string` + 桌面端 Code Mode 一键 `Export SDF` 闭环**。
+
+### 23.2 核心交付
+1. **Rust 沙箱第 36 个宿主 API (`molforge-core/crates/molforge-server/src/eval_vm.rs`)**：新增 `export_sdf_subset(text: string, indices_csv: string) -> string`（`category: "export"`、`mutates: false`），复用 `split_sdf_records` 按 1-based 索引保序去重抽取多记录 `$$$$` 子集，安全忽略非法/0/越界索引，单次上限 500 条防内存膨胀；同步更新 `lib.rs`、`main.rs`、`mcp.rs`、`cli_smoke_v021.rs`、`eval_mcp_security_v026.rs` 契约至 `36`，新增 `export_sdf_subset_preserves_order_deduplicates_and_ignores_invalid_indices` 单元测试。
+2. **桌面端批筛子集导出闭环 (`desktop/src/components/common/codeModeCatalog.ts` + `CodeModeConsole.tsx`)**：新增 `buildExportSdfSubsetScript(script, recordIndices)` 与 `isMultilineParam("export_sdf_subset", "text")`；在 `CodeModeConsole` 操作条按条件渲染 **`Export SDF`** 按钮，后台调用 `export_sdf_subset` 按当前筛选/排序顺序导出 `molforge-screened-hits.sdf`（`chemical/x-mdl-sdfile;charset=utf-8`）且保留当前批筛表。
+3. **回归单测 (`desktop/tests/code_mode_console.test.tsx`)**：新增 2 项测试覆盖脚本改写边界（保序、去重、非法索引过滤）及排序后点击 `Export SDF` 断言调用参数、`.sdf` Blob 内容与表格保留。
+
+### 23.3 门禁与实测指标（8/8 全绿）
+- `python scripts/ci/sync_versions.py --check`：5 处清单与 lockfile 严格同步至 `0.44.0`（Strict `v0.x`）。
+- `python scripts/ci/verify_architecture_gates.py`：PASSED（0 violations，生产源码零 `.unwrap()`/`.expect()`/`panic!`）。
+- `cargo test --workspace --jobs 2`：**111/111 passed**（110 → 111）。
+- `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：**0 warnings / 0 errors**。
+- `desktop`: `npm run typecheck` 通过、`npm run lint` 0 问题、`npm test` **9/9 文件 72/72 通过**（70 → 72，0 `act(...)` 警告）、`npm run build` 3.69s 零警告（主入口 `index-*.js` 保持 **`76.50 kB` / gzip `23.34 kB`**）。
+
+### 23.4 Sprint 21（v0.45.0）优先候选
+1. **OPV / DynaMol 历史溯源包跨版本 schema 兼容性单测**：在 Rust 集成测试中覆盖 `dynamol.run_bundle.v1` 旧版可选字段缺省、未知扩展字段向后兼容及损坏 JSON fail-closed 回归。
+2. **EditorView 子模块进一步按需拆分**：评估将 `EditorView`（`163.54 kB`）内 2D/3D 重量级子面板或 WebGPU 管线按需拆分的冷启动收益。
+3. **Code Mode 参数表单示例校验与多行文本快捷上传（`.sdf` / `.xyz` / `.mol`）**：在 `screen_sdf` / `import_*` 参数表单旁支持直接拖入或选择本地文件填充多行载荷。
+
 
 
 

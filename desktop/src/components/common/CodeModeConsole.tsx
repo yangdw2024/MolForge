@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { molApi, type HostFunctionSpec } from "../../services/api";
 import {
   CODE_MODE_HISTORY_LIMIT,
-  buildParameterizedCall,
+  buildExportSdfSubsetScript,
   buildLoadSdfRecordScript,
+  buildParameterizedCall,
   extractTableModel,
   filterTableRows,
   formatTableCell,
@@ -189,6 +190,21 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     if (!outputTable) return null;
     return serializeTableJsonl(sortedTableRows);
   }, [outputTable, sortedTableRows]);
+  const exportSdfSubsetScript = useMemo(() => {
+    if (!canLoadSdfRows) return null;
+    const indices: number[] = [];
+    for (const row of sortedTableRows) {
+      if (
+        row.ok === true &&
+        typeof row.index === "number" &&
+        Number.isInteger(row.index) &&
+        row.index >= 1
+      ) {
+        indices.push(row.index);
+      }
+    }
+    return buildExportSdfSubsetScript(lastRunScript, indices);
+  }, [canLoadSdfRows, lastRunScript, sortedTableRows]);
 
   const filtered = useMemo(() => {
     if (!catalog) return [];
@@ -421,6 +437,34 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     );
   };
 
+  const handleExportOutputSdf = async () => {
+    if (!exportSdfSubsetScript || running) return;
+    setRunning(true);
+    setDiagnostic(null);
+    try {
+      const res = await molApi.evalCodeMode(exportSdfSubsetScript);
+      if (res.ok && typeof res.value === "string" && res.value.trim().length > 0) {
+        triggerBlobDownload(
+          res.value,
+          "chemical/x-mdl-sdfile;charset=utf-8",
+          "molforge-screened-hits.sdf"
+        );
+      } else if (!res.ok) {
+        setDiagnostic(res.diagnostic ?? null);
+      }
+    } catch (e) {
+      setDiagnostic({
+        code: "NETWORK_ERROR",
+        message: String(e),
+        line: null,
+        column: null,
+        how_to_fix: "Ensure molforge-server is running and retry Export SDF.",
+      });
+    } finally {
+      setRunning(false);
+    }
+  };
+
   const handleImportHistoryFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -457,7 +501,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold text-sky-300">
-          Code Mode (Rhai · {catalog ? catalog.length : 35} Host Fns)
+          Code Mode (Rhai · {catalog ? catalog.length : 36} Host Fns)
         </span>
         <div className="flex flex-wrap gap-1">
           {CODE_MODE_RECIPES.map((r) => (
@@ -888,6 +932,17 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                   className="rounded border border-amber-700/70 bg-amber-950/60 px-2 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-900/70"
                 >
                   Export JSONL
+                </button>
+              )}
+              {exportSdfSubsetScript !== null && (
+                <button
+                  type="button"
+                  aria-label="Export Screened SDF Subset"
+                  disabled={running}
+                  onClick={() => void handleExportOutputSdf()}
+                  className="rounded border border-sky-700/70 bg-sky-950/60 px-2 py-0.5 text-[10px] font-medium text-sky-200 hover:bg-sky-900/70 disabled:opacity-40"
+                >
+                  Export SDF
                 </button>
               )}
             </div>

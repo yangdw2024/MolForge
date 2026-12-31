@@ -101,7 +101,9 @@ export interface CodeModeHistoryEntry {
  */
 export function isMultilineParam(fnName: string, paramName: string): boolean {
   if (
-    (fnName === "screen_sdf" || fnName === "load_sdf_record") &&
+    (fnName === "screen_sdf" ||
+      fnName === "load_sdf_record" ||
+      fnName === "export_sdf_subset") &&
     paramName === "text"
   ) {
     return true;
@@ -120,6 +122,27 @@ export function buildLoadSdfRecordScript(
   );
   if (!match || match.index === undefined) return null;
   return `${script.slice(0, match.index)}load_sdf_record(${match[1].trim()}, ${recordIndex})`;
+}
+
+/** Replace a trailing screen_sdf call with an ordered, deduplicated export_sdf_subset call. */
+export function buildExportSdfSubsetScript(
+  script: string,
+  recordIndices: number[]
+): string | null {
+  const seen = new Set<number>();
+  const valid: number[] = [];
+  for (const idx of recordIndices) {
+    if (Number.isInteger(idx) && idx >= 1 && !seen.has(idx)) {
+      seen.add(idx);
+      valid.push(idx);
+    }
+  }
+  if (valid.length === 0) return null;
+  const match = script.match(
+    /screen_sdf\(\s*([^,\n]+?)\s*,\s*[^)\n]+\)\s*;?\s*$/
+  );
+  if (!match || match.index === undefined) return null;
+  return `${script.slice(0, match.index)}export_sdf_subset(${match[1].trim()}, ${JSON.stringify(valid.join(","))})`;
 }
 
 function sanitizeHistoryEntries(
