@@ -6,6 +6,7 @@ import {
   buildLoadSdfRecordScript,
   buildParameterizedCall,
   extractTableModel,
+  filterHistoryEntries,
   filterTableRows,
   formatTableCell,
   isMultilineParam,
@@ -20,6 +21,7 @@ import {
   sortTableRows,
   validateMultilineParamFile,
   type CodeModeHistoryEntry,
+  type CodeModeHistoryStatusFilter,
   type TableSortDirection,
 } from "./codeModeCatalog";
 
@@ -145,8 +147,17 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   const [dragActiveParam, setDragActiveParam] = useState<string | null>(null);
   const [history, setHistory] = useState<CodeModeHistoryEntry[]>(() => loadPersistedHistory());
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [historyStatusFilter, setHistoryStatusFilter] =
+    useState<CodeModeHistoryStatusFilter>("all");
   const [historyImportError, setHistoryImportError] = useState<string | null>(null);
   const historyFileInputRef = useRef<HTMLInputElement | null>(null);
+  const filteredHistory = useMemo(
+    () => filterHistoryEntries(history, historyStatusFilter, historyQuery),
+    [history, historyStatusFilter, historyQuery]
+  );
+  const historyOkCount = useMemo(() => history.filter((e) => e.ok).length, [history]);
+  const historyErrorCount = history.length - historyOkCount;
 
   useEffect(() => {
     let cancelled = false;
@@ -466,6 +477,8 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
 
   const clearHistory = () => {
     setHistory([]);
+    setHistoryQuery("");
+    setHistoryStatusFilter("all");
     setHistoryImportError(null);
     savePersistedHistory([]);
   };
@@ -940,55 +953,91 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
               <span className="text-[11px] text-slate-500">No runs recorded yet.</span>
             ) : (
               <>
-                <ul
-                  aria-label="Run history list"
-                  className="max-h-40 space-y-1 overflow-auto pr-1"
-                >
-                  {history.map((entry) => (
-                    <li
-                      key={entry.id}
-                      className="rounded border border-slate-700/60 bg-slate-900 px-2 py-1"
+                <div className="flex flex-wrap items-center gap-1">
+                  <input
+                    type="text"
+                    aria-label="Filter run history"
+                    value={historyQuery}
+                    onChange={(e) => setHistoryQuery(e.target.value)}
+                    placeholder="Search script or summary..."
+                    className="min-w-[140px] flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-200 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                  />
+                  {(
+                    [
+                      { key: "all", label: `All (${history.length})`, activeCls: "border-sky-400 bg-sky-900/60 text-sky-100" },
+                      { key: "ok", label: `OK (${historyOkCount})`, activeCls: "border-emerald-400 bg-emerald-900/60 text-emerald-100" },
+                      { key: "error", label: `Error (${historyErrorCount})`, activeCls: "border-rose-400 bg-rose-900/60 text-rose-100" },
+                    ] as const
+                  ).map(({ key, label, activeCls }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-label={`Filter history: ${key}`}
+                      aria-pressed={historyStatusFilter === key}
+                      onClick={() => setHistoryStatusFilter(key)}
+                      className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                        historyStatusFilter === key
+                          ? activeCls
+                          : "border-slate-600/70 bg-slate-800 text-slate-300 hover:border-slate-400"
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`font-mono text-[10px] ${
-                            entry.ok ? "text-emerald-300" : "text-rose-300"
-                          }`}
-                        >
-                          {entry.ok ? "ok" : "fail"}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400">
-                          {entry.summary}
-                        </span>
-                        <span className="text-[10px] text-slate-600">
-                          {new Date(entry.timestamp).toLocaleTimeString()}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
-                        {entry.script}
-                      </div>
-                      <div className="mt-1 flex gap-1">
-                        <button
-                          type="button"
-                          aria-label={`Load history ${entry.id}`}
-                          onClick={() => setScript(entry.script)}
-                          className="rounded border border-slate-600/70 bg-slate-800 px-1.5 py-0.5 text-[10px] text-sky-200 hover:border-sky-400"
-                        >
-                          Load
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Re-run history ${entry.id}`}
-                          disabled={running}
-                          onClick={() => void runScript(entry.script)}
-                          className="rounded border border-slate-600/70 bg-slate-800 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:border-emerald-400 disabled:opacity-40"
-                        >
-                          Re-run
-                        </button>
-                      </div>
-                    </li>
+                      {label}
+                    </button>
                   ))}
-                </ul>
+                </div>
+                {filteredHistory.length === 0 ? (
+                  <span className="text-[11px] text-slate-500">No matching history entries.</span>
+                ) : (
+                  <ul
+                    aria-label="Run history list"
+                    className="max-h-40 space-y-1 overflow-auto pr-1"
+                  >
+                    {filteredHistory.map((entry) => (
+                      <li
+                        key={entry.id}
+                        className="rounded border border-slate-700/60 bg-slate-900 px-2 py-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`font-mono text-[10px] ${
+                              entry.ok ? "text-emerald-300" : "text-rose-300"
+                            }`}
+                          >
+                            {entry.ok ? "ok" : "fail"}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400">
+                            {entry.summary}
+                          </span>
+                          <span className="text-[10px] text-slate-600">
+                            {new Date(entry.timestamp).toLocaleTimeString()}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
+                          {entry.script}
+                        </div>
+                        <div className="mt-1 flex gap-1">
+                          <button
+                            type="button"
+                            aria-label={`Load history ${entry.id}`}
+                            onClick={() => setScript(entry.script)}
+                            className="rounded border border-slate-600/70 bg-slate-800 px-1.5 py-0.5 text-[10px] text-sky-200 hover:border-sky-400"
+                          >
+                            Load
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Re-run history ${entry.id}`}
+                            disabled={running}
+                            onClick={() => void runScript(entry.script)}
+                            className="rounded border border-slate-600/70 bg-slate-800 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:border-emerald-400 disabled:opacity-40"
+                          >
+                            Re-run
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <button
                   type="button"
                   onClick={clearHistory}

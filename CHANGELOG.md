@@ -5,6 +5,9 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Desktop Code Mode
+- **Run History Search & Status Filter (`codeModeCatalog.ts` & `CodeModeConsole.tsx`)**:
+  - Exported `CodeModeHistoryStatusFilter` and `filterHistoryEntries` and added a live search box (`Filter run history`) plus `All` / `OK` / `Error` status filter pills with entry counts and empty-match feedback inside the Run History panel; clearing history also resets active search/status filters.
+  - Added 2 Vitest tests in `desktop/tests/code_mode_console.test.tsx` (`33 -> 35`, Desktop total `79 -> 81`).
 - **Multiline Parameter Binary-Extension Guard & One-Click Clear (`codeModeCatalog.ts` & `CodeModeConsole.tsx`)**:
   - Added fail-closed `DISALLOWED_PARAM_BINARY_EXTENSIONS` validation inside `validateMultilineParamFile` (blocking `.png`, `.jpg`, `.pdf`, `.zip`, `.exe`, `.cdx`, etc. with a clear plain-text format hint before `FileReader` reads the file) and added a disabled-when-empty **`Clear`** button inside multiline parameter forms that resets both textarea content and file status/alert badges.
   - Extended unit & component Vitest coverage in `desktop/tests/code_mode_console.test.tsx` for binary extension rejection (case-insensitive `.PDF`, ChemDraw binary `.cdx`, `.png`, `.zip`, `.exe`) and one-click `Clear` state reset.

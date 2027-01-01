@@ -14,6 +14,7 @@ import {
   escapeCsvCell,
   extractTableModel,
   extractTabularRows,
+  filterHistoryEntries,
   filterTableRows,
   formatRhaiLiteral,
   formatTableCell,
@@ -1415,6 +1416,97 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
       expect(screen.queryByRole("alert")).toBeNull();
       expect(screen.queryByRole("status")).toBeNull();
       expect(clearBtn.disabled).toBe(true);
+
+      unmount();
+    } finally {
+      doctorSpy.mockRestore();
+    }
+  });
+
+  it("filterHistoryEntries filters by status (all/ok/error) and case-insensitive query", () => {
+    const sample = [
+      {
+        id: "h1",
+        script: 'build_smiles("c1ccccc1")',
+        ok: true,
+        summary: "6 atoms, C6H6",
+        timestamp: 1000,
+      },
+      {
+        id: "h2",
+        script: 'screen_sdf("bad")',
+        ok: false,
+        summary: "ParseError: unexpected EOF",
+        timestamp: 2000,
+      },
+      {
+        id: "h3",
+        script: "export_xyz()",
+        ok: true,
+        summary: "Exported 12 atoms",
+        timestamp: 3000,
+      },
+    ];
+
+    expect(filterHistoryEntries(sample, "all", "").map((e) => e.id)).toEqual(["h1", "h2", "h3"]);
+    expect(filterHistoryEntries(sample, "ok", "").map((e) => e.id)).toEqual(["h1", "h3"]);
+    expect(filterHistoryEntries(sample, "error", "").map((e) => e.id)).toEqual(["h2"]);
+    expect(filterHistoryEntries(sample, "all", "C6H6").map((e) => e.id)).toEqual(["h1"]);
+    expect(filterHistoryEntries(sample, "all", "SCREEN_SDF").map((e) => e.id)).toEqual(["h2"]);
+    expect(filterHistoryEntries(sample, "ok", "ParseError")).toEqual([]);
+  });
+
+  it("supports searching and filtering Code Mode run history by status (All / OK / Error)", async () => {
+    savePersistedHistory([
+      {
+        id: "run-ok-1",
+        script: 'build_smiles("CCO")',
+        ok: true,
+        summary: "ethanol ok",
+        timestamp: 1700000001000,
+      },
+      {
+        id: "run-err-1",
+        script: 'build_smiles("???")',
+        ok: false,
+        summary: "invalid smiles syntax",
+        timestamp: 1700000002000,
+      },
+    ]);
+
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      code_mode_catalog: [],
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => expect(doctorSpy).toHaveBeenCalled());
+
+      fireEvent.click(screen.getByLabelText("Toggle run history"));
+      expect(screen.getByLabelText("Load history run-ok-1")).toBeTruthy();
+      expect(screen.getByLabelText("Load history run-err-1")).toBeTruthy();
+
+      // Filter by Error status only
+      fireEvent.click(screen.getByLabelText("Filter history: error"));
+      expect(screen.queryByLabelText("Load history run-ok-1")).toBeNull();
+      expect(screen.getByLabelText("Load history run-err-1")).toBeTruthy();
+
+      // Filter by OK status only
+      fireEvent.click(screen.getByLabelText("Filter history: ok"));
+      expect(screen.getByLabelText("Load history run-ok-1")).toBeTruthy();
+      expect(screen.queryByLabelText("Load history run-err-1")).toBeNull();
+
+      // Back to All and search by summary text
+      fireEvent.click(screen.getByLabelText("Filter history: all"));
+      const searchInput = screen.getByLabelText("Filter run history") as HTMLInputElement;
+      fireEvent.change(searchInput, { target: { value: "invalid smiles" } });
+      expect(screen.queryByLabelText("Load history run-ok-1")).toBeNull();
+      expect(screen.getByLabelText("Load history run-err-1")).toBeTruthy();
+
+      // Unmatched query displays empty state cleanly
+      fireEvent.change(searchInput, { target: { value: "no-such-script" } });
+      expect(screen.queryByLabelText("Run history list")).toBeNull();
+      expect(screen.getByText("No matching history entries.")).toBeTruthy();
 
       unmount();
     } finally {

@@ -95,6 +95,26 @@ export interface CodeModeHistoryEntry {
   timestamp: number;
 }
 
+export type CodeModeHistoryStatusFilter = "all" | "ok" | "error";
+
+/** Filter Code Mode run history entries by status (all/ok/error) and case-insensitive text query. */
+export function filterHistoryEntries(
+  entries: CodeModeHistoryEntry[],
+  statusFilter: CodeModeHistoryStatusFilter,
+  query: string
+): CodeModeHistoryEntry[] {
+  const needle = query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (statusFilter === "ok" && !entry.ok) return false;
+    if (statusFilter === "error" && entry.ok) return false;
+    if (!needle) return true;
+    return (
+      entry.script.toLowerCase().includes(needle) ||
+      entry.summary.toLowerCase().includes(needle)
+    );
+  });
+}
+
 /**
  * Returns true for multiline molecular file payload arguments (`import_*` text/xml
  * and `screen_sdf` text) so the parameter form renders a `<textarea>` that preserves newlines.

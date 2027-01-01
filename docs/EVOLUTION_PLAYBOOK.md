@@ -1031,6 +1031,24 @@
   2. **Desktop `CodeModeConsole` 内置模板参数预览与一键重置按钮**：快速恢复当前选中模板的初始脚本。
   3. **Desktop `OpvPipelineModal` 最近核验目录历史记录**：支持一键重新核验最近检查过的 Bundle 目录。
 
+## 31. Sprint 28 记录（v0.45.0，2026-12-31）
+
+- **诊断目标**：`CodeModeConsole` 的运行历史面板仅支持全量滚动浏览，高频调试 Rhai 脚本时难以按状态快速筛出失败记录或按关键字检索历史脚本/摘要。
+- **核心改动**：
+  1. `desktop/src/components/common/codeModeCatalog.ts`：导出 `CodeModeHistoryStatusFilter` 类型与纯函数 `filterHistoryEntries(entries, statusFilter, query)`，支持 `all` / `ok` / `error` 状态筛选及大小写不敏感的脚本与摘要子串匹配。
+  2. `desktop/src/components/common/CodeModeConsole.tsx`：在 Run History 面板新增搜索输入框（`Filter run history`）与带计数的 `All` / `OK` / `Error` 状态筛选按钮（含 `aria-pressed` 语义与无匹配空状态提示），并在 `clearHistory` 时同步重置筛选条件。
+  3. `desktop/tests/code_mode_console.test.tsx`：新增 2 条 Vitest 测试（`filterHistoryEntries` 纯函数边界测试 + 面板搜索与状态切换交互测试），本文件 `33 -> 35`，Desktop 总测试数 `79 -> 81`。
+  4. `CHANGELOG.md`：在 `v0.45.0` 的 `Desktop Code Mode` 下补充 Sprint 28 记录。
+- **八项外层门禁结果**：
+  - `python scripts/ci/verify_architecture_gates.py`：PASS（`0 violations`）
+  - `python scripts/ci/sync_versions.py --check`：PASS（5 份清单全部锁定 `0.45.0`）
+  - `desktop: npm run typecheck` / `npm run lint` / `npm test` / `npm run build`：全部 PASS（`9/9` 文件、`81/81` 用例、0 `act(...)` 警告；主入口 `index-B3cEFjTW.js` `76.50 kB` / gzip `23.35 kB`，`AiCopilotLayer-DXb_QOuX.js` `40.97 kB` / gzip `11.86 kB`）
+  - `molforge-core: cargo test --workspace --jobs 2` & `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：PASS（`113/113` 用例通过，0 warnings）
+- **下一轮候选（Sprint 29）**：
+  1. **Desktop `CodeModeConsole` 内置模板参数预览与一键重置按钮**：快速恢复当前选中模板的初始脚本。
+  2. **Desktop `OpvPipelineModal` 最近核验目录历史记录**：支持一键重新核验最近检查过的 Bundle 目录。
+  3. **Desktop `CodeModeConsole` 运行输出一键复制（Copy Output）**：便于科研人员直接复制 Rhai 脚本执行结果或错误诊断。
+
 
 
 
