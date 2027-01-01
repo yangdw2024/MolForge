@@ -404,6 +404,14 @@ impl Drop for ChildGuard {
     }
 }
 
+struct TempDirGuard(std::path::PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .expect("bind ephemeral port")
@@ -934,4 +942,210 @@ fn http_opv_verify_bundle_fail_closed_on_malformed_requests_and_corrupt_manifest
     );
 
     let _ = fs::remove_dir_all(&base_tmp);
+}
+
+#[test]
+fn http_opv_export_md_bundle_enforces_auth_path_safety_and_roundtrips_with_verify() {
+    use std::fs;
+
+    let port = free_port();
+    let token = "test-token-opv-export-md-bundle-v033";
+    let child = std::process::Command::new(bin())
+        .env("MOLFORGE_HOST", "127.0.0.1")
+        .env("MOLFORGE_PORT", port.to_string())
+        .env("MOLFORGE_AUTH_TOKEN", token)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn server");
+    let _guard = ChildGuard(child);
+
+    let mut ready = false;
+    for _ in 0..200 {
+        if http_get(port, "/api/health", None).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(ready, "server did not become ready on port {port}");
+
+    let (status, _) = http_post_json(
+        port,
+        "/api/opv/export_md_bundle",
+        None,
+        &json!({ "out_dir": "relative-bundle" }),
+    )
+    .expect("unauthenticated export response");
+    assert_eq!(status, 401);
+
+    let (status, _) = http_post_raw(
+        port,
+        "/api/opv/export_md_bundle",
+        Some(token),
+        b"{not-valid-json",
+    )
+    .expect("malformed export response");
+    assert_eq!(status, 400);
+
+    let windows_system32 = format!("{}{}", 'C', r":\Windows\System32");
+    let nul_dir = format!("{}{}{}", 'C', r":\tmp\foo", '\0');
+    let bad_dirs = [
+        json!({}),
+        json!({ "out_dir": "" }),
+        json!({ "out_dir": "   \t\n  " }),
+        json!({ "out_dir": "relative-bundle" }),
+        json!({ "out_dir": "../escape" }),
+        json!({ "out_dir": nul_dir }),
+        json!({ "out_dir": windows_system32 }),
+        json!({ "out_dir": "/etc" }),
+    ];
+    for body in bad_dirs {
+        let (status, _) = http_post_json(
+            port,
+            "/api/opv/export_md_bundle",
+            Some(token),
+            &body,
+        )
+        .expect("bad export directory response");
+        assert_eq!(status, 400, "expected HTTP 400 for body={body}");
+    }
+
+    let tmp = std::env::temp_dir().join(format!(
+        "molforge_http_opv_export_md_bundle_{}_{}",
+        std::process::id(),
+        port
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("create temporary export directory");
+    let _tmp_guard = TempDirGuard(tmp.clone());
+    let out_dir = tmp.to_string_lossy().into_owned();
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/export_md_bundle",
+        Some(token),
+        &json!({ "out_dir": out_dir }),
+    )
+    .expect("authenticated export response");
+    assert_eq!(status, 200);
+    let parsed: Value = serde_json::from_str(&body).expect("export response json");
+    assert_eq!(parsed["ok"], true);
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/verify-bundle",
+        Some(token),
+        &json!({ "bundle_dir": tmp.to_string_lossy() }),
+    )
+    .expect("verify exported bundle response");
+    assert_eq!(status, 200);
+    let verified: Value = serde_json::from_str(&body).expect("verify response json");
+    assert_eq!(verified["ok"], true);
+    assert_eq!(verified["report"]["ok"], true);
+    assert!(verified["report"]["checked_files"].as_u64().unwrap_or(0) > 0);
+}
+
+#[test]
+fn http_opv_handoff_enforces_auth_path_and_wavefunction_extension_safety() {
+    use std::fs;
+
+    let port = free_port();
+    let token = "test-token-opv-handoff-v033";
+    let child = std::process::Command::new(bin())
+        .env("MOLFORGE_HOST", "127.0.0.1")
+        .env("MOLFORGE_PORT", port.to_string())
+        .env("MOLFORGE_AUTH_TOKEN", token)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn server");
+    let _guard = ChildGuard(child);
+
+    let mut ready = false;
+    for _ in 0..200 {
+        if http_get(port, "/api/health", None).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(ready, "server did not become ready on port {port}");
+
+    let (status, _) = http_post_json(
+        port,
+        "/api/opv/handoff",
+        None,
+        &json!({ "out_dir": "relative-handoff" }),
+    )
+    .expect("unauthenticated handoff response");
+    assert_eq!(status, 401);
+
+    let (status, _) = http_post_raw(
+        port,
+        "/api/opv/handoff",
+        Some(token),
+        b"{not-valid-json",
+    )
+    .expect("malformed handoff response");
+    assert_eq!(status, 400);
+
+    let windows_system32 = format!("{}{}", 'C', r":\Windows\System32");
+    let bad_dirs = [
+        json!({}),
+        json!({ "out_dir": "" }),
+        json!({ "out_dir": "   \t\n  " }),
+        json!({ "out_dir": "relative-handoff" }),
+        json!({ "out_dir": "../escape" }),
+        json!({ "out_dir": windows_system32 }),
+        json!({ "out_dir": "/etc" }),
+    ];
+    for body in bad_dirs {
+        let (status, _) = http_post_json(port, "/api/opv/handoff", Some(token), &body)
+            .expect("bad handoff directory response");
+        assert_eq!(status, 400, "expected HTTP 400 for body={body}");
+    }
+
+    let tmp = std::env::temp_dir().join(format!(
+        "molforge_http_opv_handoff_{}_{}",
+        std::process::id(),
+        port
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("create temporary handoff directory");
+    let _tmp_guard = TempDirGuard(tmp.clone());
+    let out_dir = tmp.to_string_lossy().into_owned();
+    let disallowed_wavefunctions = [
+        format!("{}{}", 'C', r":\tmp\evil.exe"),
+        format!("{}{}", 'C', r":\tmp\secret.env"),
+        "../escape.fchk".to_string(),
+    ];
+    for wavefunction_path in disallowed_wavefunctions {
+        let (status, _) = http_post_json(
+            port,
+            "/api/opv/handoff",
+            Some(token),
+            &json!({
+                "out_dir": out_dir,
+                "wavefunction_path": wavefunction_path,
+            }),
+        )
+        .expect("bad wavefunction response");
+        assert_eq!(status, 400, "expected HTTP 400 for wavefunction_path");
+    }
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/handoff",
+        Some(token),
+        &json!({
+            "out_dir": tmp.to_string_lossy(),
+            "target": "molnova",
+            "launch": false,
+        }),
+    )
+    .expect("authenticated handoff response");
+    assert_eq!(status, 200);
+    let parsed: Value = serde_json::from_str(&body).expect("handoff response json");
+    assert_eq!(parsed["ok"], true);
 }

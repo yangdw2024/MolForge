@@ -1124,6 +1124,26 @@
   2. **Desktop `CodeModeConsole` 内置模板一键重置（Reset）按钮**：支持在编辑内置模板后一键恢复默认脚本并补齐单测。
   3. **Desktop `OpvPipelineModal` 核验失败路径快捷复制**：在单条失败诊断旁提供一键复制单条错误详情，便于直接粘贴定位。
 
+## 36. Sprint 33 记录（v0.45.0，2027-01-01）
+
+- **诊断短板**：在 `POST /api/opv/verify-bundle` 的 HTTP fail-closed 边界测试补齐后，负责实际落盘导出与跨生态交接的 `POST /api/opv/export_md_bundle` 和 `POST /api/opv/handoff` 两个高风险写盘 HTTP 端点尚缺真实进程级鉴权、路径安全、波函数扩展名白名单与导出-验签闭环回归测试。
+- **执行分工**：由本机 **`codex-cli`（`gpt-5.6-luna`）** 独立完成聚焦垂直切片实现与定向 Rust/Clippy 自检；编排总管亲自复核 diff、独立跑通全部 8 项外部门禁、同步 `CHANGELOG.md` / `docs/EVOLUTION_PLAYBOOK.md` 并执行本地原子提交。
+- **核心改动**：
+  - `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs`（`+214` 行）：新增 `http_opv_export_md_bundle_enforces_auth_path_safety_and_roundtrips_with_verify` 与 `http_opv_handoff_enforces_auth_path_and_wavefunction_extension_safety` 两条集成测试，完整覆盖两处端点的 Bearer 鉴权（`401`）、畸形 JSON（`400`）、缺失/空白/相对路径/路径穿越/NUL 字节/系统受保护目录（`400`）、非法 `wavefunction_path` 扩展名与穿越（`400`）、`launch: false` 合法交接（`200`）以及 `export_md_bundle` 导出后直连 `verify-bundle` 验签闭环（`200`、`report.ok == true`、`checked_files > 0`），全程清理临时目录（`eval_mcp_security_v026` `19 -> 21`，Rust 全量 `114 -> 116`）。
+  - `CHANGELOG.md` 与 `docs/EVOLUTION_PLAYBOOK.md`：记录本轮变更与 Sprint 33 演进台账，严格维持 `v0.45.0` 版本锁。
+- **外部门禁独立复验（8/8 全绿）**：
+  - `verify_architecture_gates.py`：PASSED（0 violations）
+  - `sync_versions.py --check`：VERSION SYNC OK（all 5 manifests == `0.45.0`）
+  - `cargo test --workspace --jobs 2`：`116/116` passed（`eval_mcp_security_v026` `21/21`）
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+  - Desktop `typecheck` / `lint`：0 errors
+  - Desktop `vitest`：`9/9` files，`87/87` passed（0 `act(...)` warnings）
+  - Desktop `build`：主入口 `index-DtVnyUVw.js` `76.50 kB`（gzip `23.34 kB`）
+- **下一轮候选（Sprint 34）**：
+  1. **Desktop `CodeModeConsole` 内置模板一键重置（Reset）按钮**（可派发 `codex-cli`）：当用户修改内置脚本模板后支持一键恢复默认脚本并补齐 Vitest 回归测试。
+  2. **Desktop `OpvPipelineModal` 核验失败路径单条快捷复制**（可派发 `codex-cli`）：在每条失败诊断旁增加一键复制单条详情按钮及单测。
+  3. **前端超大组件渐进式模块化拆分（`CodeModeConsole.tsx` / `OpvPipelineModal.tsx`）**（可派发 `codex-cli` 或豆包 CLI）：抽离纯视图子组件降低单文件复杂度并保持 0 行为回归。
+
 
 
 
