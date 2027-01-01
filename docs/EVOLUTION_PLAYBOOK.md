@@ -1337,6 +1337,25 @@
   2. **非 OPV 核心 HTTP 路由安全回归审计**：对 `routes/molecule.rs`、`routes/io.rs` 或 `routes/workflow.rs` 关键写入/导出端点补齐 HTTP 鉴权与畸形载荷 fail-closed 覆盖。
   3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图治理**：排查独立子面板与纯工具函数拆分机会。
 
+## 45. Sprint 42 记录（v0.45.0，2027-01-01）
+
+- **本轮闭合缺口**：`desktop/src/components/editor/OpvPipelineModal.tsx` 仍达 `55.8 kB`（1,305 行），其中 Tab 1（`verify`：文献 OCSR / 内置 OPV 母核提示、`OSC_AI_Lake` 聚合物 `n=1` 重复单元与三元共聚物表单、2D 视觉核验预览及 `opv.molecule.v1` JSON 导出/导入）耦合了 13 个局部状态与 3 个异步处理器且缺乏独立组件单测。
+- **执行角色**：编排总管直接完成垂直切片拆分、受控 `manualSmiles` 跨 Tab 状态同步（保障 Tab 5 MD 导出链路 `source_smiles` 零回退）、独立组件单测补齐与 8 项全量门禁验收。
+- **核心改动**：
+  1. 新增 `desktop/src/components/editor/opv/OpvVisualVerifyPanel.tsx`（`16.0 kB`），封装 Tab 1 完整左右栏交互与受控 `manualSmiles`/`onManualSmilesChange` 同步接口。
+  2. 精简 `desktop/src/components/editor/OpvPipelineModal.tsx`：`55.8 kB`（1,305 行）→ `39.1 kB`（953 行，缩减约 **30%**），移除冗余状态、处理器与未使用图标导入。
+  3. 新增 `desktop/tests/opv_visual_verify_panel.test.tsx`（4 项 Vitest 组件测试），覆盖 `polymerClass` 条件渲染、`molApi.opvOcsrExtract` 预览与 `opv.molecule.v1` 载荷回填、非法 JSON 导入 fail-closed 报错回调及 `busy` 状态按钮禁用。
+- **全量外层晋级门禁验证（8/8 通过）**：
+  - `python scripts/ci/verify_architecture_gates.py`：`0 violations`
+  - `python scripts/ci/sync_versions.py --check`：5 份清单严格锁定 `0.45.0`
+  - `cargo test --workspace --jobs 2`：`123/123` 通过
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 警告
+  - `desktop`：`typecheck`、`lint`、`test`（`11/11` 测试文件，`97/97` 用例，0 `act(...)` 警告）、`build` 全部通过
+- **Sprint 43 候选方向**：
+  1. **非 OPV 核心 HTTP 路由安全与边界审计**（建议派发 `codex-cli`）：覆盖 `/api/document/*`、`/api/export/*`、`/api/eval` 或插件/工作流路由的鉴权与畸形输入 fail-closed 集成测试。
+  2. **`OpvPipelineModal.tsx` Tab 3（3D 二聚体与共混盒 `OpvDimerBlendPanel.tsx`）拆分与单测**：继续将 `OpvPipelineModal.tsx` 瘦身至 30 kB 以内。
+  3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图治理**：排查独立子面板与纯工具函数拆分机会。
+
 
 
 
