@@ -5,6 +5,8 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Desktop Code Mode
+- **Modular Output & Logs Panel Subcomponent Extraction (`CodeModeOutputPanel.tsx` & `CodeModeConsole.tsx`)**:
+  - Extracted the Code Mode structured output (`Table` / `JSON`), export toolbar (`Copy Output` / `Export JSON` / `Export CSV` / `Export JSONL` / `Export SDF`), table keyword filter / `Passed Only` / sortable column headers (`aria-sort`), SDF row `Load` action, and `Logs` viewer (`Copy Logs` / `Clear Logs`) into a dedicated pure view subcomponent `desktop/src/components/common/CodeModeOutputPanel.tsx`, shrinking `CodeModeConsole.tsx` by ~260 lines (`52.6 kB -> 41.0 kB`) with zero behavior regression across all 41 Code Mode console tests.
 - **Modular Run History Subcomponent Extraction (`CodeModeHistoryPanel.tsx` & `CodeModeConsole.tsx`)**:
   - Extracted the self-contained Run History panel (`Toggle run history`, Export/Import JSON, search & `All`/`OK`/`Error` status filters, Load/Re-run actions, and `Clear History`) plus its internal file input ref into a dedicated typed pure view component `desktop/src/components/common/CodeModeHistoryPanel.tsx`, reducing `CodeModeConsole.tsx` by ~130 lines with zero behavior regression (`89/89` Desktop Vitest tests passing) and ensuring loading a historical script also clears stale recipe-reset status feedback.
 - **Active Built-in Recipe Tracking & One-Click Reset Recipe (`CodeModeConsole.tsx`)**:

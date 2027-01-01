@@ -1205,6 +1205,28 @@
 2. **Rust HTTP 受鉴权写接口安全回归扩展（`eval_mcp_security_v026.rs`）**：补齐剩余受鉴权端点的非法 JSON、超大载荷与缺失鉴权 fail-closed 契约测试（可在 5:06 AM `codex-cli` 额度恢复后派发 `codex-cli` 执行）。
 3. **OPV Pipeline Modal 渐进式模块化拆分（`OpvPipelineModal.tsx`）**：将 Bundle 校验结果面板（含 fail-closed 失败汇总与 Markdown/JSON 复制）抽离为独立子组件，降低 `OpvPipelineModal.tsx`（~1,447 行）复杂度。
 
+## 39. Sprint 36 记录（v0.45.0，2027-01-01）
+
+- **主攻短板（单一垂直切片）**：继续推进 `CodeModeConsole.tsx` 模块化拆分，将结构化结果视图（`Table` / `JSON` 切换、导出工具栏 `Copy Output` / `Export JSON` / `Export CSV` / `Export JSONL` / `Export SDF`、表格关键字筛选 / `Passed Only` / 可排序列头 `aria-sort`、SDF 行 `Load` 操作）及 `Logs` 查看器（`Copy Logs` / `Clear Logs`）抽离为独立强类型纯视图子组件 `desktop/src/components/common/CodeModeOutputPanel.tsx`，进一步消除巨型组件维护瓶颈。
+- **执行分工**：`codex-cli` 仍处于 5:06 AM 前的配额冷却窗口，由总管直接完成最小 diff 抽离与全套 8 项独立门禁验收。
+- **核心改动**：
+  - 新增 `desktop/src/components/common/CodeModeOutputPanel.tsx`（14,805 bytes）：导出 `CodeModeCopyFeedback`、`CodeModeOutputPanelProps` 与 `CodeModeOutputPanel`，承接全部输出展示、导出、筛选排序与日志渲染逻辑。
+  - 重构 `desktop/src/components/common/CodeModeConsole.tsx`（52.6 kB -> 41.0 kB，缩减约 260 行）：移除冗余 `formatTableCell` 导入，将原内联输出/日志 JSX 替换为 `<CodeModeOutputPanel ... />`，保持 100% 行为与无障碍属性零回归。
+  - 更新 `CHANGELOG.md` 并追加本 Playbook 记录。
+- **全套 8 项外层独立门禁结果（全部 PASS）**：
+  1. `python scripts/ci/verify_architecture_gates.py`：`ARCHITECTURE GATE (P2) PASSED (0 violations)`（核心生产代码 0 panic / unwrap / expect）。
+  2. `python scripts/ci/sync_versions.py --check`：`VERSION SYNC OK: all 5 manifests == 0.45.0 (strict v0.x verified)`。
+  3. `cargo test --workspace --jobs 2`（`molforge-core`）：`116/116` 全通过（0 failed）。
+  4. `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`（`molforge-core`）：0 warnings / 0 errors。
+  5. `npm.cmd run typecheck`（`desktop`）：exit 0。
+  6. `npm.cmd run lint`（`desktop`）：0 errors / 0 warnings。
+  7. `npm.cmd test`（`desktop`）：`9/9` 测试文件、`89/89` 用例通过（`code_mode_console.test.tsx` `41/41`），0 `act(...)` 警告。
+  8. `npm.cmd run build`（`desktop`）：生产构建成功（`index-DIVpOz7d.js` 76.50 kB / gzip 23.34 kB；`AiCopilotLayer-5GS4JYZZ.js` 45.56 kB / gzip 13.19 kB；`OpvPipelineModal-GqyE9y9z.js` 63.92 kB / gzip 16.66 kB）。
+- **Sprint 37 候选方向**：
+  1. **OPV Pipeline Modal 渐进式模块化拆分（`OpvPipelineModal.tsx`）**：将 Bundle 校验结果面板（含 fail-closed 失败汇总与 Markdown/JSON 复制）抽离为独立子组件，降低 `OpvPipelineModal.tsx`（~1,447 行）复杂度。
+  2. **HTTP 鉴权写接口安全回归补强（`eval_mcp_security_v026.rs`）**：5:06 AM `codex-cli` 配额恢复后，委派补充其余 OPV/文件写接口的 fail-closed 鉴权与路径安全回归测试。
+  3. **Code Mode API 目录面板抽离（`CodeModeApiCatalogPanel.tsx`）**：继续从 `CodeModeConsole.tsx` 抽离可搜索 API 目录与签名插入面板，将主控组件进一步收口至状态编排层。
+
 
 
 
