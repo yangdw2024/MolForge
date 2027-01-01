@@ -32,6 +32,72 @@ import type {
   VisualVerifyReport,
 } from "../../types/studio";
 
+export const OPV_RECENT_BUNDLE_DIRS_KEY = "molforge.opv.recentBundleDirs.v1";
+export const OPV_RECENT_BUNDLE_DIRS_LIMIT = 5;
+
+function defaultLocalStorage(): Storage | null {
+  try {
+    return typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadRecentBundleDirs(
+  storage: Pick<Storage, "getItem"> | null = defaultLocalStorage()
+): string[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(OPV_RECENT_BUNDLE_DIRS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const deduped: string[] = [];
+    for (const item of parsed) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim();
+      if (!trimmed || deduped.includes(trimmed)) continue;
+      deduped.push(trimmed);
+      if (deduped.length >= OPV_RECENT_BUNDLE_DIRS_LIMIT) break;
+    }
+    return deduped;
+  } catch {
+    return [];
+  }
+}
+
+export function recordRecentBundleDir(
+  prev: string[],
+  dir: string,
+  storage: Pick<Storage, "setItem"> | null = defaultLocalStorage()
+): string[] {
+  const trimmed = dir.trim();
+  if (!trimmed) return prev;
+  const next = [trimmed, ...prev.filter((d) => d !== trimmed)].slice(
+    0,
+    OPV_RECENT_BUNDLE_DIRS_LIMIT
+  );
+  if (storage) {
+    try {
+      storage.setItem(OPV_RECENT_BUNDLE_DIRS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota / privacy-mode storage errors.
+    }
+  }
+  return next;
+}
+
+export function clearRecentBundleDirs(
+  storage: Pick<Storage, "removeItem"> | null = defaultLocalStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(OPV_RECENT_BUNDLE_DIRS_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 function classifyBundleErrorTag(msg: string): string {
   const lower = msg.toLowerCase();
   if (lower.includes("no verifiable artifact")) return "EMPTY";
@@ -145,6 +211,7 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
   const [bundleVerify, setBundleVerify] = useState<BundleVerificationReport | null>(null);
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [bundleCopyStatus, setBundleCopyStatus] = useState<string | null>(null);
+  const [recentBundleDirs, setRecentBundleDirs] = useState<string[]>(() => loadRecentBundleDirs());
   const [handoffRes, setHandoffRes] = useState<EcosystemHandoffResult | null>(null);
 
   // Tab 3b: QC Force-Field Parameterization (`opv.qc_couplings.v1`), External .itp, 3dc & HPC
@@ -365,6 +432,7 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
     try {
       const res = await molApi.verifyOpvBundle(trimmed);
       setBundleVerify(res.report);
+      setRecentBundleDirs((prev) => recordRecentBundleDir(prev, trimmed));
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1163,6 +1231,49 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                     <span>移交 CalChem</span>
                   </button>
                 </div>
+
+                {recentBundleDirs.length > 0 && (
+                  <div
+                    aria-label="Recent verified bundle directories"
+                    className="flex flex-wrap items-center gap-1.5 text-[10.5px]"
+                  >
+                    <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+                      最近核验目录:
+                    </span>
+                    {recentBundleDirs.map((dir) => (
+                      <button
+                        key={dir}
+                        type="button"
+                        aria-label={`Re-verify recent bundle ${dir}`}
+                        disabled={busy || verifyBusy}
+                        onClick={() => {
+                          setMdOutDir(dir);
+                          void handleVerifyBundle(dir);
+                        }}
+                        title={dir}
+                        className="max-w-[260px] truncate rounded border px-2 py-0.5 font-mono text-[10px] hover:opacity-90 disabled:opacity-40"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {dir}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      aria-label="Clear recent bundle directories"
+                      onClick={() => {
+                        clearRecentBundleDirs();
+                        setRecentBundleDirs([]);
+                      }}
+                      className="rounded border px-1.5 py-0.5 text-[10px] text-rose-300 hover:border-rose-400"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      清空
+                    </button>
+                  </div>
+                )}
 
                 {mdBundleRes && (
                   <div

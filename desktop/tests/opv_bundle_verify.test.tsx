@@ -1,8 +1,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  clearRecentBundleDirs,
   formatBundleVerificationMarkdown,
+  loadRecentBundleDirs,
+  OPV_RECENT_BUNDLE_DIRS_KEY,
+  OPV_RECENT_BUNDLE_DIRS_LIMIT,
   OpvPipelineModal,
+  recordRecentBundleDir,
 } from "../src/components/editor/OpvPipelineModal";
 import { molApi, type BundleVerificationReport } from "../src/services/api";
 
@@ -25,6 +30,7 @@ const report = (overrides: Partial<BundleVerificationReport> = {}): BundleVerifi
 
 afterEach(() => {
   vi.restoreAllMocks();
+  clearRecentBundleDirs();
 });
 
 describe("OpvPipelineModal standalone bundle verification", () => {
@@ -237,5 +243,69 @@ describe("OpvPipelineModal standalone bundle verification", () => {
         Reflect.deleteProperty(navigator, "clipboard");
       }
     }
+  });
+
+  it("persists, deduplicates, caps, and fail-safes recent verified bundle directories", () => {
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+
+    // Corrupt JSON fails closed to empty list
+    store.set(OPV_RECENT_BUNDLE_DIRS_KEY, "{not-valid-json");
+    expect(loadRecentBundleDirs(mockStorage)).toEqual([]);
+
+    let dirs: string[] = [];
+    for (let i = 1; i <= OPV_RECENT_BUNDLE_DIRS_LIMIT + 2; i++) {
+      dirs = recordRecentBundleDir(dirs, ` /tmp/bundles/run-${i} `, mockStorage);
+    }
+    expect(dirs).toHaveLength(OPV_RECENT_BUNDLE_DIRS_LIMIT);
+    expect(dirs[0]).toBe(`/tmp/bundles/run-${OPV_RECENT_BUNDLE_DIRS_LIMIT + 2}`);
+
+    // Re-recording an existing directory moves it to the front without duplicates
+    dirs = recordRecentBundleDir(dirs, "/tmp/bundles/run-4", mockStorage);
+    expect(dirs[0]).toBe("/tmp/bundles/run-4");
+    expect(dirs.filter((d) => d === "/tmp/bundles/run-4")).toHaveLength(1);
+    expect(loadRecentBundleDirs(mockStorage)).toEqual(dirs);
+
+    clearRecentBundleDirs(mockStorage);
+    expect(loadRecentBundleDirs(mockStorage)).toEqual([]);
+  });
+
+  it("renders recent verified bundle chips for one-click re-verification and supports clearing", async () => {
+    const verify = vi.spyOn(molApi, "verifyOpvBundle").mockImplementation(async (dir) => ({
+      ok: true,
+      report: report({ bundle_dir: dir }),
+    }));
+    openTab3();
+
+    const dirInput = screen.getByPlaceholderText("请输入本地绝对目录路径...") as HTMLInputElement;
+    fireEvent.change(dirInput, { target: { value: "/tmp/molforge-bundles/pm6-y6" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verify existing bundle" }));
+
+    const chip = await screen.findByRole("button", {
+      name: "Re-verify recent bundle /tmp/molforge-bundles/pm6-y6",
+    });
+    expect(verify).toHaveBeenCalledTimes(1);
+
+    // Change input to something else, then click the recent chip to restore & re-verify
+    fireEvent.change(dirInput, { target: { value: "/tmp/other" } });
+    fireEvent.click(chip);
+    await waitFor(() => {
+      expect(verify).toHaveBeenCalledTimes(2);
+    });
+    expect(verify).toHaveBeenLastCalledWith("/tmp/molforge-bundles/pm6-y6");
+    expect(dirInput.value).toBe("/tmp/molforge-bundles/pm6-y6");
+
+    // Clear recent list
+    fireEvent.click(screen.getByRole("button", { name: "Clear recent bundle directories" }));
+    expect(screen.queryByLabelText("Recent verified bundle directories")).toBeNull();
+    expect(loadRecentBundleDirs()).toEqual([]);
   });
 });

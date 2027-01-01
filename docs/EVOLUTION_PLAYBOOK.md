@@ -1066,6 +1066,23 @@
   2. **Desktop `CodeModeConsole` 内置模板一键重置按钮**：编辑脚本后可一键恢复当前选中模板的初始代码。
   3. **Desktop `CodeModeConsole` 运行日志（Logs）一键复制与清空**：便于导出多步 Rhai `print(...)` 调试日志。
 
+## 33. Sprint 30 记录（v0.45.0，2026-12-31）
+
+- **诊断目标**：`OpvPipelineModal` 核验已有 `dynamol.run_bundle.v1` 目录时每次需重新输入绝对路径，复核多个分子/体系的溯源包效率低。
+- **核心改动**：
+  1. `desktop/src/components/editor/OpvPipelineModal.tsx`：导出 fail-safe 持久化工具（`OPV_RECENT_BUNDLE_DIRS_KEY`、`OPV_RECENT_BUNDLE_DIRS_LIMIT = 5`、`loadRecentBundleDirs`、`recordRecentBundleDir`、`clearRecentBundleDirs`，支持去重、按最近核验置顶、损坏 JSON 自动回退空数组）；在核验成功后自动记录目录，并在 Tab 3 操作栏下方渲染「最近核验目录」一键复核标签栏与「清空」按钮。
+  2. `desktop/tests/opv_bundle_verify.test.tsx`：新增 2 条 Vitest 测试，覆盖持久化去重/上限/损坏 JSON fail-safe 及面板一键复核与清空交互（本文件 `7 -> 9`，Desktop 总测试数 `83 -> 85`）。
+  3. `CHANGELOG.md`：在 `v0.45.0` 的 `Security & Provenance Verification` 下补充 Sprint 30 记录。
+- **八项外层门禁结果**：
+  - `python scripts/ci/verify_architecture_gates.py`：PASS（`0 violations`）
+  - `python scripts/ci/sync_versions.py --check`：PASS（5 份清单全部锁定 `0.45.0`）
+  - `desktop: npm run typecheck` / `npm run lint` / `npm test` / `npm run build`：全部 PASS（`9/9` 文件、`85/85` 用例、0 `act(...)` 警告；主入口 `index-BXFBzkWR.js` `76.50 kB` / gzip `23.34 kB`，`OpvPipelineModal-Aup1f-WD.js` `63.92 kB` / gzip `16.67 kB`）
+  - `molforge-core: cargo test --workspace --jobs 2` & `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：PASS（`113/113` 用例通过，0 warnings）
+- **下一轮候选（Sprint 31）**：
+  1. **Desktop `CodeModeConsole` 内置模板一键重置按钮**：编辑脚本后可一键恢复当前选中模板的初始代码。
+  2. **Desktop `CodeModeConsole` 运行日志（Logs）一键复制与清空**：便于导出多步 Rhai `print(...)` 调试日志。
+  3. **Rust `molforge-server` HTTP `/api/opv/verify-bundle` 畸形请求与空路径 fail-closed 回归测试**：补充 HTTP 边界单测覆盖。
+
 
 
 
