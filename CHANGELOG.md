@@ -4,6 +4,11 @@ All notable changes to **MolForge** are documented in this file.
 
 ## v0.45.0 (2026-12-31)
 
+### Rust Core & Server Security
+- **External `.itp` Absolute `#include` Path Hardening & OPV HTTP Write-Endpoint Security Tests (`opv_forcefield.rs` & `eval_mcp_security_v026.rs`)**:
+  - Hardened `parse_external_itp` in `molforge-core/crates/molforge-core/src/opv_forcefield.rs` to reject Unix absolute (`/...`), UNC/backslash-rooted (`\...`), Windows drive-prefixed (`C:...`), and traversal (`..`) `#include` directives after stripping `#include` and quote/angle delimiters (fixing a gap where Unix absolute `#include` paths were previously accepted).
+  - Added 2 HTTP integration security tests in `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs` (`21 -> 23`, Rust workspace `116 -> 118`) covering Bearer auth enforcement (401), malformed payload fail-closed handling (400), unsafe `#include` rejection, and authenticated happy-path roundtrips for `/api/opv/import_itp`, `/api/opv/refine_itp`, and `/api/opv/batch_ingest`.
+
 ### Desktop OPV Pipeline
 - **Modular Bundle Verification Result Panel Extraction (`OpvBundleVerifyPanel.tsx` & `OpvPipelineModal.tsx`)**:
   - Extracted the OPV SHA-256 provenance bundle verification result card (status banner, schema badges, fail-closed failure summary for 0-file / unreadable digest / manifest error states, classified error tags, and `Copy Markdown` / `Copy JSON` actions) along with `classifyBundleErrorTag` and `formatBundleVerificationMarkdown` into `desktop/src/components/editor/opv/OpvBundleVerifyPanel.tsx` (re-exporting `formatBundleVerificationMarkdown` from `OpvPipelineModal.tsx` for full backwards compatibility), reducing `OpvPipelineModal.tsx` by ~150 lines (`63.5 kB -> 55.8 kB`) with zero behavior regression across all 9 OPV bundle verification tests.

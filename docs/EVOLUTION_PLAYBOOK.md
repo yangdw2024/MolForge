@@ -1249,6 +1249,28 @@
   2. **Code Mode API 目录面板抽离（`CodeModeApiCatalogPanel.tsx`）**：继续从 `CodeModeConsole.tsx` 抽离可搜索 API 目录与签名插入面板，使主控组件进一步收口至状态编排层。
   3. **OPV 文献识图 & 视觉 Diff 面板抽离（`OpvVisualVerifyPanel.tsx`）**：延续 `desktop/src/components/editor/opv/` 子组件规范，将 `OpvPipelineModal.tsx` Tab 1 抽离独立。
 
+## 41. Sprint 38 记录（v0.45.0，2027-01-01）
+
+- **主攻短板（单一垂直切片）**：补强 OPV HTTP 写接口（`/api/opv/import_itp`、`/api/opv/refine_itp`、`/api/opv/batch_ingest`）的端到端安全回归覆盖，并在实测中发现并修复了生产代码 `parse_external_itp` 对 Unix 绝对路径与 UNC/反斜杠根路径 `#include` 漏防的真实安全缺陷。
+- **执行分工**：由 `codex-cli`（`gpt-5.6-luna`）于本地空闲窗口独立实现并自检通过，总管逐行审查生产 diff 并独立补跑全套 8 项外层门禁验收。
+- **核心改动**：
+  - 加固 `molforge-core/crates/molforge-core/src/opv_forcefield.rs`（`parse_external_itp`）：剥离 `#include` 前缀与引号/尖括号后，统一拦截 Unix 绝对路径（`/...`）、UNC/反斜杠根路径（`\...`）、Windows 盘符路径（`C:...`）及目录遍历（`..`），保持生产代码零 `unwrap`/`expect`/`panic!`。
+  - 扩充 `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs`（+2 项集成测试，`21 -> 23`，Rust 工作区 `116 -> 118`）：新增 `http_opv_import_and_refine_itp_enforce_auth_and_reject_unsafe_includes` 与 `http_opv_batch_ingest_enforces_auth_and_fail_closed_validation`，覆盖 401 鉴权、400 畸形载荷 fail-closed、危险 `#include` 拦截与合法载荷鉴权往返。
+  - 更新 `CHANGELOG.md` 并追加本 Playbook 记录。
+- **全套 8 项外层独立门禁结果（全部 PASS）**：
+  1. `python scripts/ci/verify_architecture_gates.py`：`ARCHITECTURE GATE (P2) PASSED (0 violations)`。
+  2. `python scripts/ci/sync_versions.py --check`：`VERSION SYNC OK: all 5 manifests == 0.45.0 (strict v0.x verified)`。
+  3. `cargo test --workspace --jobs 2`（`molforge-core`）：`118/118` 全通过（0 failed；`eval_mcp_security_v026` `23/23`）。
+  4. `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`（`molforge-core`）：0 warnings / 0 errors。
+  5. `npm.cmd run typecheck`（`desktop`）：exit 0。
+  6. `npm.cmd run lint`（`desktop`）：0 errors / 0 warnings。
+  7. `npm.cmd test`（`desktop`）：`9/9` 测试文件、`89/89` 用例通过，0 `act(...)` 警告。
+  8. `npm.cmd run build`（`desktop`）：生产构建成功（`index-Bokdhbrj.js` 76.50 kB / gzip 23.34 kB；`OpvPipelineModal-Dfh78_qO.js` 64.01 kB / gzip 16.81 kB；`AiCopilotLayer-DYCzQCeL.js` 45.56 kB / gzip 13.19 kB）。
+- **Sprint 39 候选方向**：
+  1. **Code Mode API 目录面板抽离（`CodeModeApiCatalogPanel.tsx`）**：继续从 `CodeModeConsole.tsx` 抽离可搜索 API 目录与签名插入面板，使主控组件进一步收口至状态编排层。
+  2. **OPV 文献识图 & 视觉 Diff 面板抽离（`OpvVisualVerifyPanel.tsx`）**：延续 `desktop/src/components/editor/opv/` 子组件规范，将 `OpvPipelineModal.tsx` Tab 1 抽离独立。
+  3. **其余 OPV HTTP 端点安全回归补强（`eval_mcp_security_v026.rs`）**：覆盖 `/api/opv/ocsr_extract`、`/api/opv/build_evap_slab_3d` 与 `/api/opv/lake/*` 的鉴权与畸形载荷 fail-closed 防护。
+
 
 
 

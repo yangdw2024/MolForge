@@ -318,7 +318,17 @@ pub fn parse_external_itp(itp_text: &str) -> Result<ExternalItpSummary> {
             continue;
         }
         if trimmed.starts_with("#include") {
-            if trimmed.contains(":\\") || trimmed.contains(":/") || trimmed.contains(".."){
+            let include_target = trimmed
+                .strip_prefix("#include")
+                .map(str::trim)
+                .unwrap_or("");
+            let include_path = include_target.trim_matches(|c| matches!(c, '"' | '<' | '>'));
+            let has_windows_drive = include_path.as_bytes().get(1) == Some(&b':');
+            if include_path.starts_with('/')
+                || include_path.starts_with('\\')
+                || has_windows_drive
+                || include_path.contains("..")
+            {
                 return Err(CoreError::InvalidOp(
                     "外部 .itp 包含禁止的绝对路径或越权 #include，请改为相对路径".into(),
                 ));
