@@ -23,6 +23,28 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tiny_http::{Method, Request};
 
+fn validate_inline_document_path(raw: &str, allowed_exts: &[&str]) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("path is required for inline content".to_string());
+    }
+    let path = std::path::Path::new(trimmed);
+    if path.is_absolute()
+        || trimmed.replace('\\', "/").split('/').any(|part| part == "..")
+    {
+        return Err("inline content path must be a relative, non-traversing filename".to_string());
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !allowed_exts.iter().any(|allowed| *allowed == ext) {
+        return Err(format!("unsupported file extension '.{ext}'"));
+    }
+    Ok(())
+}
+
 
 pub fn handle(
     method: Method,
@@ -261,6 +283,19 @@ pub fn handle(
         (Method::Post, "/api/open") => {
             let body = parse_json_body!(req);
             let file_path = body["path"].as_str().unwrap_or("");
+            if body["content_base64"].is_string() || body["content"].is_string() {
+                if let Err(e) = validate_inline_document_path(
+                    file_path,
+                    &[
+                        "xyz", "pdb", "ent", "mol", "sdf", "cif", "mol2", "gjf", "com",
+                        "in", "inp", "mforge", "json", "smi", "log", "fchk", "fch",
+                        "wfn", "wfx", "molden", "cub", "cube", "poscar", "contcar", "vasp",
+                        "cdxml",
+                    ],
+                ) {
+                    return err_response(400, e);
+                }
+            }
             let content_bytes = if let Some(b64) = body["content_base64"].as_str() {
                 match base64::engine::general_purpose::STANDARD.decode(b64) {
                     Ok(b) => b,

@@ -1356,6 +1356,27 @@
   2. **`OpvPipelineModal.tsx` Tab 3（3D 二聚体与共混盒 `OpvDimerBlendPanel.tsx`）拆分与单测**：继续将 `OpvPipelineModal.tsx` 瘦身至 30 kB 以内。
   3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图治理**：排查独立子面板与纯工具函数拆分机会。
 
+## 46. Sprint 43 记录（v0.45.0，2027-01-01）
+
+- **本轮闭合缺口**：此前多轮安全回归已覆盖全部 `/api/opv/*` 端点，但核心文档与项目 HTTP 路由（`molforge-core/crates/molforge-server/src/routes/document.rs`：`/api/open`、`/api/export`、`/api/project/{export,import}_mforge_bytes`、`/api/project/{save,open}_mforge`、`/api/build/{preset,smiles}`）尚缺端到端 HTTP 鉴权与 fail-closed 边界回归测试；实测发现 `POST /api/open` 在内联 `content` / `content_base64` 模式下绕过了路径与扩展名白名单校验。
+- **执行角色**：`codex-cli` 负责聚焦安全回归实现与真实漏洞修复，编排总管独立审阅生产 diff（验证 Desktop 客户端调用路径零破坏）并完成全部 8 项外层晋级门禁验收与本地原子提交。
+- **核心改动**：
+  1. 修复 `molforge-core/crates/molforge-server/src/routes/document.rs` 真实安全缺口：新增 `validate_inline_document_path`，对 `POST /api/open` 内联 `content`/`content_base64` 载荷强制校验非空、无 NUL 字节、相对路径无 `..` 穿越及 26 种允许扩展名白名单，违规时 fail-closed 返回 HTTP `400`（零 `.unwrap()`/`.expect()`/`panic!`）。
+  2. 在 `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs` 新增 3 项 HTTP 安全集成测试（`28 -> 31`，Rust 全工作区 `123 -> 126`）：
+     - `http_document_open_and_export_enforce_auth_path_safety_and_roundtrip`
+     - `http_project_mforge_routes_enforce_auth_extension_safety_and_roundtrip`
+     - `http_build_preset_and_smiles_enforce_auth_and_fail_closed_validation`
+- **全量外层晋级门禁验证（8/8 通过）**：
+  - `python scripts/ci/verify_architecture_gates.py`：`0 violations`
+  - `python scripts/ci/sync_versions.py --check`：5 份清单严格锁定 `0.45.0`
+  - `cargo test --workspace --jobs 2`：**`126/126` 通过**（+3）
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 警告
+  - `desktop`：`typecheck`、`lint`、`test`（`11/11` 测试文件，`97/97` 用例，0 `act(...)` 警告）、`build` 全部通过
+- **Sprint 44 候选方向**：
+  1. **`OpvPipelineModal.tsx` Tab 3（3D 二聚体与共混盒 `OpvDimerBlendPanel.tsx`）拆分与单测**：继续将 `OpvPipelineModal.tsx` 从 `39.1 kB` 压缩至 `30 kB` 以内。
+  2. **`routes/edit.rs` & `routes/workspace.rs` HTTP 安全与边界回归审计**（可派发 `codex-cli`）：覆盖 `/api/eval`、`/api/hub/*`、`/api/workflow/*` 及编辑指令路由的鉴权与畸形输入 fail-closed 边界。
+  3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图治理**：排查独立子面板与纯工具函数拆分机会。
+
 
 
 

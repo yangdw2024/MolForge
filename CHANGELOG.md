@@ -5,6 +5,9 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Rust Core & Server Security
+- **Core Document & Project HTTP Routes Security Audit & Inline `/api/open` Path Hardening (`document.rs` & `eval_mcp_security_v026.rs`)**:
+  - Fixed a genuine security bypass in `POST /api/open` (`molforge-core/crates/molforge-server/src/routes/document.rs`) where inline `content` / `content_base64` uploads bypassed path-traversal and extension allowlist validation; added `validate_inline_document_path` to fail-closed with HTTP `400` on empty/NUL/absolute/traversing paths or disallowed extensions.
+  - Added 3 HTTP security integration tests in `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs` (`28 -> 31`, Rust workspace tests `123 -> 126`) covering `/api/open`, `/api/export`, `/api/project/{export,import}_mforge_bytes`, `/api/project/{save,open}_mforge`, `/api/build/preset`, and `/api/build/smiles` for `401` auth enforcement, `400`/`404` fail-closed validation, path/extension safety, and authenticated roundtrips.
 - **Remaining OPV HTTP Routes Security Coverage & Dimer `d_pi_ang` Validation Fix (`analysis.rs` & `eval_mcp_security_v026.rs`)**:
   - Hardened `POST /api/opv/build_dimer_3d` in `molforge-core/crates/molforge-server/src/routes/analysis.rs` to reject negative or non-finite `d_pi_ang` values fail-closed with HTTP `400`.
   - Added 3 HTTP security integration tests in `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs` (`25 -> 28`, Rust workspace tests `120 -> 123`) covering `/api/opv/export_molecule`, `/api/opv/import_molecule`, `/api/opv/build_dimer_3d`, `/api/opv/build_blend_box_3d`, `/api/opv/qc_couplings`, and `/api/opv/fit_dihedral_rb` for `401` auth enforcement, `4xx` fail-closed validation (malformed JSON, invalid schema/XYZ, empty/non-finite dihedral scans, extreme counts), and authenticated `200`/structured responses.

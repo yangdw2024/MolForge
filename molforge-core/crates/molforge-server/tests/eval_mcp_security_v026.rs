@@ -1676,3 +1676,213 @@ fn http_opv_qc_and_dihedral_routes_fail_closed_and_return_structured_results() {
         assert!(body.to_ascii_lowercase().contains("calchem"), "unexpected QC failure: {body}");
     }
 }
+
+#[test]
+fn http_document_open_and_export_enforce_auth_path_safety_and_roundtrip() {
+    let token = "test-token-http-document-sprint43";
+    let (port, _server) = spawn_authenticated_http_server(token);
+    let xyz = "1\nwater\nO 0.0 0.0 0.0\n";
+
+    for path in ["/api/open", "/api/export"] {
+        let (status, _) = http_post_json(port, path, None, &json!({})).expect("unauthenticated response");
+        assert_eq!(status, 401, "unauthenticated request must fail at {path}");
+    }
+
+    for body in [
+        json!({}),
+        json!({ "path": "water.xyz" }),
+        json!({ "path": "water.xyz", "content_base64": "%%%" }),
+        json!({ "path": "../evil.exe", "content": xyz }),
+        json!({ "path": "water.bat", "content": xyz }),
+    ] {
+        let (status, _) = http_post_json(port, "/api/open", Some(token), &body)
+            .expect("invalid open response");
+        assert_eq!(status, 400, "invalid open body must fail closed: {body}");
+    }
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/open",
+        Some(token),
+        &json!({ "path": "water.xyz", "content": xyz }),
+    )
+    .expect("valid inline XYZ response");
+    assert_eq!(status, 200);
+    let opened: Value = serde_json::from_str(&body).expect("open JSON");
+    assert_eq!(opened["ok"], true);
+    assert!(opened["document"].is_object());
+
+    for format in ["unsupported", "bat"] {
+        let (status, _) = http_post_json(
+            port,
+            "/api/export",
+            Some(token),
+            &json!({ "format": format }),
+        )
+        .expect("unsupported export response");
+        assert_eq!(status, 400, "unsupported export format must fail: {format}");
+    }
+
+    let (status, _) = http_post_json(
+        port,
+        "/api/export",
+        Some(token),
+        &json!({ "format": "xyz", "path": "../evil.xyz" }),
+    )
+    .expect("unsafe export path response");
+    assert_eq!(status, 400);
+
+    let tmp = std::env::temp_dir().join(format!("molforge_http_document_sprint43_{port}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("create document temp directory");
+    let _tmp_guard = TempDirGuard(tmp.clone());
+    for format in ["xyz", "mol", "cdxml"] {
+        let output = tmp.join(format!("water.{format}"));
+        let (status, body) = http_post_json(
+            port,
+            "/api/export",
+            Some(token),
+            &json!({ "format": format, "path": output }),
+        )
+        .expect("supported export response");
+        assert_eq!(status, 200, "supported export must succeed: {format}: {body}");
+        assert!(output.is_file(), "export must write the requested {format} file");
+    }
+}
+
+#[test]
+fn http_project_mforge_routes_enforce_auth_extension_safety_and_roundtrip() {
+    let token = "test-token-http-project-sprint43";
+    let (port, _server) = spawn_authenticated_http_server(token);
+    let routes = [
+        "/api/project/export_mforge_bytes",
+        "/api/project/import_mforge_bytes",
+        "/api/project/save_mforge",
+        "/api/project/open_mforge",
+    ];
+
+    for path in routes {
+        let (status, _) = http_post_json(port, path, None, &json!({})).expect("unauthenticated response");
+        assert_eq!(status, 401, "unauthenticated request must fail at {path}");
+    }
+
+    for body in [
+        json!({}),
+        json!({ "base64": "%%%" }),
+        json!({ "base64": "bm90IGEgbWZvcmdlIGZpbGU=" }),
+    ] {
+        let (status, _) = http_post_json(
+            port,
+            "/api/project/import_mforge_bytes",
+            Some(token),
+            &body,
+        )
+        .expect("invalid mforge import response");
+        assert_eq!(status, 400, "invalid mforge bytes must fail closed: {body}");
+    }
+
+    for path in ["/api/project/save_mforge", "/api/project/open_mforge"] {
+        for body in [
+            json!({}),
+            json!({ "path": "project.txt" }),
+            json!({ "path": "../project.mforge" }),
+        ] {
+            let (status, _) = http_post_json(port, path, Some(token), &body)
+                .expect("invalid mforge path response");
+            assert_eq!(status, 400, "invalid mforge path must fail at {path}: {body}");
+        }
+    }
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/project/export_mforge_bytes",
+        Some(token),
+        &json!({}),
+    )
+    .expect("mforge export response");
+    assert_eq!(status, 200);
+    let exported: Value = serde_json::from_str(&body).expect("mforge export JSON");
+    let encoded = exported["base64"].as_str().expect("mforge base64 payload");
+    let (status, body) = http_post_json(
+        port,
+        "/api/project/import_mforge_bytes",
+        Some(token),
+        &json!({ "base64": encoded }),
+    )
+    .expect("mforge import response");
+    assert_eq!(status, 200, "mforge bytes roundtrip failed: {body}");
+
+    let tmp = std::env::temp_dir().join(format!("molforge_http_project_sprint43_{port}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("create project temp directory");
+    let _tmp_guard = TempDirGuard(tmp.clone());
+    let project_path = tmp.join("roundtrip.mforge");
+    let (status, body) = http_post_json(
+        port,
+        "/api/project/save_mforge",
+        Some(token),
+        &json!({ "path": project_path }),
+    )
+    .expect("mforge save response");
+    assert_eq!(status, 200, "mforge save failed: {body}");
+    assert!(project_path.is_file());
+    let (status, body) = http_post_json(
+        port,
+        "/api/project/open_mforge",
+        Some(token),
+        &json!({ "path": project_path }),
+    )
+    .expect("mforge open response");
+    assert_eq!(status, 200, "mforge open failed: {body}");
+    let opened: Value = serde_json::from_str(&body).expect("mforge open JSON");
+    assert_eq!(opened["ok"], true);
+    assert!(opened["document"].is_object());
+}
+
+#[test]
+fn http_build_preset_and_smiles_enforce_auth_and_fail_closed_validation() {
+    let token = "test-token-http-build-sprint43";
+    let (port, _server) = spawn_authenticated_http_server(token);
+
+    for path in ["/api/build/preset", "/api/build/smiles"] {
+        let (status, _) = http_post_json(port, path, None, &json!({})).expect("unauthenticated response");
+        assert_eq!(status, 401, "unauthenticated request must fail at {path}");
+    }
+
+    for body in [json!({}), json!({ "id": "" }), json!({ "id": "   " })] {
+        let (status, _) = http_post_json(port, "/api/build/preset", Some(token), &body)
+            .expect("invalid preset response");
+        assert_eq!(status, 400, "missing or empty preset id must fail: {body}");
+    }
+    let (status, _) = http_post_json(
+        port,
+        "/api/build/preset",
+        Some(token),
+        &json!({ "id": "not-a-real-preset" }),
+    )
+    .expect("unknown preset response");
+    assert_eq!(status, 404);
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/build/preset",
+        Some(token),
+        &json!({ "id": "benzene" }),
+    )
+    .expect("benzene preset response");
+    assert_eq!(status, 200);
+    let preset: Value = serde_json::from_str(&body).expect("preset JSON");
+    assert_eq!(preset["ok"], true);
+    assert!(preset["document"].is_object());
+
+    for smiles in ["", "   "] {
+        let (status, _) = http_post_json(
+            port,
+            "/api/build/smiles",
+            Some(token),
+            &json!({ "smiles": smiles }),
+        )
+        .expect("empty SMILES response");
+        assert_eq!(status, 400, "empty SMILES must fail closed");
+    }
+}
