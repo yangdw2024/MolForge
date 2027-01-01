@@ -1294,6 +1294,28 @@
   2. **前端组件拆分（`OpvPipelineModal.tsx`）**：拆出 Tab 1 对应的 `desktop/src/components/editor/opv/OpvVisualVerifyPanel.tsx`，将 `OpvPipelineModal.tsx`（当前 `55.8 kB`）进一步瘦身。
   3. **其余 OPV HTTP 端点安全回归补强（待 `codex-cli` 11:13 AM 配额恢复后）**：在 `eval_mcp_security_v026.rs` 补齐 `/api/opv/export_molecule`、`/api/opv/import_molecule`、`/api/opv/build_dimer_3d`、`/api/opv/build_blend_box_3d`、`/api/opv/qc_couplings` 与 `/api/opv/fit_dihedral_rb` 的鉴权与畸形载荷回归覆盖。
 
+## 43. Sprint 40 记录（v0.45.0，2027-01-01）
+- **目标与范围**：将 `CodeModeConsole.tsx` 中耦合度最高的 API Catalog 面板（搜索与分类过滤、宿主函数列表、参数化调用配置表单、多行参数拖拽/文件加载与实时调用预览/插入/运行）独立拆分为 `CodeModeApiCatalogPanel.tsx`，并补齐独立单元与组件回归测试。
+- **执行分工**：当前时间（10:38 AM）早于 `codex-cli` 配额恢复时间（11:13 AM），为避免配额报错浪费轮次，由编排总管直接完成垂直切片重构、单元测试编写与全量 8 项外部门禁验收。
+- **核心改动**：
+  - `desktop/src/components/common/CodeModeApiCatalogPanel.tsx`（新增，19.2 kB）：承载 `CODE_MODE_CATALOG_CATEGORIES`、`functionCallTemplate` 及完整自包含的 `CodeModeApiCatalogPanel` 组件（保持卸载前筛选/配置状态持久化与全部 ARIA/无障碍语义一致）。
+  - `desktop/src/components/common/CodeModeConsole.tsx`：移除 7 个目录面板内部 state、10 个专属事件处理器与 240+ 行内联 JSX，单文件体积由 `41.0 kB`（1080 行）降至 `22.6 kB`（约减重 45%）。
+  - `desktop/tests/code_mode_api_catalog_panel.test.tsx`（新增）：补充 4 组独立测试，覆盖 `functionCallTemplate` 签名解析边界、离线兜底渲染、分类筛选与 `onInsertSnippet`/`onRunCall` 回调，以及运行态 `Run Call` 按钮禁用保护。
+  - `CHANGELOG.md`：在 `v0.45.0` 的 `Desktop Code Mode` 节记录本轮模块化拆分与测试增量（严格锁定 `0.45.0`）。
+- **独立门禁验收（8/8 全绿）**：
+  1. `python scripts/ci/verify_architecture_gates.py` -> PASS（0 violations，`2.18s`）
+  2. `python scripts/ci/sync_versions.py --check` -> PASS（5 处清单均为 `0.45.0`，`0.24s`）
+  3. `cargo test --workspace --jobs 2` -> PASS（`120/120`，`17.70s`）
+  4. `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` -> PASS（0 warnings，`0.31s`）
+  5. `desktop`: `npm.cmd run typecheck` -> PASS（`6.13s`）
+  6. `desktop`: `npm.cmd run lint` -> PASS（0 warnings，`11.78s`）
+  7. `desktop`: `npm.cmd test` -> PASS（`10/10` 文件、`93/93` 用例、0 `act(...)` 警告，`20.55s`）
+  8. `desktop`: `npm.cmd run build` -> PASS（Electron + Vite 生产构建完成，`12.97s`）
+- **Sprint 41 候选切片**：
+  1. **其余 OPV HTTP 端点安全回归补强（`codex-cli` 11:13 AM 配额恢复后优先派发）**：在 `eval_mcp_security_v026.rs` 补齐 `/api/opv/export_molecule`、`/api/opv/import_molecule`、`/api/opv/build_dimer_3d`、`/api/opv/build_blend_box_3d`、`/api/opv/qc_couplings` 与 `/api/opv/fit_dihedral_rb` 的鉴权与畸形载荷回归测试。
+  2. **前端组件拆分（`OpvPipelineModal.tsx`）**：拆出 Tab 1 对应的 `desktop/src/components/editor/opv/OpvVisualVerifyPanel.tsx`，继续压缩 `OpvPipelineModal.tsx`（当前 `55.8 kB`）。
+  3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点模块治理**：排查高体积视图中的独立面板与纯逻辑提取机会。
+
 
 
 
