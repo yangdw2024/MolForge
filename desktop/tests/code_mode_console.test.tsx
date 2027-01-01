@@ -1698,4 +1698,84 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
       evalSpy.mockRestore();
     }
   });
+
+  it("enables Reset Recipe when the active recipe script is edited and restores its default template", async () => {
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      code_mode_catalog: [],
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => expect(doctorSpy).toHaveBeenCalled());
+
+      const input = screen.getByLabelText("Rhai Script Input") as HTMLTextAreaElement;
+      const resetBtn = screen.getByLabelText("Reset Recipe") as HTMLButtonElement;
+      const firstRecipeBtn = screen.getByRole("button", {
+        name: CODE_MODE_RECIPES[0].label,
+      });
+
+      expect(firstRecipeBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(resetBtn.disabled).toBe(true);
+
+      fireEvent.change(input, { target: { value: "// custom edit\natom_count()" } });
+      expect(resetBtn.disabled).toBe(false);
+
+      fireEvent.click(resetBtn);
+      expect(input.value).toBe(CODE_MODE_RECIPES[0].script);
+      expect(resetBtn.disabled).toBe(true);
+      expect(screen.getByRole("status").textContent).toBe(
+        `Reset to ${CODE_MODE_RECIPES[0].label}`
+      );
+
+      fireEvent.change(input, { target: { value: "formula()" } });
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(resetBtn.disabled).toBe(false);
+
+      unmount();
+    } finally {
+      doctorSpy.mockRestore();
+    }
+  });
+
+  it("tracks active recipe switches so Reset Recipe always restores the currently selected template", async () => {
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      code_mode_catalog: [],
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => expect(doctorSpy).toHaveBeenCalled());
+
+      const input = screen.getByLabelText("Rhai Script Input") as HTMLTextAreaElement;
+      const resetBtn = screen.getByLabelText("Reset Recipe") as HTMLButtonElement;
+      const secondRecipe = CODE_MODE_RECIPES[1];
+      const thirdRecipe = CODE_MODE_RECIPES[2];
+
+      const secondBtn = screen.getByRole("button", { name: secondRecipe.label });
+      fireEvent.click(secondBtn);
+      expect(secondBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(input.value).toBe(secondRecipe.script);
+      expect(resetBtn.disabled).toBe(true);
+
+      fireEvent.change(input, { target: { value: "let x = 1;" } });
+      expect(resetBtn.disabled).toBe(false);
+
+      fireEvent.click(resetBtn);
+      expect(input.value).toBe(secondRecipe.script);
+      expect(resetBtn.disabled).toBe(true);
+      expect(screen.getByRole("status").textContent).toBe(`Reset to ${secondRecipe.label}`);
+
+      const thirdBtn = screen.getByRole("button", { name: thirdRecipe.label });
+      fireEvent.click(thirdBtn);
+      expect(thirdBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(secondBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(input.value).toBe(thirdRecipe.script);
+      expect(resetBtn.disabled).toBe(true);
+      expect(screen.queryByRole("status")).toBeNull();
+
+      unmount();
+    } finally {
+      doctorSpy.mockRestore();
+    }
+  });
 });

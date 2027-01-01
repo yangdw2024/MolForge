@@ -108,7 +108,14 @@ export interface CodeModeConsoleProps {
 export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   onDocumentMutated,
 }) => {
+  const [activeRecipeId, setActiveRecipeId] = useState<string>(CODE_MODE_RECIPES[0].id);
   const [script, setScript] = useState<string>(CODE_MODE_RECIPES[0].script);
+  const [recipeResetFeedback, setRecipeResetFeedback] = useState<string | null>(null);
+  const activeRecipe = useMemo(
+    () => CODE_MODE_RECIPES.find((r) => r.id === activeRecipeId) ?? CODE_MODE_RECIPES[0],
+    [activeRecipeId]
+  );
+  const isRecipeDirty = script !== activeRecipe.script;
   const [running, setRunning] = useState(false);
   const [outputJson, setOutputJson] = useState<string>("");
   const [outputValue, setOutputValue] = useState<unknown>(null);
@@ -618,6 +625,17 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     }
   };
 
+  const handleSelectRecipe = (recipe: CodeModeRecipe) => {
+    setActiveRecipeId(recipe.id);
+    setScript(recipe.script);
+    setRecipeResetFeedback(null);
+  };
+
+  const handleResetRecipe = () => {
+    setScript(activeRecipe.script);
+    setRecipeResetFeedback(`Reset to ${activeRecipe.label}`);
+  };
+
   return (
     <section
       aria-label="Rhai Code Mode Console"
@@ -627,17 +645,41 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
         <span className="font-semibold text-sky-300">
           Code Mode (Rhai · {catalog ? catalog.length : 36} Host Fns)
         </span>
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {CODE_MODE_RECIPES.map((r) => (
             <button
               key={r.id}
               type="button"
-              onClick={() => setScript(r.script)}
-              className="rounded border border-slate-600/70 bg-slate-800 px-2 py-0.5 text-[11px] hover:border-sky-400"
+              aria-pressed={r.id === activeRecipe.id}
+              onClick={() => handleSelectRecipe(r)}
+              className={`rounded border px-2 py-0.5 text-[11px] ${
+                r.id === activeRecipe.id
+                  ? "border-sky-400/90 bg-slate-800 text-sky-200"
+                  : "border-slate-600/70 bg-slate-800 hover:border-sky-400"
+              }`}
             >
               {r.label}
             </button>
           ))}
+          <button
+            type="button"
+            aria-label="Reset Recipe"
+            disabled={!isRecipeDirty}
+            onClick={handleResetRecipe}
+            title={
+              isRecipeDirty
+                ? `Restore default script for ${activeRecipe.label}`
+                : `${activeRecipe.label} is unchanged`
+            }
+            className="rounded border border-amber-500/60 bg-slate-800 px-2 py-0.5 text-[11px] text-amber-200 hover:border-amber-400 disabled:opacity-40"
+          >
+            Reset Recipe
+          </button>
+          {recipeResetFeedback && (
+            <span role="status" className="text-[11px] text-emerald-300">
+              {recipeResetFeedback}
+            </span>
+          )}
         </div>
       </div>
 
@@ -901,7 +943,10 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
       <textarea
         aria-label="Rhai Script Input"
         value={script}
-        onChange={(e) => setScript(e.target.value)}
+        onChange={(e) => {
+          setScript(e.target.value);
+          setRecipeResetFeedback(null);
+        }}
         onKeyDown={handleKeyDown}
         rows={6}
         className="w-full rounded border border-slate-700 bg-slate-950 p-2 font-mono text-[11px] text-emerald-200 focus:border-sky-400 focus:outline-none"

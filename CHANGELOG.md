@@ -5,6 +5,9 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Desktop Code Mode
+- **Active Built-in Recipe Tracking & One-Click Reset Recipe (`CodeModeConsole.tsx`)**:
+  - Tracked the active built-in recipe (`activeRecipeId` with `aria-pressed` indicator) and added a disabled-when-unchanged **`Reset Recipe`** button (`aria-label="Reset Recipe"`) that restores the active template's default script with `role="status"` feedback (`Reset to <Recipe Label>`) and automatically clears status feedback on subsequent edits or recipe switches.
+  - Added 2 Vitest tests in `desktop/tests/code_mode_console.test.tsx` (`39 -> 41`, Desktop total `87 -> 89`, 0 `act(...)` warnings).
 - **One-Click Copy Logs & Clear Logs (`CodeModeConsole.tsx`)**:
   - Added a `Logs (N)` header bar above the Rhai `print(...)` log viewer with **`Copy Logs`** (`aria-label="Copy Logs"`, `role="status"` feedback `Copied logs` / graceful `Clipboard unavailable` fallback) and **`Clear Logs`** (`aria-label="Clear Logs"`, clears logs and log copy feedback without discarding Output JSON).
   - Added 2 Vitest tests in `desktop/tests/code_mode_console.test.tsx` (`37 -> 39`, Desktop total `85 -> 87`).

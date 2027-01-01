@@ -1144,6 +1144,37 @@
   2. **Desktop `OpvPipelineModal` 核验失败路径单条快捷复制**（可派发 `codex-cli`）：在每条失败诊断旁增加一键复制单条详情按钮及单测。
   3. **前端超大组件渐进式模块化拆分（`CodeModeConsole.tsx` / `OpvPipelineModal.tsx`）**（可派发 `codex-cli` 或豆包 CLI）：抽离纯视图子组件降低单文件复杂度并保持 0 行为回归。
 
+---
+
+## 37. Sprint 34 记录（v0.45.0，2027-01-01）
+
+### 1. 本轮闭环目标与执行角色
+- **问题定位**：桌面端 `CodeModeConsole.tsx` 顶部的 5 个内置 Rhai 脚本模板按钮仅做单向写入 `setScript(r.script)`，既没有高亮当前选中的内置模板，也没有在用户修改模板脚本后提供“一键还原当前模板默认脚本”的能力，调试完自定义修改后需要手动重新定位并点击原模板按钮。
+- **执行调度**：上一轮派发给 `codex-cli` 时命中账户额度上限（需 5:06 AM 后恢复），按照编排总管回退策略由编排总管直接完成最小原子切片实现并独立执行全部外层八重门禁。
+
+### 2. 核心改动
+- **`desktop/src/components/common/CodeModeConsole.tsx`**：
+  - 新增 `activeRecipeId` 状态与派生 `activeRecipe`、`isRecipeDirty`（`script !== activeRecipe.script`），为内置模板按钮补齐 `aria-pressed` 选中态高亮。
+  - 新增 **`Reset Recipe`** 按钮（`aria-label="Reset Recipe"`）：当前脚本与所选模板默认脚本一致时置灰禁用；编辑后启用，点击后一键恢复当前模板默认脚本并展示 `role="status"` 状态反馈（`Reset to <Recipe Label>`），后续再次编辑或切换模板时自动清理陈旧状态反馈。
+- **`desktop/tests/code_mode_console.test.tsx`**：
+  - 新增 2 项 Vitest 测试（`39 -> 41`，Desktop 总计 `87 -> 89`，0 `act(...)` 警告）：覆盖默认模板编辑 -> `Reset Recipe` 启用/还原/状态反馈/再次编辑清除，以及多模板切换时 `aria-pressed` 与 `Reset Recipe` 始终追踪当前激活模板。
+- **`CHANGELOG.md` & `docs/EVOLUTION_PLAYBOOK.md`**：记录 Sprint 34 变更并追加本轮演进台账。
+
+### 3. 外层八重门禁实测结果（全绿）
+1. **架构零 panic 门禁**（`python scripts/ci/verify_architecture_gates.py`）：`PASSED (0 violations)`
+2. **五处版本清单一致性门禁**（`python scripts/ci/sync_versions.py --check`）：`VERSION SYNC OK: all 5 manifests == 0.45.0 (strict v0.x verified)`
+3. **Rust workspace 测试**（`cargo test --workspace --jobs 2`）：`116/116` 全部通过（`molforge-core` + `molforge-server`，0 failed）
+4. **Rust Clippy 零警告门禁**（`cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`）：0 warnings / 0 errors
+5. **Desktop TypeScript 类型检查**（`npm.cmd run typecheck`）：通过（0 errors）
+6. **Desktop ESLint 检查**（`npm.cmd run lint`）：通过（0 errors / 0 warnings）
+7. **Desktop Vitest 回归测试**（`npm.cmd test`）：`9/9` 测试文件、`89/89` 测试通过（`code_mode_console.test.tsx` `39 -> 41`，0 `act(...)` 警告）
+8. **Desktop 生产构建**（`npm.cmd run build`）：通过；主入口 `index-DIiKLFiV.js` 保持 `76.50 kB`（gzip `23.34 kB`），`AiCopilotLayer-9rToqKGu.js` 为 `43.90 kB`（gzip `12.45 kB`）
+
+### 4. 下一轮候选里程碑（Sprint 35）
+1. **前端超大组件渐进式模块化拆分（`CodeModeConsole.tsx` / `OpvPipelineModal.tsx`）**：将 `CodeModeConsole.tsx`（当前 ~1,460 行）中的独立纯视图面板（如 Run History 面板或 API Catalog 面板）抽离为独立子组件，降低单文件复杂度并保持 0 行为回归与 89/89 测试全绿。
+2. **OPV Bundle 校验历史一键清空与去重边界增强（`OpvPipelineModal.tsx`）**：在最近校验目录快捷芯片栏中补齐路径规范化去重与一键清空历史按钮，并补齐 Vitest 边界回归测试。
+3. **Rust HTTP 路由边界与安全回归扩展（`eval_mcp_security_v026.rs`）**：覆盖剩余受鉴权写接口的非法 JSON / 超大载荷 / 缺失鉴权 fail-closed 契约。
+
 
 
 
