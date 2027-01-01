@@ -762,6 +762,22 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
                                       className="sr-only"
                                     />
                                   </label>
+                                  <button
+                                    type="button"
+                                    aria-label={`Clear ${fn.name} ${p.name}`}
+                                    disabled={
+                                      !(configuredValues[p.name] ?? p.default_value)
+                                    }
+                                    onClick={() => {
+                                      updateParamValue(p.name, "");
+                                      setParamFileStatus((prev) =>
+                                        prev?.paramName === p.name ? null : prev
+                                      );
+                                    }}
+                                    className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    Clear
+                                  </button>
                                   {dragActiveParam === p.name ? (
                                     <span className="text-[10px] font-medium text-sky-300">
                                       Drop file to load into {p.name}

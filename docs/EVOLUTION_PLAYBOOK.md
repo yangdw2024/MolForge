@@ -984,6 +984,36 @@
 2. **OPV Bundle 核验面板一键复制诊断报告（Markdown/JSON）**：方便 HPC 排障直接复制核验摘要用于工单或归档。
 3. **Code Mode 历史记录关键字过滤与状态筛选（All / OK / Failed）**：提升长会话脚本复用效率。
 
+## 29. Sprint 26 记录（v0.45.0，2026-12-31）
+
+### 29.1 诊断与单一垂直切片选型
+- **基线状态**：`master` 分支 `8564b8a`（`v0.45.0`），工作区干净、0 个运行中后台任务；Rust 113/113、Desktop 77/77、架构与版本门禁全绿。
+- **本轮切入点**：补齐 Code Mode 多行分子参数载荷加载的最后一块容错与操作闭环——**二进制文件扩展名 fail-closed 拦截（含化学家易混淆的 `.cdx` 以及 `.png`/`.pdf`/`.zip`/`.exe` 等）与一键清空按钮（`Clear`）**，防止误拖入二进制文件导致文本框灌入乱码，同时让大段 SDF/XYZ 载荷一键清空并复位状态提示。
+
+### 29.2 核心实现与改动清单
+- `desktop/src/components/common/codeModeCatalog.ts`：
+  - 新增 `DISALLOWED_PARAM_BINARY_EXTENSIONS`（覆盖常见图像、压缩包、可执行文件、办公文档、PDF 与 ChemDraw 二进制 `.cdx`），在 `validateMultilineParamFile` 中前置不区分大小写的扩展名校验，命中时直接 fail-closed 返回纯文本格式指引，不触发 `FileReader`。
+- `desktop/src/components/common/CodeModeConsole.tsx`：
+  - 在多行参数操作条 `Load File` 旁新增 **`Clear`** 按钮（`aria-label="Clear <fn> <param>"`），当参数值为空时自动禁用；点击后清空文本框并清除当前参数对应的 `paramFileStatus` 状态/告警条。
+- `desktop/tests/code_mode_console.test.tsx`：
+  - 扩展纯函数单测断言 `.png` / `.zip` / `.exe` / `.PDF` / `.cdx` 拦截与无扩展名文本文件放行；扩展拖拽组件测试覆盖 `.cdx` 二进制拖放拦截（`role="alert"` 且不覆盖已有内容）及 `Clear` 按钮清空文本、清除告警并自动禁用的完整状态机。
+- `CHANGELOG.md`：在 `v0.45.0` → `### Desktop Code Mode` 补充条目（严格锁定 `v0.45.0`）。
+
+### 29.3 8 项独立门禁实测结果
+1. `python scripts/ci/verify_architecture_gates.py`：PASS（0 violations）
+2. `python scripts/ci/sync_versions.py --check`：PASS（5 份清单 == `0.45.0`，strict `v0.x`）
+3. `cargo test --workspace --jobs 2`：PASS（`113/113` passed）
+4. `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：PASS（0 warnings / 0 errors）
+5. `desktop: npm run typecheck`：PASS（exit 0）
+6. `desktop: npm run lint`：PASS（exit 0）
+7. `desktop: npm test`：PASS（`9/9` files，`77/77` passed，0 `act(...)` warnings）
+8. `desktop: npm run build`：PASS（`4.31s`，主入口 `dist/assets/index-3WlP9Dui.js` `76.50 kB` / gzip `23.35 kB`；`AiCopilotLayer` `39.53 kB` / gzip `11.52 kB`）
+
+### 29.4 下一轮（Sprint 27）候选切片
+1. **OPV Bundle 核验面板一键复制诊断报告（Markdown/JSON）**：方便 HPC 排障直接附带核验摘要归档或提交工单。
+2. **Code Mode 历史记录关键字过滤与状态筛选（All / OK / Failed）**：提升长会话脚本检索与复用效率。
+3. **Desktop `CodeModeConsole` 内置模板参数预览与快速重置按钮**：一键恢复当前选中模板的初始脚本。
+
 
 
 

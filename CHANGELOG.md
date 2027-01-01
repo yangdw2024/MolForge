@@ -5,6 +5,9 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Desktop Code Mode
+- **Multiline Parameter Binary-Extension Guard & One-Click Clear (`codeModeCatalog.ts` & `CodeModeConsole.tsx`)**:
+  - Added fail-closed `DISALLOWED_PARAM_BINARY_EXTENSIONS` validation inside `validateMultilineParamFile` (blocking `.png`, `.jpg`, `.pdf`, `.zip`, `.exe`, `.cdx`, etc. with a clear plain-text format hint before `FileReader` reads the file) and added a disabled-when-empty **`Clear`** button inside multiline parameter forms that resets both textarea content and file status/alert badges.
+  - Extended unit & component Vitest coverage in `desktop/tests/code_mode_console.test.tsx` for binary extension rejection (case-insensitive `.PDF`, ChemDraw binary `.cdx`, `.png`, `.zip`, `.exe`) and one-click `Clear` state reset.
 - **Multiline Parameter Drag & Drop File Loading (`CodeModeConsole.tsx`)**:
   - Extracted shared `loadParamFile` pipeline and wired `onDragOver` / `onDragLeave` / `onDrop` drop zones around multiline molecular parameter fields (`screen_sdf`, `load_sdf_record`, `export_sdf_subset`, `import_xyz`, `import_mol`, `import_pdb`, `import_cdxml`), with dashed visual highlight (`data-drag-active`), inline drop hint, CRLF-to-LF normalization, and fail-closed 512 KiB size-cap validation.
   - Added Vitest regression test covering drag-over/drag-leave highlight state, valid `.xyz` drop loading, and oversized drop rejection without clobbering existing input (`code_mode_console.test.tsx` `32 -> 33`, Desktop total `76 -> 77`).

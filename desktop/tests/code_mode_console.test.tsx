@@ -1244,6 +1244,12 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
     expect(
       validateMultilineParamFile({ name: "huge.sdf", size: CODE_MODE_PARAM_FILE_MAX_BYTES + 1 })
     ).toContain("512 KB");
+    for (const badName of ["plot.png", "archive.zip", "tool.exe", "paper.PDF", "legacy.cdx"]) {
+      expect(validateMultilineParamFile({ name: badName, size: 128 })).toContain(
+        "Unsupported binary file"
+      );
+    }
+    expect(validateMultilineParamFile({ name: "README", size: 64 })).toBeNull();
   });
 
   it("loads a local .sdf file into a multiline parameter form and rejects empty or oversized files", async () => {
@@ -1388,6 +1394,27 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
       expect(textarea.value).toBe(
         "3\nwater\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
       );
+
+      // Dropping a binary file (.cdx) is rejected fail-closed without clobbering existing input.
+      const binaryFile = new File(["VjCD0100"], "sketch.cdx", {
+        type: "application/octet-stream",
+      });
+      fireEvent.drop(dropZone, { dataTransfer: { files: [binaryFile] } });
+      await waitFor(() => {
+        expect(screen.getByRole("alert").textContent).toContain("Unsupported binary file");
+      });
+      expect(textarea.value).toBe(
+        "3\nwater\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+      );
+
+      // One-click Clear empties the textarea, clears status/alert, and disables itself.
+      const clearBtn = screen.getByLabelText("Clear import_xyz text") as HTMLButtonElement;
+      expect(clearBtn.disabled).toBe(false);
+      fireEvent.click(clearBtn);
+      expect(textarea.value).toBe("");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(clearBtn.disabled).toBe(true);
 
       unmount();
     } finally {

@@ -130,11 +130,47 @@ export function multilineParamFileAccept(fnName: string): string {
   return ".sdf,.mol,.xyz,.pdb,.cdxml,.xml,.txt";
 }
 
+/** Common binary file extensions rejected fail-closed before reading into a text parameter form. */
+export const DISALLOWED_PARAM_BINARY_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".bmp",
+  ".ico",
+  ".pdf",
+  ".zip",
+  ".gz",
+  ".tar",
+  ".7z",
+  ".rar",
+  ".exe",
+  ".dll",
+  ".so",
+  ".dylib",
+  ".wasm",
+  ".bin",
+  ".mp4",
+  ".mov",
+  ".mp3",
+  ".wav",
+  ".docx",
+  ".xlsx",
+  ".pptx",
+  ".cdx",
+]);
+
 /** Validate a local file before reading it into a Code Mode multiline parameter textarea. */
 export function validateMultilineParamFile(file: {
   name: string;
   size: number;
 }): string | null {
+  const dotIdx = file.name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
+  if (ext && DISALLOWED_PARAM_BINARY_EXTENSIONS.has(ext)) {
+    return `Unsupported binary file "${file.name}" (${ext}). Drop or load a plain-text chemical file (.sdf, .xyz, .mol, .pdb, .cdxml).`;
+  }
   if (file.size <= 0) {
     return `Selected file "${file.name}" is empty.`;
   }
