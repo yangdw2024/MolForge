@@ -1083,6 +1083,26 @@
   2. **Desktop `CodeModeConsole` 运行日志（Logs）一键复制与清空**：便于导出多步 Rhai `print(...)` 调试日志。
   3. **Rust `molforge-server` HTTP `/api/opv/verify-bundle` 畸形请求与空路径 fail-closed 回归测试**：补充 HTTP 边界单测覆盖。
 
+## 34. Sprint 31 记录（v0.45.0，2026-12-31）
+
+- **诊断短板**：在 Sprint 21 与 Sprint 25 已覆盖核心函数与 CLI `--verify-bundle` 的 fail-closed 边界后，Rust `molforge-server` 真实 HTTP 端点 `POST /api/opv/verify-bundle` 尚未对畸形 JSON 请求体、空/纯空白/NUL 字节/系统受保护目录路径、不存在的绝对目录，以及经 HTTP 返回的零制品剥离清单、非法 SHA-256 摘要与不兼容 `v2` Schema 协议建立端到端回归测试。
+- **执行分工**：编排总管直接完成最小高收益垂直切片实现、全量 8 项外部门禁独立复验与本地原子提交。
+- **核心改动**：
+  - `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs`：从 `http_post_json` 抽离复用 `http_post_raw` 辅助函数，新增 `http_opv_verify_bundle_fail_closed_on_malformed_requests_and_corrupt_manifests` 集成测试，拉起真实 `molforge-server` 进程验证：(1) 畸形 JSON 载荷返回 `400`；(2) 空字符串、纯空白、含 `\0` 字节及 `C:\Windows\System32` / `/etc` 受保护系统路径返回 `400`；(3) 不存在的绝对目录返回 `200` 且 `report.ok == false` 与非空 `errors`；(4) 剥离 `sha256_chain` 与 `artifacts: []` 的零制品包返回 `report.ok == false`、`checked_files == 0` 及 `"no verifiable artifact"`；(5) 畸形 SHA-256 返回 `"invalid sha256"`；(6) `dynamol.run_bundle.v2` 返回 `"unexpected bundle.json schema"`（`eval_mcp_security_v026` `18 -> 19`，Rust 全量 `113 -> 114`）。
+  - `CHANGELOG.md` 与 `docs/EVOLUTION_PLAYBOOK.md`：记录本轮变更与 Sprint 31 演进台账，严格维持 `v0.45.0` 版本锁。
+- **外部门禁独立复验（8/8 全绿）**：
+  - `verify_architecture_gates.py`：PASSED（0 violations）
+  - `sync_versions.py --check`：VERSION SYNC OK（all 5 manifests == `0.45.0`）
+  - `cargo test --workspace --jobs 2`：`114/114` passed（`eval_mcp_security_v026` `19/19`）
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+  - Desktop `typecheck` / `lint`：0 errors
+  - Desktop `vitest`：`9/9` files，`85/85` passed（0 `act(...)` warnings）
+  - Desktop `build`：主入口 `index-BXFBzkWR.js` `76.50 kB`（gzip `23.34 kB`）
+- **下一轮候选（Sprint 32）**：
+  1. **Desktop `CodeModeConsole` 运行日志（Logs）一键复制与清空**：为 Rhai `print(...)` 日志区补充复制与清空操作及 Vitest 回归测试。
+  2. **Desktop `CodeModeConsole` 内置脚本模板一键重置（Reset）按钮**：当用户修改内置模板后支持一键恢复默认脚本并补充单测。
+  3. **Rust `molforge-server` HTTP `/api/opv/export-bundle` 路径穿越与受保护目录 fail-closed 回归测试**：补齐 OPV 导出端点的 HTTP 安全边界单测。
+
 
 
 

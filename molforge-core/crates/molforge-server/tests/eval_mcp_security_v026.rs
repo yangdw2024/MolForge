@@ -432,17 +432,16 @@ fn http_get(port: u16, path: &str, token: Option<&str>) -> Result<String, String
         .unwrap_or(text))
 }
 
-fn http_post_json(
+fn http_post_raw(
     port: u16,
     path: &str,
     token: Option<&str>,
-    body: &Value,
+    payload: &[u8],
 ) -> Result<(u16, String), String> {
     use std::io::{Read, Write};
     let mut stream =
         std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
     let host = format!("127.0.0.1:{port}");
-    let payload = serde_json::to_vec(body).map_err(|e| e.to_string())?;
     let mut req = format!(
         "POST {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
         payload.len()
@@ -452,7 +451,7 @@ fn http_post_json(
     }
     req.push_str("\r\n");
     stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
-    stream.write_all(&payload).map_err(|e| e.to_string())?;
+    stream.write_all(payload).map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&buf).to_string();
@@ -464,6 +463,16 @@ fn http_post_json(
         .and_then(|code| code.parse::<u16>().ok())
         .ok_or_else(|| "missing HTTP status".to_string())?;
     Ok((status, body.to_string()))
+}
+
+fn http_post_json(
+    port: u16,
+    path: &str,
+    token: Option<&str>,
+    body: &Value,
+) -> Result<(u16, String), String> {
+    let payload = serde_json::to_vec(body).map_err(|e| e.to_string())?;
+    http_post_raw(port, path, token, &payload)
 }
 
 #[test]
@@ -703,4 +712,226 @@ fn http_opv_verify_bundle_requires_auth_and_detects_tampering() {
     assert!(parsed["report"]["mismatches"].as_u64().unwrap_or(0) >= 1);
 
     fs::remove_dir_all(&tmp).expect("remove temporary bundle");
+}
+
+#[test]
+fn http_opv_verify_bundle_fail_closed_on_malformed_requests_and_corrupt_manifests() {
+    use molforge_core::opv_ecosystem::{export_dynamol_run_bundle, MdBundleExportRequest};
+    use std::fs;
+
+    let port = free_port();
+    let token = "test-token-opv-bundle-fail-closed";
+    let child = std::process::Command::new(bin())
+        .env("MOLFORGE_HOST", "127.0.0.1")
+        .env("MOLFORGE_PORT", port.to_string())
+        .env("MOLFORGE_AUTH_TOKEN", token)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn server");
+    let _guard = ChildGuard(child);
+
+    let mut ready = false;
+    for _ in 0..200 {
+        if http_get(port, "/api/health", None).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(ready, "server did not become ready on port {port}");
+
+    // 1) Malformed JSON body -> HTTP 400
+    let (status, _) = http_post_raw(
+        port,
+        "/api/opv/verify-bundle",
+        Some(token),
+        b"{not-valid-json",
+    )
+    .expect("malformed json response");
+    assert_eq!(status, 400);
+
+    // 2) Empty / whitespace / NUL-byte / protected system paths -> HTTP 400
+    for bad_dir in [
+        "",
+        "   \t\n  ",
+        "C:\\tmp\\foo\0bar",
+        "C:\\Windows\\System32",
+        "/etc",
+    ] {
+        let (status, _) = http_post_json(
+            port,
+            "/api/opv/verify-bundle",
+            Some(token),
+            &json!({ "bundle_dir": bad_dir }),
+        )
+        .expect("bad dir response");
+        assert_eq!(status, 400, "expected HTTP 400 for bundle_dir={bad_dir:?}");
+    }
+
+    let base_tmp = std::env::temp_dir().join(format!(
+        "molforge_http_opv_fail_closed_{}_{}",
+        std::process::id(),
+        port
+    ));
+    let _ = fs::remove_dir_all(&base_tmp);
+
+    // 3) Non-existent absolute directory -> HTTP 200 with report.ok == false & errors
+    let missing_dir = base_tmp.join("missing_bundle");
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/verify-bundle",
+        Some(token),
+        &json!({ "bundle_dir": missing_dir.to_str().expect("missing path") }),
+    )
+    .expect("missing dir response");
+    assert_eq!(status, 200);
+    let missing_parsed: Value = serde_json::from_str(&body).expect("missing dir json");
+    assert_eq!(missing_parsed["ok"], true);
+    assert_eq!(missing_parsed["report"]["ok"], false);
+    assert!(
+        !missing_parsed["report"]["errors"]
+            .as_array()
+            .expect("errors array")
+            .is_empty(),
+        "missing bundle directory must report errors"
+    );
+
+    let export_case = |suffix: &str| {
+        let dir = base_tmp.join(suffix);
+        let mol = molforge_core::presets::build_preset("benzene").expect("benzene preset");
+        export_dynamol_run_bundle(
+            &mol,
+            &dir,
+            &MdBundleExportRequest {
+                engine: "dynamol".into(),
+                include_lammps: false,
+                ..Default::default()
+            },
+        )
+        .expect("export bundle");
+        dir
+    };
+
+    // 4) Zero-artifact stripped bundle -> report.ok == false, checked_files == 0
+    let empty_dir = export_case("zero_artifacts");
+    let mut b_empty: Value = serde_json::from_str(
+        &fs::read_to_string(empty_dir.join("bundle.json")).expect("read bundle.json"),
+    )
+    .expect("parse bundle.json");
+    if let Some(obj) = b_empty.as_object_mut() {
+        obj.remove("sha256_chain");
+    }
+    fs::write(
+        empty_dir.join("bundle.json"),
+        serde_json::to_string_pretty(&b_empty).expect("serialize bundle.json"),
+    )
+    .expect("write bundle.json");
+    let mut p_empty: Value = serde_json::from_str(
+        &fs::read_to_string(empty_dir.join("provenance.json")).expect("read provenance"),
+    )
+    .expect("parse provenance");
+    if let Some(obj) = p_empty.as_object_mut() {
+        obj.insert("artifacts".into(), json!([]));
+    }
+    fs::write(
+        empty_dir.join("provenance.json"),
+        serde_json::to_string_pretty(&p_empty).expect("serialize provenance"),
+    )
+    .expect("write provenance");
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/verify-bundle",
+        Some(token),
+        &json!({ "bundle_dir": empty_dir.to_str().expect("empty path") }),
+    )
+    .expect("zero artifacts response");
+    assert_eq!(status, 200);
+    let empty_parsed: Value = serde_json::from_str(&body).expect("zero artifacts json");
+    assert_eq!(empty_parsed["report"]["ok"], false);
+    assert_eq!(empty_parsed["report"]["checked_files"], 0);
+    assert!(
+        empty_parsed["report"]["errors"]
+            .as_array()
+            .expect("errors array")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .any(|s| s.contains("no verifiable artifact")),
+        "expected zero-artifact diagnostic, got {:?}",
+        empty_parsed["report"]["errors"]
+    );
+
+    // 5) Malformed SHA-256 digest -> report.ok == false, explicit invalid sha256 error
+    let bad_hash_dir = export_case("bad_hash");
+    let mut p_bad: Value = serde_json::from_str(
+        &fs::read_to_string(bad_hash_dir.join("provenance.json")).expect("read provenance"),
+    )
+    .expect("parse provenance");
+    if let Some(arr) = p_bad.get_mut("artifacts").and_then(|v| v.as_array_mut()) {
+        if let Some(first) = arr.first_mut().and_then(|v| v.as_object_mut()) {
+            first.insert("sha256".into(), json!("not-a-valid-64-char-hex-digest"));
+        }
+    }
+    fs::write(
+        bad_hash_dir.join("provenance.json"),
+        serde_json::to_string_pretty(&p_bad).expect("serialize provenance"),
+    )
+    .expect("write provenance");
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/verify-bundle",
+        Some(token),
+        &json!({ "bundle_dir": bad_hash_dir.to_str().expect("bad hash path") }),
+    )
+    .expect("bad hash response");
+    assert_eq!(status, 200);
+    let bad_hash_parsed: Value = serde_json::from_str(&body).expect("bad hash json");
+    assert_eq!(bad_hash_parsed["report"]["ok"], false);
+    assert!(
+        bad_hash_parsed["report"]["errors"]
+            .as_array()
+            .expect("errors array")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .any(|s| s.contains("invalid sha256")),
+        "expected invalid sha256 diagnostic, got {:?}",
+        bad_hash_parsed["report"]["errors"]
+    );
+
+    // 6) Unsupported v2 bundle schema -> report.ok == false, explicit schema error
+    let v2_dir = export_case("v2_schema");
+    let mut b_v2: Value = serde_json::from_str(
+        &fs::read_to_string(v2_dir.join("bundle.json")).expect("read bundle.json"),
+    )
+    .expect("parse bundle.json");
+    if let Some(obj) = b_v2.as_object_mut() {
+        obj.insert("schema".into(), json!("dynamol.run_bundle.v2"));
+    }
+    fs::write(
+        v2_dir.join("bundle.json"),
+        serde_json::to_string_pretty(&b_v2).expect("serialize bundle.json"),
+    )
+    .expect("write bundle.json");
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/verify-bundle",
+        Some(token),
+        &json!({ "bundle_dir": v2_dir.to_str().expect("v2 path") }),
+    )
+    .expect("v2 schema response");
+    assert_eq!(status, 200);
+    let v2_parsed: Value = serde_json::from_str(&body).expect("v2 schema json");
+    assert_eq!(v2_parsed["report"]["ok"], false);
+    assert!(
+        v2_parsed["report"]["errors"]
+            .as_array()
+            .expect("errors array")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .any(|s| s.contains("unexpected bundle.json schema")),
+        "expected schema diagnostic, got {:?}",
+        v2_parsed["report"]["errors"]
+    );
+
+    let _ = fs::remove_dir_all(&base_tmp);
 }
