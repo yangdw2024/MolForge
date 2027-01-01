@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OpvPipelineModal } from "../src/components/editor/OpvPipelineModal";
+import {
+  formatBundleVerificationMarkdown,
+  OpvPipelineModal,
+} from "../src/components/editor/OpvPipelineModal";
 import { molApi, type BundleVerificationReport } from "../src/services/api";
 
 const openTab3 = () => {
@@ -155,5 +158,84 @@ describe("OpvPipelineModal standalone bundle verification", () => {
     expect(screen.getByText("DIGEST")).toBeTruthy();
     expect(screen.getByText("SCHEMA")).toBeTruthy();
     expect(screen.getByText("system.itp → 不可读/畸形摘要或非法路径")).toBeTruthy();
+  });
+
+  it("formats PASS and FAIL bundle verification reports into structured Markdown", () => {
+    const okMd = formatBundleVerificationMarkdown(report());
+    expect(okMd).toContain("# MolForge OPV Bundle Verification Report");
+    expect(okMd).toContain("- Status: PASS");
+    expect(okMd).toContain("Checked Files: 7 | Mismatches: 0 | Missing: 0");
+    expect(okMd).not.toContain("## Failed Artifact Checks");
+
+    const failMd = formatBundleVerificationMarkdown(
+      report({
+        ok: false,
+        checked_files: 1,
+        mismatches: 1,
+        errors: ["invalid sha256 digest for artifact 'system.itp'"],
+        checks: [
+          {
+            path: "frame.gro",
+            expected_sha256: "aaa",
+            actual_sha256: "bbb",
+            status: "mismatch",
+          },
+        ],
+      })
+    );
+    expect(failMd).toContain("- Status: FAIL");
+    expect(failMd).toContain("## Failed Artifact Checks");
+    expect(failMd).toContain("- `frame.gro`: mismatch");
+    expect(failMd).toContain("## Manifest & Protocol Errors");
+    expect(failMd).toContain("- [DIGEST] invalid sha256 digest for artifact 'system.itp'");
+  });
+
+  it("copies bundle verification diagnostics as Markdown and JSON to the clipboard", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      const sampleReport = report({
+        ok: false,
+        checked_files: 0,
+        errors: ["bundle declares no verifiable artifact SHA-256 digests"],
+      });
+      vi.spyOn(molApi, "verifyOpvBundle").mockResolvedValue({
+        ok: true,
+        report: sampleReport,
+      });
+      openTab3();
+
+      fireEvent.change(screen.getByPlaceholderText("请输入本地绝对目录路径..."), {
+        target: { value: "/tmp/molforge-bundles/copy-test" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Verify existing bundle" }));
+
+      const copyMdBtn = await screen.findByRole("button", {
+        name: "Copy bundle report as Markdown",
+      });
+      fireEvent.click(copyMdBtn);
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe("已复制 Markdown");
+      });
+      expect(writeText).toHaveBeenCalledWith(formatBundleVerificationMarkdown(sampleReport));
+
+      fireEvent.click(screen.getByRole("button", { name: "Copy bundle report as JSON" }));
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe("已复制 JSON");
+      });
+      const jsonArg = writeText.mock.calls[1][0] as string;
+      expect(JSON.parse(jsonArg)).toEqual(sampleReport);
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, "clipboard", origClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, "clipboard");
+      }
+    }
   });
 });

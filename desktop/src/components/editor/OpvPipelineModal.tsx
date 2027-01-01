@@ -32,6 +32,44 @@ import type {
   VisualVerifyReport,
 } from "../../types/studio";
 
+function classifyBundleErrorTag(msg: string): string {
+  const lower = msg.toLowerCase();
+  if (lower.includes("no verifiable artifact")) return "EMPTY";
+  if (lower.includes("sha256") || lower.includes("digest")) return "DIGEST";
+  if (lower.includes("schema")) return "SCHEMA";
+  if (lower.includes("escaping") || lower.includes("illegal") || lower.includes("path")) return "PATH";
+  if (lower.includes("json") || lower.includes("parse")) return "JSON";
+  return "ERROR";
+}
+
+export function formatBundleVerificationMarkdown(report: BundleVerificationReport): string {
+  const lines: string[] = [
+    "# MolForge OPV Bundle Verification Report",
+    "",
+    `- Status: ${report.ok ? "PASS" : "FAIL"}`,
+    `- Bundle Dir: \`${report.bundle_dir}\``,
+    `- Checked Files: ${report.checked_files} | Mismatches: ${report.mismatches} | Missing: ${report.missing_files}`,
+    `- Schemas: ${report.schema_versions.length > 0 ? report.schema_versions.join(", ") : "none"}`,
+  ];
+
+  const failedChecks = report.checks.filter((c) => c.status !== "ok");
+  if (failedChecks.length > 0) {
+    lines.push("", "## Failed Artifact Checks");
+    for (const c of failedChecks) {
+      lines.push(`- \`${c.path}\`: ${c.status}`);
+    }
+  }
+
+  if (report.errors.length > 0) {
+    lines.push("", "## Manifest & Protocol Errors");
+    for (const err of report.errors) {
+      lines.push(`- [${classifyBundleErrorTag(err)}] ${err}`);
+    }
+  }
+
+  return lines.join("\n");
+}
+
 interface OpvPipelineModalProps {
   open: boolean;
   onClose: () => void;
@@ -106,6 +144,7 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
   const [mdBundleRes, setMdBundleRes] = useState<MdBundleExportResult | null>(null);
   const [bundleVerify, setBundleVerify] = useState<BundleVerificationReport | null>(null);
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const [bundleCopyStatus, setBundleCopyStatus] = useState<string | null>(null);
   const [handoffRes, setHandoffRes] = useState<EcosystemHandoffResult | null>(null);
 
   // Tab 3b: QC Force-Field Parameterization (`opv.qc_couplings.v1`), External .itp, 3dc & HPC
@@ -321,6 +360,7 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
     }
     setVerifyBusy(true);
     setBundleVerify(null);
+    setBundleCopyStatus(null);
     setErrorMsg(null);
     try {
       const res = await molApi.verifyOpvBundle(trimmed);
@@ -329,6 +369,24 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
       setErrorMsg(e instanceof Error ? e.message : String(e));
     } finally {
       setVerifyBusy(false);
+    }
+  };
+
+  const handleCopyBundleReport = async (format: "markdown" | "json") => {
+    if (!bundleVerify) return;
+    const payload =
+      format === "markdown"
+        ? formatBundleVerificationMarkdown(bundleVerify)
+        : JSON.stringify(bundleVerify, null, 2);
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        setBundleCopyStatus("剪贴板不可用");
+        return;
+      }
+      await navigator.clipboard.writeText(payload);
+      setBundleCopyStatus(format === "markdown" ? "已复制 Markdown" : "已复制 JSON");
+    } catch {
+      setBundleCopyStatus("剪贴板写入失败");
     }
   };
 
@@ -1176,15 +1234,6 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                           const unreadableChecks = bundleVerify.checks.filter(
                             (c) => c.status !== "ok" && c.status !== "mismatch" && c.status !== "missing"
                           );
-                          const classifyErrorTag = (msg: string): string => {
-                            const lower = msg.toLowerCase();
-                            if (lower.includes("no verifiable artifact")) return "EMPTY";
-                            if (lower.includes("sha256") || lower.includes("digest")) return "DIGEST";
-                            if (lower.includes("schema")) return "SCHEMA";
-                            if (lower.includes("escaping") || lower.includes("illegal") || lower.includes("path")) return "PATH";
-                            if (lower.includes("json") || lower.includes("parse")) return "JSON";
-                            return "ERROR";
-                          };
                           return (
                             <>
                               <div
@@ -1223,7 +1272,7 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                                 {bundleVerify.errors.map((e, idx) => (
                                   <div key={`${e}:${idx}`} className="flex items-start gap-1">
                                     <span className="shrink-0 rounded border border-rose-400/40 bg-rose-500/10 px-1 text-[9px] font-semibold text-rose-200">
-                                      {classifyErrorTag(e)}
+                                      {classifyBundleErrorTag(e)}
                                     </span>
                                     <span>{e}</span>
                                   </div>
@@ -1232,6 +1281,31 @@ export const OpvPipelineModal: React.FC<OpvPipelineModalProps> = ({ open, onClos
                             </>
                           );
                         })()}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            aria-label="Copy bundle report as Markdown"
+                            onClick={() => void handleCopyBundleReport("markdown")}
+                            className="rounded border px-1.5 py-0.5 text-[10px] hover:opacity-90"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            复制 Markdown
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Copy bundle report as JSON"
+                            onClick={() => void handleCopyBundleReport("json")}
+                            className="rounded border px-1.5 py-0.5 text-[10px] hover:opacity-90"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            复制 JSON
+                          </button>
+                          {bundleCopyStatus && (
+                            <span role="status" className="text-[10px] text-sky-300">
+                              {bundleCopyStatus}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -1014,6 +1014,23 @@
 2. **Code Mode 历史记录关键字过滤与状态筛选（All / OK / Failed）**：提升长会话脚本检索与复用效率。
 3. **Desktop `CodeModeConsole` 内置模板参数预览与快速重置按钮**：一键恢复当前选中模板的初始脚本。
 
+## 30. Sprint 27 记录（v0.45.0，2026-12-31）
+
+- **诊断目标**：Sprint 23 为 `OpvPipelineModal` 补齐了 fail-closed 失败摘要栏与分类标签，但科研用户在复现排查或提 Issue/PR 时，仍无法将结构化的 OPV Bundle 核验报告一键导出/复制到剪贴板。
+- **核心改动**：
+  1. `desktop/src/components/editor/OpvPipelineModal.tsx`：抽离模块级 `classifyBundleErrorTag(msg)` 并导出纯函数 `formatBundleVerificationMarkdown(report: BundleVerificationReport): string`（生成包含状态、目录、计数、Schema 列表、失败产物校验与清单协议错误的标准 Markdown 报告）；新增 `复制 Markdown` / `复制 JSON` 按钮与 `role="status"` 剪贴板状态反馈（含不可用/写入失败降级提示）。
+  2. `desktop/tests/opv_bundle_verify.test.tsx`：新增 2 条 Vitest 测试（纯函数 PASS/FAIL Markdown 格式化断言 + 面板按钮剪贴板写入 Markdown/JSON 交互测试），本文件测试数 `5 -> 7`，Desktop 总测试数 `77 -> 79`。
+  3. `CHANGELOG.md`：在 `v0.45.0` 的 `Security & Provenance Verification` 下补充 Sprint 27 变更记录。
+- **八项外层门禁结果**：
+  - `python scripts/ci/verify_architecture_gates.py`：PASS（`0 violations`）
+  - `python scripts/ci/sync_versions.py --check`：PASS（5 份清单全部锁定 `0.45.0`）
+  - `desktop: npm run typecheck` / `npm run lint` / `npm test` / `npm run build`：全部 PASS（`9/9` 文件、`79/79` 用例、0 `act(...)` 警告；主入口 `index-8gYPciEo.js` `76.50 kB` / gzip `23.35 kB`，`OpvPipelineModal-Vc8WZgKK.js` `62.22 kB` / gzip `16.08 kB`）
+  - `molforge-core: cargo test --workspace --jobs 2` & `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：PASS（`113/113` 用例通过，0 warnings）
+- **下一轮候选（Sprint 28）**：
+  1. **Desktop `CodeModeConsole` 运行历史搜索与状态筛选（All / OK / Error）**：方便高频脚本调试时快速定位失败运行记录。
+  2. **Desktop `CodeModeConsole` 内置模板参数预览与一键重置按钮**：快速恢复当前选中模板的初始脚本。
+  3. **Desktop `OpvPipelineModal` 最近核验目录历史记录**：支持一键重新核验最近检查过的 Bundle 目录。
+
 
 
 
