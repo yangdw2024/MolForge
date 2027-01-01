@@ -1513,4 +1513,101 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
       doctorSpy.mockRestore();
     }
   });
+
+  it("copies successful JSON output to clipboard with status feedback", async () => {
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      code_mode_catalog: [],
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+    const evalSpy = vi.spyOn(molApi, "evalCodeMode").mockResolvedValue({
+      ok: true,
+      value: { formula: "C6H6", atoms: 12 },
+      logs: [],
+    } as unknown as Awaited<ReturnType<typeof molApi.evalCodeMode>>);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const origClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => expect(doctorSpy).toHaveBeenCalled());
+
+      fireEvent.click(screen.getByRole("button", { name: "Run Script" }));
+      const copyBtn = await screen.findByLabelText("Copy Output JSON");
+      fireEvent.click(copyBtn);
+
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe("Copied JSON");
+      });
+      expect(writeText).toHaveBeenCalledWith(JSON.stringify({ formula: "C6H6", atoms: 12 }, null, 2));
+
+      unmount();
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        value: origClipboard,
+        configurable: true,
+      });
+      doctorSpy.mockRestore();
+      evalSpy.mockRestore();
+    }
+  });
+
+  it("copies structured diagnostic to clipboard and handles missing clipboard gracefully", async () => {
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      code_mode_catalog: [],
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+    const evalSpy = vi.spyOn(molApi, "evalCodeMode").mockResolvedValue({
+      ok: false,
+      diagnostic: {
+        code: "SYNTAX_ERROR",
+        line: 3,
+        message: "Unexpected token ')'",
+        how_to_fix: "Check parentheses balance.",
+        logs: [],
+      },
+    } as unknown as Awaited<ReturnType<typeof molApi.evalCodeMode>>);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const origClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => expect(doctorSpy).toHaveBeenCalled());
+
+      fireEvent.click(screen.getByRole("button", { name: "Run Script" }));
+      const copyDiagBtn = await screen.findByLabelText("Copy diagnostic");
+      fireEvent.click(copyDiagBtn);
+
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe("Copied diagnostic");
+      });
+      expect(writeText).toHaveBeenCalledWith(
+        "SYNTAX_ERROR (line 3)\nUnexpected token ')'\nFix: Check parentheses balance."
+      );
+
+      // Simulate missing clipboard API -> graceful fallback message
+      Object.defineProperty(navigator, "clipboard", {
+        value: undefined,
+        configurable: true,
+      });
+      fireEvent.click(copyDiagBtn);
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe("Clipboard unavailable");
+      });
+
+      unmount();
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        value: origClipboard,
+        configurable: true,
+      });
+      doctorSpy.mockRestore();
+      evalSpy.mockRestore();
+    }
+  });
 });

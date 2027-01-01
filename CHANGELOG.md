@@ -5,6 +5,9 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Desktop Code Mode
+- **One-Click Copy Output & Copy Diagnostic (`CodeModeConsole.tsx`)**:
+  - Added **`Copy Output`** (`aria-label="Copy Output JSON"`) next to `Export JSON` and **`Copy Diagnostic`** (`aria-label="Copy diagnostic"`) inside structured error alerts, with `role="status"` clipboard feedback (`Copied JSON` / `Copied diagnostic` / graceful `Clipboard unavailable` fallback) reset automatically on each new script run.
+  - Added 2 Vitest tests in `desktop/tests/code_mode_console.test.tsx` (`35 -> 37`, Desktop total `81 -> 83`).
 - **Run History Search & Status Filter (`codeModeCatalog.ts` & `CodeModeConsole.tsx`)**:
   - Exported `CodeModeHistoryStatusFilter` and `filterHistoryEntries` and added a live search box (`Filter run history`) plus `All` / `OK` / `Error` status filter pills with entry counts and empty-match feedback inside the Run History panel; clearing history also resets active search/status filters.
   - Added 2 Vitest tests in `desktop/tests/code_mode_console.test.tsx` (`33 -> 35`, Desktop total `79 -> 81`).

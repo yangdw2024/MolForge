@@ -158,6 +158,10 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   );
   const historyOkCount = useMemo(() => history.filter((e) => e.ok).length, [history]);
   const historyErrorCount = history.length - historyOkCount;
+  const [copyFeedback, setCopyFeedback] = useState<{
+    target: "output" | "diagnostic";
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -254,9 +258,27 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     });
   };
 
+  const handleCopyText = async (target: "output" | "diagnostic", text: string) => {
+    const clipboard = globalThis.navigator?.clipboard;
+    if (!clipboard || typeof clipboard.writeText !== "function") {
+      setCopyFeedback({ target, message: "Clipboard unavailable" });
+      return;
+    }
+    try {
+      await clipboard.writeText(text);
+      setCopyFeedback({
+        target,
+        message: target === "output" ? "Copied JSON" : "Copied diagnostic",
+      });
+    } catch {
+      setCopyFeedback({ target, message: "Clipboard write failed" });
+    }
+  };
+
   const runScript = async (code: string) => {
     setRunning(true);
     setDiagnostic(null);
+    setCopyFeedback(null);
     try {
       const res = await molApi.evalCodeMode(code);
       let ok = true;
@@ -1056,9 +1078,31 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
           role="alert"
           className="rounded border border-rose-500/60 bg-rose-950/60 p-2 text-rose-200"
         >
-          <div className="font-semibold">
-            {diagnostic.code}
-            {diagnostic.line != null ? ` (line ${diagnostic.line})` : ""}
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-semibold">
+              {diagnostic.code}
+              {diagnostic.line != null ? ` (line ${diagnostic.line})` : ""}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {copyFeedback?.target === "diagnostic" && (
+                <span role="status" className="text-[10px] text-rose-200/90">
+                  {copyFeedback.message}
+                </span>
+              )}
+              <button
+                type="button"
+                aria-label="Copy diagnostic"
+                onClick={() =>
+                  void handleCopyText(
+                    "diagnostic",
+                    `${diagnostic.code}${diagnostic.line != null ? ` (line ${diagnostic.line})` : ""}\n${diagnostic.message}\nFix: ${diagnostic.how_to_fix}`
+                  )
+                }
+                className="rounded border border-rose-500/60 bg-rose-900/50 px-2 py-0.5 text-[10px] font-medium text-rose-100 hover:bg-rose-900"
+              >
+                Copy Diagnostic
+              </button>
+            </div>
           </div>
           <div className="mt-0.5 font-mono text-[11px]">{diagnostic.message}</div>
           <div className="mt-1 text-[11px] text-amber-200">
@@ -1107,6 +1151,19 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
               <span />
             )}
             <div className="flex items-center gap-1.5">
+              {copyFeedback?.target === "output" && (
+                <span role="status" className="text-[10px] text-sky-200">
+                  {copyFeedback.message}
+                </span>
+              )}
+              <button
+                type="button"
+                aria-label="Copy Output JSON"
+                onClick={() => void handleCopyText("output", outputJson)}
+                className="rounded border border-sky-700/70 bg-sky-950/60 px-2 py-0.5 text-[10px] font-medium text-sky-200 hover:bg-sky-900/70"
+              >
+                Copy Output
+              </button>
               <button
                 type="button"
                 aria-label="Export Output JSON"

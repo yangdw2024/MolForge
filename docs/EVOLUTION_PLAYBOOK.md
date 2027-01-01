@@ -1049,6 +1049,23 @@
   2. **Desktop `OpvPipelineModal` 最近核验目录历史记录**：支持一键重新核验最近检查过的 Bundle 目录。
   3. **Desktop `CodeModeConsole` 运行输出一键复制（Copy Output）**：便于科研人员直接复制 Rhai 脚本执行结果或错误诊断。
 
+## 32. Sprint 29 记录（v0.45.0，2026-12-31）
+
+- **诊断目标**：`CodeModeConsole` 运行输出区仅提供文件下载（Export JSON/CSV/JSONL），结构化诊断提示框也没有剪贴板复制入口，科研人员调试脚本或反馈报错时需手动全选复制。
+- **核心改动**：
+  1. `desktop/src/components/common/CodeModeConsole.tsx`：新增 `copyFeedback` 状态与 `handleCopyText(target, text)`（支持剪贴板不可用/写入失败降级提示，且在每次 `runScript` 时自动清空）；在输出工具栏新增 **`Copy Output`**（`aria-label="Copy Output JSON"`），在结构化错误诊断框新增 **`Copy Diagnostic`**（`aria-label="Copy diagnostic"`，复制 `code (line N) / message / Fix`）并配 `role="status"` 状态反馈。
+  2. `desktop/tests/code_mode_console.test.tsx`：新增 2 条 Vitest 测试，覆盖成功 JSON 输出一键复制、错误诊断一键复制及剪贴板不可用降级分支（本文件 `35 -> 37`，Desktop 总测试数 `81 -> 83`）。
+  3. `CHANGELOG.md`：在 `v0.45.0` 的 `Desktop Code Mode` 下补充 Sprint 29 记录。
+- **八项外层门禁结果**：
+  - `python scripts/ci/verify_architecture_gates.py`：PASS（`0 violations`）
+  - `python scripts/ci/sync_versions.py --check`：PASS（5 份清单全部锁定 `0.45.0`）
+  - `desktop: npm run typecheck` / `npm run lint` / `npm test` / `npm run build`：全部 PASS（`9/9` 文件、`83/83` 用例、0 `act(...)` 警告；主入口 `index-D2VKI66R.js` `76.50 kB` / gzip `23.35 kB`，`AiCopilotLayer-BFuSU1j2.js` `42.26 kB` / gzip `12.11 kB`）
+  - `molforge-core: cargo test --workspace --jobs 2` & `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：PASS（`113/113` 用例通过，0 warnings）
+- **下一轮候选（Sprint 30）**：
+  1. **Desktop `OpvPipelineModal` 最近核验目录历史记录**：持久化并一键重新核验最近检查过的 Bundle 目录。
+  2. **Desktop `CodeModeConsole` 内置模板一键重置按钮**：编辑脚本后可一键恢复当前选中模板的初始代码。
+  3. **Desktop `CodeModeConsole` 运行日志（Logs）一键复制与清空**：便于导出多步 Rhai `print(...)` 调试日志。
+
 
 
 
