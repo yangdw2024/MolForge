@@ -1316,6 +1316,27 @@
   2. **前端组件拆分（`OpvPipelineModal.tsx`）**：拆出 Tab 1 对应的 `desktop/src/components/editor/opv/OpvVisualVerifyPanel.tsx`，继续压缩 `OpvPipelineModal.tsx`（当前 `55.8 kB`）。
   3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点模块治理**：排查高体积视图中的独立面板与纯逻辑提取机会。
 
+## 44. Sprint 41 记录（v0.45.0，2027-01-01）
+- **目标与范围**：补齐剩余 6 个 OPV HTTP 路由（`/api/opv/export_molecule`、`/api/opv/import_molecule`、`/api/opv/build_dimer_3d`、`/api/opv/build_blend_box_3d`、`/api/opv/qc_couplings`、`/api/opv/fit_dihedral_rb`）的鉴权与 fail-closed 安全回归测试，并审计路由层输入校验漏洞。
+- **执行分工**：由 `codex-cli`（`gpt-5.6-luna`）完成路由安全审计、生产边界修复与集成测试编写；编排总管复核 diff 并独立跑通全部 8 项外部门禁后提交。
+- **核心改动**：
+  - `molforge-core/crates/molforge-server/src/routes/analysis.rs`：修复真实边界缺陷——`POST /api/opv/build_dimer_3d` 增加 `!d_pi.is_finite() || d_pi < 0.0` 防护，对负数或非有限 `d_pi_ang` 直接 fail-closed 返回 HTTP `400`（保持生产零 panic）。
+  - `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs`：新增 3 组端到端安全集成测试（`http_opv_molecule_routes_enforce_auth_and_roundtrip_contracts`、`http_opv_3d_build_routes_reject_invalid_xyz_and_extreme_counts`、`http_opv_qc_and_dihedral_routes_fail_closed_and_return_structured_results`，`eval_mcp_security_v026` `25 -> 28`，Rust 工作区测试 `120 -> 123`），验证全部 6 个路由的未鉴权 `401`、畸形/越界输入 `4xx` 拦截及合法鉴权 `200`/结构化响应。
+  - `CHANGELOG.md`：在 `v0.45.0` 的 `Rust Core & Server Security` 节记录 Sprint 41 修复与测试覆盖增量（严格锁定 `0.45.0`）。
+- **独立门禁验收（8/8 全绿）**：
+  1. `python scripts/ci/verify_architecture_gates.py` -> PASS（0 violations，`2.33s`）
+  2. `python scripts/ci/sync_versions.py --check` -> PASS（5 处清单均为 `0.45.0`，`0.17s`）
+  3. `cargo test --workspace --jobs 2` -> PASS（`123/123`，其中 `eval_mcp_security_v026` `28/28`，`38.57s`）
+  4. `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` -> PASS（0 warnings，`0.42s`）
+  5. `desktop`: `npm.cmd run typecheck` -> PASS（`10.82s`）
+  6. `desktop`: `npm.cmd run lint` -> PASS（0 warnings，`15.21s`）
+  7. `desktop`: `npm.cmd test` -> PASS（`10/10` 文件、`93/93` 用例、0 `act(...)` 警告，`22.37s`）
+  8. `desktop`: `npm.cmd run build` -> PASS（Electron + Vite 生产构建完成，`13.72s`）
+- **Sprint 42 候选切片**：
+  1. **前端组件拆分（`OpvPipelineModal.tsx`）**：拆出 Tab 1 对应的 `desktop/src/components/editor/opv/OpvVisualVerifyPanel.tsx`（及对应隔离单元测试），将 `OpvPipelineModal.tsx`（当前 `55.8 kB`）进一步瘦身。
+  2. **非 OPV 核心 HTTP 路由安全回归审计**：对 `routes/molecule.rs`、`routes/io.rs` 或 `routes/workflow.rs` 关键写入/导出端点补齐 HTTP 鉴权与畸形载荷 fail-closed 覆盖。
+  3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图治理**：排查独立子面板与纯工具函数拆分机会。
+
 
 
 

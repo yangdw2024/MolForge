@@ -1228,6 +1228,9 @@ pub fn handle(
             let slip_x = body["slip_x_ang"].as_f64().unwrap_or(0.0);
             let slip_y = body["slip_y_ang"].as_f64().unwrap_or(0.0);
             let twist_deg = body["twist_deg"].as_f64().unwrap_or(0.0);
+            if !d_pi.is_finite() || d_pi < 0.0 {
+                return err_response(400, "d_pi_ang must be finite and non-negative");
+            }
 
             let (donor, slot_b, py_exe) = match state.lock() {
                 Ok(st) => (st.bus.mol.clone(), st.monomer_slots[1].clone(), st.python_exe.clone()),

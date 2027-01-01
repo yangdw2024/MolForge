@@ -1518,3 +1518,161 @@ fn http_opv_lake_endpoints_enforce_auth_and_fail_closed_validation() {
         .expect("invalid type lake screen");
     assert_eq!(status, 400);
 }
+
+#[test]
+fn http_opv_molecule_routes_enforce_auth_and_roundtrip_contracts() {
+    let token = "test-token-opv-sprint41-molecule";
+    let (port, _guard) = spawn_authenticated_http_server(token);
+    let paths = [
+        "/api/opv/export_molecule",
+        "/api/opv/import_molecule",
+        "/api/opv/build_dimer_3d",
+        "/api/opv/build_blend_box_3d",
+        "/api/opv/qc_couplings",
+        "/api/opv/fit_dihedral_rb",
+    ];
+
+    for path in paths {
+        let (status, _) = http_post_json(port, path, None, &json!({})).expect("unauthenticated response");
+        assert_eq!(status, 401, "unauthenticated request must fail at {path}");
+        let (status, _) = http_post_raw(port, path, Some(token), b"{not-valid-json")
+            .expect("malformed JSON response");
+        assert_eq!(status, 400, "malformed JSON must fail closed at {path}");
+    }
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/export_molecule",
+        Some(token),
+        &json!({ "role": "acceptor", "smiles": "c1ccccc1", "embed_xyz": true }),
+    )
+    .expect("authenticated molecule export response");
+    assert_eq!(status, 200);
+    let exported: Value = serde_json::from_str(&body).expect("export JSON");
+    assert_eq!(exported["ok"], true);
+    assert_eq!(exported["contract"]["schema"], "opv.molecule.v1");
+    assert!(exported["contract"]["molecule"].is_object());
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/opv/import_molecule",
+        Some(token),
+        &json!({ "contract": exported["contract"].clone(), "apply": false }),
+    )
+    .expect("authenticated molecule import response");
+    assert_eq!(status, 200);
+    let imported: Value = serde_json::from_str(&body).expect("import JSON");
+    assert_eq!(imported["ok"], true);
+    assert_eq!(imported["applied"], false);
+    assert!(imported["report"].is_object());
+
+    for body in [
+        json!({}),
+        json!({ "contract": { "schema": "wrong.v1" } }),
+        json!({ "contract": { "schema": "opv.molecule.v1", "molecule": {} } }),
+    ] {
+        let (status, _) = http_post_json(port, "/api/opv/import_molecule", Some(token), &body)
+            .expect("invalid molecule import response");
+        assert_eq!(status, 400, "invalid molecule contract must fail closed: {body}");
+    }
+}
+
+#[test]
+fn http_opv_3d_build_routes_reject_invalid_xyz_and_extreme_counts() {
+    let token = "test-token-opv-sprint41-3d";
+    let (port, _guard) = spawn_authenticated_http_server(token);
+
+    let dimer = "/api/opv/build_dimer_3d";
+    for body in [
+        json!({ "acceptor_smiles": "not a smiles" }),
+        json!({ "acceptor_scaffold": "not-a-scaffold" }),
+        json!({ "d_pi_ang": -1.0 }),
+    ] {
+        let (status, _) = http_post_json(port, dimer, Some(token), &body).expect("invalid dimer response");
+        assert!((400..500).contains(&status), "invalid dimer must be 4xx, got {status}: {body}");
+    }
+    let (status, body) = http_post_json(
+        port,
+        dimer,
+        Some(token),
+        &json!({ "acceptor_preset": "benzene", "d_pi_ang": 3.45, "slip_x_ang": 0.2 }),
+    )
+    .expect("valid dimer response");
+    assert_eq!(status, 200);
+    let dimer_json: Value = serde_json::from_str(&body).expect("dimer JSON");
+    assert_eq!(dimer_json["ok"], true);
+    assert!(dimer_json["report"].is_object());
+
+    let blend = "/api/opv/build_blend_box_3d";
+    for body in [
+        json!({ "count_a": 0, "count_b": 0 }),
+        json!({ "count_a": 257, "count_b": 0 }),
+        json!({ "count_a": 1, "count_b": 1, "partner_xyz": "not-valid-xyz" }),
+    ] {
+        let (status, _) = http_post_json(port, blend, Some(token), &body).expect("invalid blend response");
+        assert!((400..500).contains(&status), "invalid blend must be 4xx, got {status}: {body}");
+    }
+    let (status, body) = http_post_json(
+        port,
+        blend,
+        Some(token),
+        &json!({ "count_a": 1, "count_b": 1, "partner_preset": "benzene", "target_density_g_cm3": 0.35 }),
+    )
+    .expect("valid blend response");
+    assert_eq!(status, 200);
+    let blend_json: Value = serde_json::from_str(&body).expect("blend JSON");
+    assert_eq!(blend_json["ok"], true);
+    assert!(blend_json["report"].is_object());
+}
+
+#[test]
+fn http_opv_qc_and_dihedral_routes_fail_closed_and_return_structured_results() {
+    let token = "test-token-opv-sprint41-qc";
+    let (port, _guard) = spawn_authenticated_http_server(token);
+    let qc = "/api/opv/qc_couplings";
+    let fit = "/api/opv/fit_dihedral_rb";
+
+    for body in [json!({}), json!({ "out_dir": "relative" }), json!({ "out_dir": "../escape" })] {
+        let (status, _) = http_post_json(port, qc, Some(token), &body).expect("invalid QC response");
+        assert!((400..500).contains(&status), "invalid QC request must be 4xx, got {status}: {body}");
+    }
+    for body in [
+        json!({}),
+        json!({ "points": [] }),
+        json!({ "points": [[0.0, 1.0], [60.0, 2.0], [120.0, 1.0], [180.0, "bad"]] }),
+    ] {
+        let (status, _) = http_post_json(port, fit, Some(token), &body).expect("invalid dihedral response");
+        assert!((400..500).contains(&status), "invalid dihedral scan must be 4xx, got {status}: {body}");
+    }
+
+    let points = json!({
+        "points": [[0.0, 1.0], [60.0, 2.0], [120.0, 1.0], [180.0, 0.0], [240.0, 1.0], [300.0, 2.0]],
+        "energies_in_kcal": false,
+    });
+    let (status, body) = http_post_json(port, fit, Some(token), &points).expect("valid dihedral response");
+    assert_eq!(status, 200);
+    let fit_json: Value = serde_json::from_str(&body).expect("dihedral JSON");
+    assert_eq!(fit_json["ok"], true);
+    assert_eq!(fit_json["rb_coeffs_kj_mol"].as_array().map(Vec::len), Some(6));
+    assert!(fit_json["rmse_kj_mol"].is_number());
+
+    let tmp = std::env::temp_dir().join(format!("molforge_http_opv_sprint41_qc_{}", port));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("create QC temporary directory");
+    let _tmp_guard = TempDirGuard(tmp.clone());
+    let (status, body) = http_post_json(
+        port,
+        qc,
+        Some(token),
+        &json!({ "out_dir": tmp.to_string_lossy(), "xc": "b3lyp", "basis": "sto-3g", "write_fchk": false }),
+    )
+    .expect("authenticated QC response");
+    assert!(status == 200 || (400..500).contains(&status), "QC route must never return 5xx: {status}");
+    if status == 200 {
+        let qc_json: Value = serde_json::from_str(&body).expect("QC JSON");
+        assert_eq!(qc_json["ok"], true);
+        assert!(qc_json["couplings"].is_object());
+    } else {
+        assert!(body.to_ascii_lowercase().contains("calchem"), "unexpected QC failure: {body}");
+    }
+}

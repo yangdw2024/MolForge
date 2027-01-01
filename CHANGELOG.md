@@ -5,6 +5,9 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Rust Core & Server Security
+- **Remaining OPV HTTP Routes Security Coverage & Dimer `d_pi_ang` Validation Fix (`analysis.rs` & `eval_mcp_security_v026.rs`)**:
+  - Hardened `POST /api/opv/build_dimer_3d` in `molforge-core/crates/molforge-server/src/routes/analysis.rs` to reject negative or non-finite `d_pi_ang` values fail-closed with HTTP `400`.
+  - Added 3 HTTP security integration tests in `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs` (`25 -> 28`, Rust workspace tests `120 -> 123`) covering `/api/opv/export_molecule`, `/api/opv/import_molecule`, `/api/opv/build_dimer_3d`, `/api/opv/build_blend_box_3d`, `/api/opv/qc_couplings`, and `/api/opv/fit_dihedral_rb` for `401` auth enforcement, `4xx` fail-closed validation (malformed JSON, invalid schema/XYZ, empty/non-finite dihedral scans, extreme counts), and authenticated `200`/structured responses.
 - **OPV OCSR, Evaporation Slab & Data Lake HTTP Security Tests (`eval_mcp_security_v026.rs`)**:
   - Added `http_get_with_status` helper and 2 HTTP security integration tests covering `/api/opv/ocsr_extract`, `/api/opv/build_evap_slab_3d`, and `/api/opv/lake/{status,search,load,screen}` (`eval_mcp_security_v026`: `23 -> 25`, Rust workspace tests: `118 -> 120`).
   - Verified unauthenticated `401` rejection, malformed JSON `400` fail-closed handling, unsafe `image_path` traversal/extension/NUL-byte blocking on OCSR extraction, invalid XYZ rejection on evaporation slab generation, and valid authenticated `200` responses across all covered endpoints.
