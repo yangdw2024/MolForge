@@ -1103,6 +1103,27 @@
   2. **Desktop `CodeModeConsole` 内置脚本模板一键重置（Reset）按钮**：当用户修改内置模板后支持一键恢复默认脚本并补充单测。
   3. **Rust `molforge-server` HTTP `/api/opv/export-bundle` 路径穿越与受保护目录 fail-closed 回归测试**：补齐 OPV 导出端点的 HTTP 安全边界单测。
 
+## 35. Sprint 32 记录（v0.45.0，2026-12-31）
+
+- **诊断短板**：Desktop `CodeModeConsole` 的 Output JSON 与 Diagnostic 面板已支持一键复制与无障碍状态反馈，但 Rhai `print(...)` 运行日志区仅以裸 `<pre>` 展示，缺少条目计数、一键复制与独立清空能力，调试长脚本时不便单独提取或清理日志。
+- **执行分工**：编排总管直接完成最小高收益垂直切片实现、全量 8 项外部门禁独立复验与本地原子提交。
+- **核心改动**：
+  - `desktop/src/components/common/CodeModeConsole.tsx`：将 `copyFeedback` 与 `handleCopyText` 的目标类型扩展至 `"output" | "diagnostic" | "logs"`；在 `<pre aria-label="Code Mode Logs">` 上方新增 `Logs (N)` 标题条、`role="status"` 剪贴板反馈（`Copied logs` / `Clipboard unavailable` / `Clipboard write failed`）、**`Copy Logs`** 与 **`Clear Logs`**（独立清空日志及日志复制提示，保留 Output JSON 不丢失）。
+  - `desktop/tests/code_mode_console.test.tsx`：新增 2 条 Vitest 回归测试，覆盖 `Logs (2)` 展示、`Copy Logs` 剪贴板写入与 `Clear Logs` 保留 Output JSON，以及缺少 `navigator.clipboard` 时的 `Clipboard unavailable` 优雅降级（`code_mode_console.test.tsx` `37 -> 39`，Desktop 全量 `85 -> 87`）。
+  - `CHANGELOG.md` 与 `docs/EVOLUTION_PLAYBOOK.md`：记录本轮变更与 Sprint 32 演进台账，严格维持 `v0.45.0` 版本锁。
+- **外部门禁独立复验（8/8 全绿）**：
+  - `verify_architecture_gates.py`：PASSED（0 violations）
+  - `sync_versions.py --check`：VERSION SYNC OK（all 5 manifests == `0.45.0`）
+  - `cargo test --workspace --jobs 2`：`114/114` passed
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 warnings / 0 errors
+  - Desktop `typecheck` / `lint`：0 errors
+  - Desktop `vitest`：`9/9` files，`87/87` passed（0 `act(...)` warnings）
+  - Desktop `build`：主入口 `index-DtVnyUVw.js` `76.50 kB`（gzip `23.34 kB`），`AiCopilotLayer-BYMnM97i.js` `43.16 kB`（gzip `12.23 kB`）
+- **下一轮候选（Sprint 33）**：
+  1. **Rust `molforge-server` HTTP `/api/opv/export-bundle` 路径穿越与受保护目录 fail-closed 回归测试**：补齐 OPV 导出端点的 HTTP 安全边界单测。
+  2. **Desktop `CodeModeConsole` 内置模板一键重置（Reset）按钮**：支持在编辑内置模板后一键恢复默认脚本并补齐单测。
+  3. **Desktop `OpvPipelineModal` 核验失败路径快捷复制**：在单条失败诊断旁提供一键复制单条错误详情，便于直接粘贴定位。
+
 
 
 

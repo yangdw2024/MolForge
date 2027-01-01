@@ -1610,4 +1610,92 @@ describe("codeModeCatalog persistence & multiline helpers", () => {
       evalSpy.mockRestore();
     }
   });
+
+  it("copies Rhai print logs to clipboard and clears logs without discarding output JSON", async () => {
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      code_mode_catalog: [],
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+    const evalSpy = vi.spyOn(molApi, "evalCodeMode").mockResolvedValue({
+      ok: true,
+      value: { formula: "C6H6" },
+      logs: ["step 1: loaded benzene", "step 2: validated 12 atoms"],
+    } as unknown as Awaited<ReturnType<typeof molApi.evalCodeMode>>);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const origClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => expect(doctorSpy).toHaveBeenCalled());
+
+      fireEvent.click(screen.getByRole("button", { name: "Run Script" }));
+      const logsPre = await screen.findByLabelText("Code Mode Logs");
+      expect(logsPre.textContent).toBe("step 1: loaded benzene\nstep 2: validated 12 atoms");
+      expect(screen.getByText("Logs (2)")).toBeTruthy();
+
+      fireEvent.click(screen.getByLabelText("Copy Logs"));
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe("Copied logs");
+      });
+      expect(writeText).toHaveBeenCalledWith(
+        "step 1: loaded benzene\nstep 2: validated 12 atoms"
+      );
+
+      fireEvent.click(screen.getByLabelText("Clear Logs"));
+      expect(screen.queryByLabelText("Code Mode Logs")).toBeNull();
+      expect(screen.queryByRole("status")).toBeNull();
+      // Output JSON remains visible after clearing logs only.
+      expect(screen.getByLabelText("Code Mode Output").textContent).toContain("C6H6");
+
+      unmount();
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        value: origClipboard,
+        configurable: true,
+      });
+      doctorSpy.mockRestore();
+      evalSpy.mockRestore();
+    }
+  });
+
+  it("reports unavailable clipboard gracefully when copying logs without clipboard API", async () => {
+    const doctorSpy = vi.spyOn(molApi, "getAiDoctor").mockResolvedValue({
+      code_mode_catalog: [],
+    } as unknown as Awaited<ReturnType<typeof molApi.getAiDoctor>>);
+    const evalSpy = vi.spyOn(molApi, "evalCodeMode").mockResolvedValue({
+      ok: true,
+      value: { ok: true },
+      logs: ["single log line"],
+    } as unknown as Awaited<ReturnType<typeof molApi.evalCodeMode>>);
+    const origClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+
+    try {
+      const { unmount } = render(<CodeModeConsole />);
+      await waitFor(() => expect(doctorSpy).toHaveBeenCalled());
+
+      fireEvent.click(screen.getByRole("button", { name: "Run Script" }));
+      await screen.findByLabelText("Code Mode Logs");
+
+      fireEvent.click(screen.getByLabelText("Copy Logs"));
+      await waitFor(() => {
+        expect(screen.getByRole("status").textContent).toBe("Clipboard unavailable");
+      });
+
+      unmount();
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        value: origClipboard,
+        configurable: true,
+      });
+      doctorSpy.mockRestore();
+      evalSpy.mockRestore();
+    }
+  });
 });

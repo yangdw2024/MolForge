@@ -159,7 +159,7 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
   const historyOkCount = useMemo(() => history.filter((e) => e.ok).length, [history]);
   const historyErrorCount = history.length - historyOkCount;
   const [copyFeedback, setCopyFeedback] = useState<{
-    target: "output" | "diagnostic";
+    target: "output" | "diagnostic" | "logs";
     message: string;
   } | null>(null);
 
@@ -258,7 +258,10 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
     });
   };
 
-  const handleCopyText = async (target: "output" | "diagnostic", text: string) => {
+  const handleCopyText = async (
+    target: "output" | "diagnostic" | "logs",
+    text: string
+  ) => {
     const clipboard = globalThis.navigator?.clipboard;
     if (!clipboard || typeof clipboard.writeText !== "function") {
       setCopyFeedback({ target, message: "Clipboard unavailable" });
@@ -268,7 +271,12 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
       await clipboard.writeText(text);
       setCopyFeedback({
         target,
-        message: target === "output" ? "Copied JSON" : "Copied diagnostic",
+        message:
+          target === "output"
+            ? "Copied JSON"
+            : target === "logs"
+              ? "Copied logs"
+              : "Copied diagnostic",
       });
     } catch {
       setCopyFeedback({ target, message: "Clipboard write failed" });
@@ -1366,12 +1374,43 @@ export const CodeModeConsole: React.FC<CodeModeConsoleProps> = ({
       )}
 
       {logs.length > 0 && (
-        <pre
-          aria-label="Code Mode Logs"
-          className="max-h-24 overflow-auto rounded border border-slate-800 bg-slate-950/70 p-2 font-mono text-[11px] text-slate-300"
-        >
-          {logs.join("\n")}
-        </pre>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>Logs ({logs.length})</span>
+            <div className="flex items-center gap-1.5">
+              {copyFeedback?.target === "logs" && (
+                <span role="status" className="text-[11px] text-emerald-300">
+                  {copyFeedback.message}
+                </span>
+              )}
+              <button
+                type="button"
+                aria-label="Copy Logs"
+                onClick={() => void handleCopyText("logs", logs.join("\n"))}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-800"
+              >
+                Copy Logs
+              </button>
+              <button
+                type="button"
+                aria-label="Clear Logs"
+                onClick={() => {
+                  setLogs([]);
+                  setCopyFeedback((prev) => (prev?.target === "logs" ? null : prev));
+                }}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-800"
+              >
+                Clear Logs
+              </button>
+            </div>
+          </div>
+          <pre
+            aria-label="Code Mode Logs"
+            className="max-h-24 overflow-auto rounded border border-slate-800 bg-slate-950/70 p-2 font-mono text-[11px] text-slate-300"
+          >
+            {logs.join("\n")}
+          </pre>
+        </div>
       )}
     </section>
   );

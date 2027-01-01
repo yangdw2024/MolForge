@@ -5,6 +5,9 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Desktop Code Mode
+- **One-Click Copy Logs & Clear Logs (`CodeModeConsole.tsx`)**:
+  - Added a `Logs (N)` header bar above the Rhai `print(...)` log viewer with **`Copy Logs`** (`aria-label="Copy Logs"`, `role="status"` feedback `Copied logs` / graceful `Clipboard unavailable` fallback) and **`Clear Logs`** (`aria-label="Clear Logs"`, clears logs and log copy feedback without discarding Output JSON).
+  - Added 2 Vitest tests in `desktop/tests/code_mode_console.test.tsx` (`37 -> 39`, Desktop total `85 -> 87`).
 - **One-Click Copy Output & Copy Diagnostic (`CodeModeConsole.tsx`)**:
   - Added **`Copy Output`** (`aria-label="Copy Output JSON"`) next to `Export JSON` and **`Copy Diagnostic`** (`aria-label="Copy diagnostic"`) inside structured error alerts, with `role="status"` clipboard feedback (`Copied JSON` / `Copied diagnostic` / graceful `Clipboard unavailable` fallback) reset automatically on each new script run.
   - Added 2 Vitest tests in `desktop/tests/code_mode_console.test.tsx` (`35 -> 37`, Desktop total `81 -> 83`).
