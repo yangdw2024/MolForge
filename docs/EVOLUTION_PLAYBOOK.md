@@ -1271,6 +1271,29 @@
   2. **OPV 文献识图 & 视觉 Diff 面板抽离（`OpvVisualVerifyPanel.tsx`）**：延续 `desktop/src/components/editor/opv/` 子组件规范，将 `OpvPipelineModal.tsx` Tab 1 抽离独立。
   3. **其余 OPV HTTP 端点安全回归补强（`eval_mcp_security_v026.rs`）**：覆盖 `/api/opv/ocsr_extract`、`/api/opv/build_evap_slab_3d` 与 `/api/opv/lake/*` 的鉴权与畸形载荷 fail-closed 防护。
 
+## 42. Sprint 39 记录（v0.45.0，2027-01-01）
+- **目标与范围**：补齐 OPV OCSR 提取（`/api/opv/ocsr_extract`）、气相沉积界面 3D 构建（`/api/opv/build_evap_slab_3d`）及 OPV 数据湖（`/api/opv/lake/{status,search,load,screen}`）端点的 HTTP 鉴权与 fail-closed 安全回归测试。
+- **执行分工**：本轮原计划派发 `codex-cli`，但因滚动配额触顶（提示 11:13 AM 恢复），按编排降级策略切换为编排总管直接实现并独立验收全量 8 项外部门禁。
+- **核心改动**：
+  - `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs`：
+    - 新增 `http_get_with_status` 辅助函数；
+    - 新增 `http_opv_ocsr_and_evap_slab_enforce_auth_and_fail_closed_validation`：验证 `/api/opv/ocsr_extract` 的未鉴权 `401`、畸形 JSON `400`、危险 `image_path`（目录穿越 `../escape.png`、非图片扩展名 `C:\tmp\evil.exe`/`C:\tmp\secret.env`、不存在的系统路径 `C:\Windows\System32\calc.png`、含 NUL 字节）拒绝及合法 `manual_smiles` 的 `200` 响应；验证 `/api/opv/build_evap_slab_3d` 的未鉴权 `401`、畸形 JSON `400`、非法 `acceptor_xyz`/`guest_xyz` 的 `400` fail-closed 拦截及合法 slab 构建的 `200` 响应；
+    - 新增 `http_opv_lake_endpoints_enforce_auth_and_fail_closed_validation`：验证 `GET /api/opv/lake/status`、`POST /api/opv/lake/search`、`POST /api/opv/lake/load`、`POST /api/opv/lake/screen` 的未鉴权 `401`、畸形/非法载荷 `400` 及合法鉴权 `200` 响应。
+  - `CHANGELOG.md`：在 `v0.45.0` 的 `Rust Core & Server Security` 节追加 Sprint 39 变更记录（严格锁定 `0.45.0`）。
+- **独立门禁验收（8/8 全绿）**：
+  1. `python scripts/ci/verify_architecture_gates.py` -> PASS（0 violations，`2.76s`）
+  2. `python scripts/ci/sync_versions.py --check` -> PASS（5 处清单均为 `0.45.0`，`0.15s`）
+  3. `cargo test --workspace --jobs 2` -> PASS（`120/120`，其中 `eval_mcp_security_v026` `23 -> 25`，`19.67s`）
+  4. `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings` -> PASS（0 warnings，`4.03s`）
+  5. `desktop`: `npm.cmd run typecheck` -> PASS（`14.53s`）
+  6. `desktop`: `npm.cmd run lint` -> PASS（0 warnings，`20.96s`）
+  7. `desktop`: `npm.cmd test` -> PASS（`9/9` 文件、`89/89` 用例、0 `act(...)` 警告，`20.92s`）
+  8. `desktop`: `npm.cmd run build` -> PASS（Electron + Vite 生产构建完成，`12.31s`）
+- **Sprint 40 候选切片**：
+  1. **前端组件拆分（`CodeModeConsole.tsx`）**：拆出 `desktop/src/components/common/CodeModeApiCatalogPanel.tsx`，继续降低 `CodeModeConsole.tsx`（当前 `41.0 kB`）的认知复杂度与单文件体积。
+  2. **前端组件拆分（`OpvPipelineModal.tsx`）**：拆出 Tab 1 对应的 `desktop/src/components/editor/opv/OpvVisualVerifyPanel.tsx`，将 `OpvPipelineModal.tsx`（当前 `55.8 kB`）进一步瘦身。
+  3. **其余 OPV HTTP 端点安全回归补强（待 `codex-cli` 11:13 AM 配额恢复后）**：在 `eval_mcp_security_v026.rs` 补齐 `/api/opv/export_molecule`、`/api/opv/import_molecule`、`/api/opv/build_dimer_3d`、`/api/opv/build_blend_box_3d`、`/api/opv/qc_couplings` 与 `/api/opv/fit_dihedral_rb` 的鉴权与畸形载荷回归覆盖。
+
 
 
 

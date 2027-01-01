@@ -1313,3 +1313,208 @@ fn http_opv_batch_ingest_enforces_auth_and_fail_closed_validation() {
     assert_eq!(parsed["report"]["items"][0]["name"], "Sprint38-Benzene");
     assert_eq!(parsed["report"]["items"][0]["ok"], true);
 }
+
+fn http_get_with_status(
+    port: u16,
+    path: &str,
+    token: Option<&str>,
+) -> Result<(u16, String), String> {
+    use std::io::{Read, Write};
+    let mut stream =
+        std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    let host = format!("127.0.0.1:{port}");
+    let mut req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    if let Some(tok) = token {
+        req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&buf).to_string();
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .unwrap_or(("", text.as_str()));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or(0);
+    Ok((status, body.to_string()))
+}
+
+#[test]
+fn http_opv_ocsr_and_evap_slab_enforce_auth_and_fail_closed_validation() {
+    let token = "test-token-opv-ocsr-slab-v039";
+    let (port, _guard) = spawn_authenticated_http_server(token);
+
+    // 1. /api/opv/ocsr_extract auth, malformed JSON, unsafe image_path, and valid manual_smiles
+    let ocsr_path = "/api/opv/ocsr_extract";
+    let (status, _) = http_post_json(port, ocsr_path, None, &json!({ "manual_smiles": "c1ccccc1" }))
+        .expect("unauthenticated ocsr response");
+    assert_eq!(status, 401);
+    let (status, _) = http_post_json(
+        port,
+        ocsr_path,
+        Some("wrong-token-v039"),
+        &json!({ "manual_smiles": "c1ccccc1" }),
+    )
+    .expect("invalid-token ocsr response");
+    assert_eq!(status, 401);
+
+    let (status, _) = http_post_raw(port, ocsr_path, Some(token), b"{bad-json")
+        .expect("malformed ocsr JSON response");
+    assert_eq!(status, 400);
+
+    let unsafe_image_paths = [
+        "../escape.png".to_string(),
+        format!("{}{}", 'C', r":\tmp\evil.exe"),
+        format!("{}{}", 'C', r":\tmp\secret.env"),
+        format!("{}{}", 'C', r":\Windows\System32\calc.png"),
+        "bad\0name.png".to_string(),
+    ];
+    for image_path in unsafe_image_paths {
+        let (status, _) = http_post_json(
+            port,
+            ocsr_path,
+            Some(token),
+            &json!({ "image_path": image_path }),
+        )
+        .expect("unsafe image_path ocsr response");
+        assert_eq!(status, 400, "expected HTTP 400 for unsafe image_path");
+    }
+
+    let (status, body) = http_post_json(
+        port,
+        ocsr_path,
+        Some(token),
+        &json!({
+            "manual_smiles": "c1ccccc1",
+            "hint_name": "Sprint39-Benzene",
+            "role": "acceptor",
+            "apply": false,
+        }),
+    )
+    .expect("valid ocsr response");
+    assert_eq!(status, 200);
+    let parsed: Value = serde_json::from_str(&body).expect("valid ocsr JSON");
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["applied"], false);
+    assert!(parsed["report"].is_object());
+
+    // 2. /api/opv/build_evap_slab_3d auth, malformed JSON, invalid XYZ, and valid slab build
+    let slab_path = "/api/opv/build_evap_slab_3d";
+    let (status, _) = http_post_json(port, slab_path, None, &json!({ "donor_count": 1 }))
+        .expect("unauthenticated slab response");
+    assert_eq!(status, 401);
+    let (status, _) = http_post_json(
+        port,
+        slab_path,
+        Some("wrong-token-v039"),
+        &json!({ "donor_count": 1 }),
+    )
+    .expect("invalid-token slab response");
+    assert_eq!(status, 401);
+
+    let (status, _) = http_post_raw(port, slab_path, Some(token), b"{bad-json")
+        .expect("malformed slab JSON response");
+    assert_eq!(status, 400);
+
+    for bad_body in [
+        json!({ "donor_count": 1, "acceptor_count": 1, "acceptor_xyz": "not-valid-xyz" }),
+        json!({ "donor_count": 1, "guest_count": 1, "guest_xyz": "not-valid-xyz" }),
+    ] {
+        let (status, _) = http_post_json(port, slab_path, Some(token), &bad_body)
+            .expect("bad xyz slab response");
+        assert_eq!(status, 400, "invalid XYZ payload must fail closed: {bad_body}");
+    }
+
+    let (status, body) = http_post_json(
+        port,
+        slab_path,
+        Some(token),
+        &json!({
+            "donor_count": 1,
+            "solvent_id": "cb",
+            "solvent_count": 1,
+            "target_density_g_cm3": 0.5,
+            "vacuum_gap_ang": 20.0,
+        }),
+    )
+    .expect("valid slab response");
+    assert_eq!(status, 200);
+    let slab_parsed: Value = serde_json::from_str(&body).expect("valid slab JSON");
+    assert_eq!(slab_parsed["ok"], true);
+    assert!(slab_parsed["report"].is_object());
+}
+
+#[test]
+fn http_opv_lake_endpoints_enforce_auth_and_fail_closed_validation() {
+    let token = "test-token-opv-lake-v039";
+    let (port, _guard) = spawn_authenticated_http_server(token);
+
+    // 1. GET /api/opv/lake/status
+    let (status, _) =
+        http_get_with_status(port, "/api/opv/lake/status", None).expect("unauth lake status");
+    assert_eq!(status, 401);
+    let (status, _) = http_get_with_status(port, "/api/opv/lake/status", Some("wrong-token"))
+        .expect("bad-token lake status");
+    assert_eq!(status, 401);
+    let (status, body) =
+        http_get_with_status(port, "/api/opv/lake/status", Some(token)).expect("ok lake status");
+    assert_eq!(status, 200);
+    let parsed: Value = serde_json::from_str(&body).expect("lake status JSON");
+    assert_eq!(parsed["ok"], true);
+    assert!(parsed["status"].is_object());
+
+    // 2. POST /api/opv/lake/search
+    let search_path = "/api/opv/lake/search";
+    let (status, _) = http_post_json(port, search_path, None, &json!({ "query": "" }))
+        .expect("unauth lake search");
+    assert_eq!(status, 401);
+    let (status, _) = http_post_raw(port, search_path, Some(token), b"{bad-json")
+        .expect("malformed lake search");
+    assert_eq!(status, 400);
+    let (status, body) = http_post_json(
+        port,
+        search_path,
+        Some(token),
+        &json!({ "query": "", "role": "all", "limit": 5 }),
+    )
+    .expect("valid lake search");
+    assert_eq!(status, 200);
+    let search_parsed: Value = serde_json::from_str(&body).expect("lake search JSON");
+    assert_eq!(search_parsed["ok"], true);
+    assert!(search_parsed["result"].is_object());
+
+    // 3. POST /api/opv/lake/load
+    let load_path = "/api/opv/lake/load";
+    let (status, _) = http_post_json(port, load_path, None, &json!({ "identifier": "Y6" }))
+        .expect("unauth lake load");
+    assert_eq!(status, 401);
+    let (status, _) = http_post_raw(port, load_path, Some(token), b"{bad-json")
+        .expect("malformed lake load");
+    assert_eq!(status, 400);
+    for bad_load in [
+        json!({}),
+        json!({ "identifier": "   " }),
+        json!({ "identifier": "nonexistent-sprint39-mol-id" }),
+    ] {
+        let (status, _) = http_post_json(port, load_path, Some(token), &bad_load)
+            .expect("invalid lake load");
+        assert_eq!(status, 400, "invalid lake load must fail closed: {bad_load}");
+    }
+
+    // 4. POST /api/opv/lake/screen
+    let screen_path = "/api/opv/lake/screen";
+    let (status, _) =
+        http_post_json(port, screen_path, None, &json!({})).expect("unauth lake screen");
+    assert_eq!(status, 401);
+    let (status, _) = http_post_raw(port, screen_path, Some(token), b"{bad-json")
+        .expect("malformed lake screen");
+    assert_eq!(status, 400);
+    let (status, _) = http_post_json(port, screen_path, Some(token), &json!({ "limit": "bad" }))
+        .expect("invalid type lake screen");
+    assert_eq!(status, 400);
+}

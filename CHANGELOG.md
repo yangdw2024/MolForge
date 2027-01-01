@@ -5,6 +5,9 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Rust Core & Server Security
+- **OPV OCSR, Evaporation Slab & Data Lake HTTP Security Tests (`eval_mcp_security_v026.rs`)**:
+  - Added `http_get_with_status` helper and 2 HTTP security integration tests covering `/api/opv/ocsr_extract`, `/api/opv/build_evap_slab_3d`, and `/api/opv/lake/{status,search,load,screen}` (`eval_mcp_security_v026`: `23 -> 25`, Rust workspace tests: `118 -> 120`).
+  - Verified unauthenticated `401` rejection, malformed JSON `400` fail-closed handling, unsafe `image_path` traversal/extension/NUL-byte blocking on OCSR extraction, invalid XYZ rejection on evaporation slab generation, and valid authenticated `200` responses across all covered endpoints.
 - **External `.itp` Absolute `#include` Path Hardening & OPV HTTP Write-Endpoint Security Tests (`opv_forcefield.rs` & `eval_mcp_security_v026.rs`)**:
   - Hardened `parse_external_itp` in `molforge-core/crates/molforge-core/src/opv_forcefield.rs` to reject Unix absolute (`/...`), UNC/backslash-rooted (`\...`), Windows drive-prefixed (`C:...`), and traversal (`..`) `#include` directives after stripping `#include` and quote/angle delimiters (fixing a gap where Unix absolute `#include` paths were previously accepted).
   - Added 2 HTTP integration security tests in `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs` (`21 -> 23`, Rust workspace `116 -> 118`) covering Bearer auth enforcement (401), malformed payload fail-closed handling (400), unsafe `#include` rejection, and authenticated happy-path roundtrips for `/api/opv/import_itp`, `/api/opv/refine_itp`, and `/api/opv/batch_ingest`.
