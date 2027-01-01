@@ -4,6 +4,10 @@ All notable changes to **MolForge** are documented in this file.
 
 ## v0.45.0 (2026-12-31)
 
+### Desktop OPV Pipeline
+- **Modular Bundle Verification Result Panel Extraction (`OpvBundleVerifyPanel.tsx` & `OpvPipelineModal.tsx`)**:
+  - Extracted the OPV SHA-256 provenance bundle verification result card (status banner, schema badges, fail-closed failure summary for 0-file / unreadable digest / manifest error states, classified error tags, and `Copy Markdown` / `Copy JSON` actions) along with `classifyBundleErrorTag` and `formatBundleVerificationMarkdown` into `desktop/src/components/editor/opv/OpvBundleVerifyPanel.tsx` (re-exporting `formatBundleVerificationMarkdown` from `OpvPipelineModal.tsx` for full backwards compatibility), reducing `OpvPipelineModal.tsx` by ~150 lines (`63.5 kB -> 55.8 kB`) with zero behavior regression across all 9 OPV bundle verification tests.
+
 ### Desktop Code Mode
 - **Modular Output & Logs Panel Subcomponent Extraction (`CodeModeOutputPanel.tsx` & `CodeModeConsole.tsx`)**:
   - Extracted the Code Mode structured output (`Table` / `JSON`), export toolbar (`Copy Output` / `Export JSON` / `Export CSV` / `Export JSONL` / `Export SDF`), table keyword filter / `Passed Only` / sortable column headers (`aria-sort`), SDF row `Load` action, and `Logs` viewer (`Copy Logs` / `Clear Logs`) into a dedicated pure view subcomponent `desktop/src/components/common/CodeModeOutputPanel.tsx`, shrinking `CodeModeConsole.tsx` by ~260 lines (`52.6 kB -> 41.0 kB`) with zero behavior regression across all 41 Code Mode console tests.

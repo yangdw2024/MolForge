@@ -1227,6 +1227,28 @@
   2. **HTTP 鉴权写接口安全回归补强（`eval_mcp_security_v026.rs`）**：5:06 AM `codex-cli` 配额恢复后，委派补充其余 OPV/文件写接口的 fail-closed 鉴权与路径安全回归测试。
   3. **Code Mode API 目录面板抽离（`CodeModeApiCatalogPanel.tsx`）**：继续从 `CodeModeConsole.tsx` 抽离可搜索 API 目录与签名插入面板，将主控组件进一步收口至状态编排层。
 
+## 40. Sprint 37 记录（v0.45.0，2027-01-01）
+
+- **主攻短板（单一垂直切片）**：推进 `OpvPipelineModal.tsx`（~1,447 行）渐进式模块化拆分，将 SHA-256 溯源包核验结果面板（状态横幅、Schema 标签、fail-closed 失败汇总卡片、错误标签分类及 Markdown/JSON 一键复制）与 `classifyBundleErrorTag` / `formatBundleVerificationMarkdown` 抽离至既有 `desktop/src/components/editor/opv/` 子目录中的独立强类型子组件 `OpvBundleVerifyPanel.tsx`。
+- **执行分工**：检测到本机另一工作区（`molnova`）正在运行 `codex-cli` 后台任务，为严格遵守本地串行避让与零争用原则，本轮由总管直接完成最小原子抽离与全套 8 项独立门禁验收。
+- **核心改动**：
+  - 新增 `desktop/src/components/editor/opv/OpvBundleVerifyPanel.tsx`（6,547 bytes）：导出 `classifyBundleErrorTag`、`formatBundleVerificationMarkdown`、`OpvBundleVerifyPanelProps` 与 `OpvBundleVerifyPanel`。
+  - 重构 `desktop/src/components/editor/OpvPipelineModal.tsx`（63.5 kB -> 55.8 kB，缩减约 150 行）：保留 `export { formatBundleVerificationMarkdown }` 向下兼容导出，并将原内联核验结果卡片替换为 `<OpvBundleVerifyPanel ... />`。
+  - 更新 `CHANGELOG.md` 并追加本 Playbook 记录。
+- **全套 8 项外层独立门禁结果（全部 PASS）**：
+  1. `python scripts/ci/verify_architecture_gates.py`：`ARCHITECTURE GATE (P2) PASSED (0 violations)`。
+  2. `python scripts/ci/sync_versions.py --check`：`VERSION SYNC OK: all 5 manifests == 0.45.0 (strict v0.x verified)`。
+  3. `cargo test --workspace --jobs 2`（`molforge-core`）：`116/116` 全通过（0 failed）。
+  4. `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`（`molforge-core`）：0 warnings / 0 errors。
+  5. `npm.cmd run typecheck`（`desktop`）：exit 0。
+  6. `npm.cmd run lint`（`desktop`）：0 errors / 0 warnings。
+  7. `npm.cmd test`（`desktop`）：`9/9` 测试文件、`89/89` 用例通过（`opv_bundle_verify.test.tsx` `9/9`），0 `act(...)` 警告。
+  8. `npm.cmd run build`（`desktop`）：生产构建成功（`index-Bokdhbrj.js` 76.50 kB / gzip 23.34 kB；`OpvPipelineModal-Dfh78_qO.js` 64.01 kB / gzip 16.81 kB；`AiCopilotLayer-DYCzQCeL.js` 45.56 kB / gzip 13.19 kB）。
+- **Sprint 38 候选方向**：
+  1. **HTTP 鉴权写接口安全回归补强（`eval_mcp_security_v026.rs`）**：在 `codex-cli` 空闲窗口委派补充其余 OPV / 文件写接口的 fail-closed 鉴权与路径安全回归测试。
+  2. **Code Mode API 目录面板抽离（`CodeModeApiCatalogPanel.tsx`）**：继续从 `CodeModeConsole.tsx` 抽离可搜索 API 目录与签名插入面板，使主控组件进一步收口至状态编排层。
+  3. **OPV 文献识图 & 视觉 Diff 面板抽离（`OpvVisualVerifyPanel.tsx`）**：延续 `desktop/src/components/editor/opv/` 子组件规范，将 `OpvPipelineModal.tsx` Tab 1 抽离独立。
+
 
 
 
