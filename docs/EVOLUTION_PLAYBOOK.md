@@ -1175,6 +1175,36 @@
 2. **OPV Bundle 校验历史一键清空与去重边界增强（`OpvPipelineModal.tsx`）**：在最近校验目录快捷芯片栏中补齐路径规范化去重与一键清空历史按钮，并补齐 Vitest 边界回归测试。
 3. **Rust HTTP 路由边界与安全回归扩展（`eval_mcp_security_v026.rs`）**：覆盖剩余受鉴权写接口的非法 JSON / 超大载荷 / 缺失鉴权 fail-closed 契约。
 
+---
+
+## 38. Sprint 35 记录（v0.45.0，2027-01-01）
+
+### 1. 本轮闭环目标与执行角色
+- **问题定位**：`desktop/src/components/common/CodeModeConsole.tsx` 单文件体积已增长至 `1,463` 行，同时内联了 API Catalog、脚本编辑器、Run History 面板、结构化表格/JSON 输出与日志视图，维护与变更评审复杂度偏高。
+- **执行调度**：`codex-cli` 额度窗口尚在冷却期（至 5:06 AM），且本地队列空闲，由编排总管直接完成最小原子模块化拆分并独立跑通全部 8 项外层门禁。
+
+### 2. 核心改动
+- **`desktop/src/components/common/CodeModeHistoryPanel.tsx`（新增）**：
+  - 抽离独立纯视图子组件 `CodeModeHistoryPanel`（含完整 `CodeModeHistoryPanelProps` 类型契约与内部 `historyFileInputRef`），完整承接 `History (N)` 折叠开关、Export/Import JSON、关键字搜索与 `All`/`OK`/`Error` 状态筛选、Load/Re-run 列表以及 `Clear History` 操作。
+- **`desktop/src/components/common/CodeModeConsole.tsx`**：
+  - 移除原内联 Run History JSX 与已不再需要的 `useRef`/`historyFileInputRef`，改为挂载 `<CodeModeHistoryPanel ... />`，单文件减少约 130 行（`58.9 kB -> 52.6 kB`），并在从历史记录 `Load` 脚本时同步清理陈旧的 `recipeResetFeedback` 状态反馈。
+- **`CHANGELOG.md` & `docs/EVOLUTION_PLAYBOOK.md`**：记录 Sprint 35 模块化拆分变更并追加本轮演进台账。
+
+### 3. 外层八重门禁实测结果（全绿）
+1. **架构零 panic 门禁**（`python scripts/ci/verify_architecture_gates.py`）：`PASSED (0 violations)`
+2. **五处版本清单一致性门禁**（`python scripts/ci/sync_versions.py --check`）：`VERSION SYNC OK: all 5 manifests == 0.45.0 (strict v0.x verified)`
+3. **Rust workspace 测试**（`cargo test --workspace --jobs 2`）：`116/116` 全部通过（0 failed）
+4. **Rust Clippy 零警告门禁**（`cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`）：0 warnings / 0 errors
+5. **Desktop TypeScript 类型检查**（`npm.cmd run typecheck`）：通过（0 errors）
+6. **Desktop ESLint 检查**（`npm.cmd run lint`）：通过（0 errors / 0 warnings）
+7. **Desktop Vitest 回归测试**（`npm.cmd test`）：`9/9` 测试文件、`89/89` 测试通过（`code_mode_console.test.tsx` `41/41`，0 `act(...)` 警告，0 行为回归）
+8. **Desktop 生产构建**（`npm.cmd run build`）：通过；主入口 `index-BYbb1cxe.js` 保持 `76.50 kB`（gzip `23.34 kB`），`AiCopilotLayer-CURMPV7O.js` 为 `44.53 kB`（gzip `12.74 kB`）
+
+### 4. 下一轮候选里程碑（Sprint 36）
+1. **继续推进 `CodeModeConsole.tsx` 模块化拆分**：抽离 `CodeModeLogsViewer.tsx` 或 `CodeModeOutputTable.tsx` 纯视图子组件，持续压降单文件行数并保持 `89/89` 测试零回归。
+2. **Rust HTTP 受鉴权写接口安全回归扩展（`eval_mcp_security_v026.rs`）**：补齐剩余受鉴权端点的非法 JSON、超大载荷与缺失鉴权 fail-closed 契约测试（可在 5:06 AM `codex-cli` 额度恢复后派发 `codex-cli` 执行）。
+3. **OPV Pipeline Modal 渐进式模块化拆分（`OpvPipelineModal.tsx`）**：将 Bundle 校验结果面板（含 fail-closed 失败汇总与 Markdown/JSON 复制）抽离为独立子组件，降低 `OpvPipelineModal.tsx`（~1,447 行）复杂度。
+
 
 
 

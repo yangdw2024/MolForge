@@ -5,6 +5,8 @@ All notable changes to **MolForge** are documented in this file.
 ## v0.45.0 (2026-12-31)
 
 ### Desktop Code Mode
+- **Modular Run History Subcomponent Extraction (`CodeModeHistoryPanel.tsx` & `CodeModeConsole.tsx`)**:
+  - Extracted the self-contained Run History panel (`Toggle run history`, Export/Import JSON, search & `All`/`OK`/`Error` status filters, Load/Re-run actions, and `Clear History`) plus its internal file input ref into a dedicated typed pure view component `desktop/src/components/common/CodeModeHistoryPanel.tsx`, reducing `CodeModeConsole.tsx` by ~130 lines with zero behavior regression (`89/89` Desktop Vitest tests passing) and ensuring loading a historical script also clears stale recipe-reset status feedback.
 - **Active Built-in Recipe Tracking & One-Click Reset Recipe (`CodeModeConsole.tsx`)**:
   - Tracked the active built-in recipe (`activeRecipeId` with `aria-pressed` indicator) and added a disabled-when-unchanged **`Reset Recipe`** button (`aria-label="Reset Recipe"`) that restores the active template's default script with `role="status"` feedback (`Reset to <Recipe Label>`) and automatically clears status feedback on subsequent edits or recipe switches.
   - Added 2 Vitest tests in `desktop/tests/code_mode_console.test.tsx` (`39 -> 41`, Desktop total `87 -> 89`, 0 `act(...)` warnings).
