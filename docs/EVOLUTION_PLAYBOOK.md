@@ -1500,6 +1500,26 @@
   2. **桌面端 `EditorView.tsx`（chunk `163.5 kB`）热点逻辑模块化拆分与回归单测补充**。
   3. **`molforge-server` HTTP 超大载荷（`>16 MiB`）与并发边界补充测试 / `molforge-core` 性能热点基准梳理**。
 
+## 53. Sprint 50 记录（v0.45.0，2027-01-02）
+
+- **本轮闭合缺口**：继续收敛 `desktop/src/views/AnalysisView.tsx`（594 行），将其剩余两块独立交互单元——可折叠/拖拽调宽的分析方法目录侧栏与 OSC 四点法载流子重组能计算器——垂直抽离至 `desktop/src/components/analysis/` 并补齐 Vitest 回归单测。
+- **执行角色**：`codex-cli`（双子组件抽离与 5 项 Vitest 组件测试实现）+ 编排总管（逐行复核 diff、独立复验全量 8 项外层晋级门禁、台账追加与本地原子提交）。
+- **核心改动**：
+  1. 新增 `desktop/src/components/analysis/AnalysisCatalogSidebar.tsx`：封装可折叠/拖拽调宽侧栏、`molforge.analysisSidebarWidth` 本地持久化、关键词过滤、专题分类筛选与条目选中回调，完整保留 `data-testid="analysis-sidebar"` 与既有样式。
+  2. 新增 `desktop/src/components/analysis/ReorgEnergyCard.tsx`：封装 OSC 四点法载流子重组能计算器（`λ = λ₁ + λ₂`），包含 4 项 Hartree 能量值的有限非零校验（fail-closed 拦截）、空穴/电子模式切换、`molApi.computeReorganizationEnergy` 调用及结果渲染。
+  3. 精简 `desktop/src/views/AnalysisView.tsx`：`594 行` → **`352 行`**（单轮再降 **242 行 / 40.7%**，较初始 887 行累计瘦身 **60.3%**）。
+  4. 新增 `desktop/tests/analysis_panels.test.tsx`（5 项 Vitest 组件测试）：覆盖侧栏检索/分类/折叠展开、重组能非法输入 fail-closed 拦截、空穴与电子模式实算渲染以及 API 拒绝时防脏状态回归（Desktop 单测 **`109 -> 114`**，`15/15` 测试文件，0 `act(...)` 警告）。
+- **全量外层晋级门禁验证（8/8 通过）**：
+  - `python scripts/ci/verify_architecture_gates.py`：`0 violations`
+  - `python scripts/ci/sync_versions.py --check`：5 份清单严格锁定 `0.45.0`
+  - `cargo test --workspace --jobs 2`：`135/135` 通过（`eval_mcp_security_v026` `40/40`）
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 警告
+  - `desktop`：`typecheck`、`lint`、`test`（**`15/15` 测试文件，`114/114` 用例，0 `act(...)` 警告**）、`build`（主入口 `index-mIZCT1ZA.js` `76.50 kB` / gzip `23.35 kB`）全部通过
+- **Sprint 51 候选方向**：
+  1. **桌面端 `EditorView.tsx`（chunk `163.5 kB`）热点逻辑模块化拆分与独立 Vitest 回归单测**。
+  2. **`molforge-server` HTTP 超大载荷（`>16 MiB`）与并发边界安全回归补充测试**。
+  3. **`molforge-core` 性能热点基准梳理与大体系解析/构象内存边界验证**。
+
 
 
 
