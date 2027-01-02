@@ -1377,6 +1377,25 @@
   2. **`routes/edit.rs` & `routes/workspace.rs` HTTP 安全与边界回归审计**（可派发 `codex-cli`）：覆盖 `/api/eval`、`/api/hub/*`、`/api/workflow/*` 及编辑指令路由的鉴权与畸形输入 fail-closed 边界。
   3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图治理**：排查独立子面板与纯工具函数拆分机会。
 
+## 47. Sprint 44 记录（v0.45.0，2027-01-01）
+
+- **本轮闭合缺口**：`desktop/src/components/editor/OpvPipelineModal.tsx` 在 Sprint 42 拆出 Tab 1 后仍达 `39.1 kB`，其中 Tab 3（`builder3d`：3D Face-on π-π 堆积二聚体与周期性给受体共混盒构建器）内联耦合了 12 个局部状态、2 个异步任务处理器及约 165 行表单/报告 JSX，且缺乏独立组件测试。
+- **执行角色**：鉴于本机其他工作区存在活跃后台任务，由编排总管直接完成轻量化垂直切片拆分、独立 Vitest 组件单测补齐与全量 8 项晋级门禁验收，避免本地资源争用。
+- **核心改动**：
+  1. 新增 `desktop/src/components/editor/opv/OpvDimerBlendPanel.tsx`（`9.4 kB`），完整封装二聚体与周期性共混盒表单、异步调用及视口布局切换回调（`split` / `3d`）。
+  2. 精简 `desktop/src/components/editor/OpvPipelineModal.tsx`：`39.1 kB` → **`29.3 kB`**（进一步缩减约 **25%**，较初始 `63.5 kB` 累计瘦身超 **53%**），移除 12 个内联状态与 2 个处理器。
+  3. 新增 `desktop/tests/opv_dimer_blend_panel.test.tsx`（4 项 Vitest 组件测试），覆盖二聚体构建 + `split` 视口切换、周期共混盒构建 + `3d` 视口切换、异常上报 + `busy` 复位及 `busy` 状态按钮禁用（Desktop 单测突破百例：**`97 -> 101`**，`12/12` 文件，0 `act(...)` 警告）。
+- **全量外层晋级门禁验证（8/8 通过）**：
+  - `python scripts/ci/verify_architecture_gates.py`：`0 violations`
+  - `python scripts/ci/sync_versions.py --check`：5 份清单严格锁定 `0.45.0`
+  - `cargo test --workspace --jobs 2`：`126/126` 通过
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 警告
+  - `desktop`：`typecheck`、`lint`、`test`（**`12/12` 测试文件，`101/101` 用例，0 `act(...)` 警告**）、`build` 全部通过
+- **Sprint 45 候选方向**：
+  1. **`routes/edit.rs` & `routes/workspace.rs` HTTP 安全与边界回归审计**（建议待 `codex-cli` 空闲时派发）：覆盖 `/api/eval`、`/api/hub/*`、`/api/workflow/*` 及编辑指令路由的鉴权与畸形输入 fail-closed 边界。
+  2. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图治理**：排查独立子面板与纯工具函数拆分机会，进一步降低单文件维护复杂度。
+  3. **`OpvPipelineModal.tsx` 剩余 Tab 5（多引擎 QC + MD Bundle 编排器）模块化评估**：将剩余 `29.3 kB` 进一步解耦为纯编排壳层。
+
 
 
 
