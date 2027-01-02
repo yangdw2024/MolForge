@@ -1417,6 +1417,26 @@
   2. **`routes/workspace.rs` 剩余路由（`/api/jobs/*`、`/api/hub/*`、`/api/workflows/*`、`/api/ai/eval`）HTTP 安全边界补齐**。
   3. **桌面端 `OpvPipelineModal.tsx` 剩余 Tab 5 或 `AnalysisView.tsx` / `EditorView.tsx` 热点视图模块化拆分**。
 
+## 49. Sprint 46 记录（v0.45.0，2027-01-01）
+
+- **本轮闭合缺口**：`desktop/src/components/editor/OpvPipelineModal.tsx` 虽已拆出前 5 个子面板，但最后一个标签页（Tab 6：9 引擎统一量子化学输入卡编排、`dynamol.run_bundle.v1` 导出与 MolNova/WaveCraft/CalChem 生态移交）仍以 300+ 行 JSX 与 12 个局部状态/5 个异步处理器耦合在壳层内（总大小 `29.3 kB`），缺少独立组件单测。
+- **执行角色**：鉴于本机其他工作区存在活跃 `codex` 任务，为避免资源争用由编排总管直接完成垂直切片拆分、独立 Vitest 单测补齐与全量 8 项晋级门禁独立验收。
+- **核心改动**：
+  1. 新增 `desktop/src/components/editor/opv/OpvOrchestratorPanel.tsx`（`20.3 kB`），完整封装 9 引擎量化输入卡预览/下载、MD Bundle 导出、SHA-256 核验与历史目录持久化工具、以及跨生态移交面板，并通过受控 `mdOutDir`/`mdEngine` 保持与 Tab 4（蒸发薄膜）和 Tab 5（QC 力场）的跨标签同步。
+  2. 精简 `desktop/src/components/editor/OpvPipelineModal.tsx`：`29.3 kB` → **`8.75 kB`**（缩减 **70%**，较初始 `63.5 kB` 累计瘦身超 **86%**），正式收敛为纯 6 标签编排壳层，并完整保留既有导出符号兼容 `opv_bundle_verify.test.tsx`。
+  3. 新增 `desktop/tests/opv_orchestrator_panel.test.tsx`（4 项 Vitest 组件测试），覆盖 9 引擎输入卡预览与 `busy` 复位、带蒸发/力场参数的 `dynamol.run_bundle.v1` 导出与 SHA-256 链展示、空目录 fail-closed 拦截及 MolNova 生态移交命令展示（Desktop 单测 **`101 -> 105`**，`13/13` 文件，0 `act(...)` 警告）。
+- **全量外层晋级门禁验证（8/8 通过）**：
+  - `python scripts/ci/verify_architecture_gates.py`：`0 violations`
+  - `python scripts/ci/sync_versions.py --check`：5 份清单严格锁定 `0.45.0`
+  - `cargo test --workspace --jobs 2`：`129/129` 通过
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 警告
+  - `desktop`：`typecheck`、`lint`、`test`（**`13/13` 测试文件，`105/105` 用例，0 `act(...)` 警告**）、`build`（主入口 `index-DSdcKMTf.js` `76.50 kB` / gzip `23.35 kB`）全部通过
+- **Sprint 47 候选方向**：
+  1. **`routes/edit.rs`（28.1 kB）HTTP 安全与编辑指令边界审计**（待本机 `codex-cli` 空闲时派发）：覆盖分子编辑、原子/键变更、构象/几何操作与撤销/重做路由的鉴权、越界索引、NaN/Inf 坐标与畸形输入 fail-closed 边界。
+  2. **`routes/workspace.rs` 剩余路由（`/api/jobs/*`、`/api/hub/*`、`/api/workflows/*`、`/api/ai/eval`）HTTP 安全边界补齐**。
+  3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图模块化拆分与 Vitest 回归覆盖**。
+
+
 
 
 
