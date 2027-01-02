@@ -1,18 +1,4 @@
-import React, { lazy, Suspense, useMemo, useRef, useState, useEffect } from "react";
-import {
-  BarChart3,
-  Bot,
-  ChevronDown,
-  ChevronUp,
-  Cpu,
-  Hash,
-  Layers,
-  PanelRight,
-  Puzzle,
-  Ruler,
-  Sparkles,
-  Table,
-} from "lucide-react";
+import React, { lazy, Suspense, useRef, useState, useEffect } from "react";
 import { molApi } from "../services/api";
 import { isLightTheme, type LintIssue, type LintReport, type ScaffoldEntry } from "../types/studio";
 import { DEFAULT_RING_TEMPLATES, useStudioStore } from "../store/useStudioStore";
@@ -22,6 +8,8 @@ import { PeriodicTableModal } from "../components/editor/PeriodicTableModal";
 import { ChemicalToolRail } from "../components/editor/ChemicalToolRail";
 import { LinterPanel } from "../components/editor/LinterPanel";
 import { MotifLibraryDrawer } from "../components/editor/MotifLibraryDrawer";
+import { EditorTopActionStrip } from "../components/editor/EditorTopActionStrip";
+import { computeGeometryMeasurement } from "../components/editor/measurement";
 import { FragmentsLayer } from "../components/layers/FragmentsLayer";
 const OpvPipelineModal = lazy(() => import("../components/editor/OpvPipelineModal").then((m) => ({ default: m.OpvPipelineModal })));
 const PolymerStudioModal = lazy(() => import("../components/editor/PolymerStudioModal").then((m) => ({ default: m.PolymerStudioModal })));
@@ -80,7 +68,6 @@ export const EditorView: React.FC = () => {
   const openFilePath = useStudioStore((s) => s.openFilePath);
   const runTask = useStudioStore((s) => s.runTask);
 
-  const [smilesInput, setSmilesInput] = useState("");
   const [toolLayerOpen, setToolLayerOpen] = useState(true);
   const [isCleaning, setIsCleaning] = useState(false);
 
@@ -90,7 +77,6 @@ export const EditorView: React.FC = () => {
   const [calculationOpen, setCalculationOpen] = useState(false);
   const [orbitalsOpen, setOrbitalsOpen] = useState(false);
   const [aiCopilotOpen, setAiCopilotOpen] = useState(false);
-  const [topBarCollapsed, setTopBarCollapsed] = useState(false);
 
   // ChemDraw 2D + OSC Blueprint Panels
   const [linterOpen, setLinterOpen] = useState(false);
@@ -187,78 +173,7 @@ export const EditorView: React.FC = () => {
   };
 
   // Spatial geometry measurement — 真实 3D 坐标（/api/atoms 的 x/y/z），非 2D 示意布局
-  const measurementResult = useMemo(() => {
-    if (!atoms2d?.atoms || selectedIndices.length < 2) return null;
-    const pts = selectedIndices.map((i) => atoms2d.atoms[i]).filter(Boolean);
-    const p3 = (a: (typeof pts)[number]) => [a.x, a.y, a.z] as [number, number, number];
-    const sub = (u: number[], v: number[]) => [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
-    const dot = (u: number[], v: number[]) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    const cross = (u: number[], v: number[]) => [
-      u[1] * v[2] - u[2] * v[1],
-      u[2] * v[0] - u[0] * v[2],
-      u[0] * v[1] - u[1] * v[0],
-    ];
-    const norm = (u: number[]) => Math.sqrt(dot(u, u));
-    if (pts.length === 2) {
-      const a = pts[0];
-      const b = pts[1];
-      const dist = norm(sub(p3(a), p3(b)));
-      return {
-        type: "distance",
-        label: `距离 (${a.symbol}#${a.index}-${b.symbol}#${b.index})`,
-        value: `${dist.toFixed(3)} Å`,
-      };
-    }
-    if (pts.length === 3) {
-      const a = pts[0];
-      const b = pts[1];
-      const c = pts[2];
-      const v1 = sub(p3(a), p3(b));
-      const v2 = sub(p3(c), p3(b));
-      const m1 = norm(v1);
-      const m2 = norm(v2);
-      if (m1 > 0.001 && m2 > 0.001) {
-        const cosTheta = Math.max(-1, Math.min(1, dot(v1, v2) / (m1 * m2)));
-        const angleDeg = (Math.acos(cosTheta) * 180) / Math.PI;
-        return {
-          type: "angle",
-          label: `键角 (${a.symbol}#${a.index}-${b.symbol}#${b.index}-${c.symbol}#${c.index})`,
-          value: `${angleDeg.toFixed(1)}°`,
-        };
-      }
-    }
-    if (pts.length >= 4) {
-      // 二面角：b1=b-a, b2=c-b, b3=d-c；n1=b1×b2, n2=b2×b3；符号由 (n1×n2)·b2 定
-      const [a, b, c, d] = pts;
-      const b1 = sub(p3(b), p3(a));
-      const b2 = sub(p3(c), p3(b));
-      const b3 = sub(p3(d), p3(c));
-      const n1 = cross(b1, b2);
-      const n2 = cross(b2, b3);
-      const m1 = norm(n1);
-      const m2 = norm(n2);
-      const mb2 = norm(b2);
-      if (m1 > 1e-6 && m2 > 1e-6 && mb2 > 1e-6) {
-        const cosPhi = Math.max(-1, Math.min(1, dot(n1, n2) / (m1 * m2)));
-        let phi = (Math.acos(cosPhi) * 180) / Math.PI;
-        const sign = dot(cross(n1, n2), b2) < 0 ? -1 : 1;
-        phi *= sign;
-        const coplanar = Math.abs(Math.abs(phi) - 180) < 0.5 || Math.abs(phi) < 0.5;
-        return {
-          type: "dihedral",
-          label: `二面角 (${a.symbol}#${a.index}-${b.symbol}#${b.index}-${c.symbol}#${c.index}-${d.symbol}#${d.index})`,
-          value: `${phi.toFixed(2)}°${coplanar ? " (共平面)" : ""}`,
-        };
-      }
-      return {
-        type: "dihedral",
-        label: `二面角 (${a.symbol}#${a.index}-${b.symbol}#${b.index}-${c.symbol}#${c.index}-${d.symbol}#${d.index})`,
-        value: "共线原子，二面角无定义",
-      };
-    }
-    return null;
-  }, [atoms2d, selectedIndices]);
-
+  const measurementResult = computeGeometryMeasurement(atoms2d?.atoms, selectedIndices);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   return (
@@ -387,271 +302,35 @@ export const EditorView: React.FC = () => {
         )}
       </div>
 
-      {/* Unified Top Viewport Action Strip */}
-      {topBarCollapsed ? (
-        <div className="absolute top-2 left-3 z-20 pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => setTopBarCollapsed(false)}
-            className="studio-btn !h-7 !px-3 rounded-full border backdrop-blur-xl flex items-center gap-1.5 text-[11px] font-medium shadow-lg"
-            style={{
-              backgroundColor: "color-mix(in srgb, var(--bg-secondary) 85%, transparent)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--accent-primary)",
-            }}
-            title="展开工作区控制栏"
-          >
-            <span>展开控制栏</span>
-            <ChevronDown size={12} />
-          </button>
-        </div>
-      ) : (
-        <div className="absolute top-2 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-          {/* Left Action Cluster: SMILES + Clean 3D + #ID + Measurement */}
-          <div
-            className="pointer-events-auto flex items-center gap-1.5 px-2 py-1 rounded-xl border backdrop-blur-2xl"
-            style={{
-              backgroundColor: "color-mix(in srgb, var(--bg-secondary) 88%, transparent)",
-              borderColor: "var(--border-subtle)",
-              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.35)",
-            }}
-          >
-            <form
-              className="flex items-center gap-1"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const s = smilesInput.trim();
-                if (!s) return;
-                void runTask(`生成 ${s}`, () => molApi.buildSmiles(s, s));
-                setSmilesInput("");
-              }}
-            >
-              <input
-                type="text"
-                value={smilesInput}
-                onChange={(e) => setSmilesInput(e.target.value)}
-                placeholder="输入 SMILES 生成分子..."
-                className="studio-input w-[135px] xl:w-[170px] mono-num !h-6.5 text-[11px]"
-              />
-              <button type="submit" className="studio-btn studio-btn-primary !h-6.5 !px-2.5 text-[11px]">
-                生成
-              </button>
-            </form>
-
-            <div className="h-4 border-r border-[var(--border-subtle)] mx-0.5" />
-
-            <button
-              type="button"
-              onClick={() => void handleClean3D()}
-              disabled={isCleaning}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              title="RDKit / 纯 Rust 3D 力场几何优化 (Ctrl+Shift+K)"
-            >
-              <Sparkles size={12} style={{ color: "var(--accent-primary)" }} className={isCleaning ? "animate-spin" : ""} />
-              <span>3D 优化</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowAtomIds(!showAtomIds)}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              style={showAtomIds ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
-              title="显隐原子序号 (#ID)"
-            >
-              <Hash size={11.5} />
-              <span>#ID</span>
-            </button>
-
-            {measurementResult && (
-              <div
-                className="mono-num text-[11px] font-semibold px-2 py-0.5 rounded-lg border flex items-center gap-1.5"
-                style={{
-                  backgroundColor: "var(--accent-soft)",
-                  borderColor: "var(--accent-primary)",
-                  color: "var(--accent-primary)",
-                }}
-              >
-                <Ruler size={12} />
-                <span>
-                  {measurementResult.label}: <strong>{measurementResult.value}</strong>
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Right HUD Tray Cluster: Viewport Mode + Scientific HUD Layers */}
-          <div
-            className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-xl border backdrop-blur-2xl"
-            style={{
-              backgroundColor: "color-mix(in srgb, var(--bg-secondary) 88%, transparent)",
-              borderColor: "var(--border-subtle)",
-              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.35)",
-            }}
-          >
-            {/* Viewport Mode Switcher */}
-            <div
-              className="flex items-center p-0.5 rounded-lg"
-              style={{ backgroundColor: "var(--bg-primary)", border: "1px solid var(--border-subtle)" }}
-            >
-              {(
-                [
-                  { id: "2d", label: "2D 画布" },
-                  { id: "split", label: "2D+3D" },
-                  { id: "3d", label: "3D 视口" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setLayoutMode(opt.id)}
-                  className="h-5.5 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
-                  style={{
-                    backgroundColor: layoutMode === opt.id ? "var(--accent-primary)" : "transparent",
-                    color: layoutMode === opt.id ? "var(--accent-contrast)" : "var(--text-secondary)",
-                  }}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {layoutMode === "split" && (
-              <div
-                className="flex items-center gap-0.5 p-0.5 rounded-lg"
-                style={{ backgroundColor: "var(--bg-primary)", border: "1px solid var(--border-subtle)" }}
-                title="水平分栏比例预设（也可直接拖拽中缝或双击复位）"
-              >
-                {(
-                  [
-                    { label: "65:35", ratio: 0.65 },
-                    { label: "50:50", ratio: 0.5 },
-                    { label: "35:65", ratio: 0.35 },
-                  ] as const
-                ).map((p) => {
-                  const active = Math.abs(splitRatio - p.ratio) < 0.03;
-                  return (
-                    <button
-                      key={p.label}
-                      type="button"
-                      onClick={() => setSplitRatio(p.ratio)}
-                      className="h-5.5 px-1.5 rounded text-[10px] mono-num font-medium cursor-pointer whitespace-nowrap"
-                      style={{
-                        backgroundColor: active ? "var(--accent-soft)" : "transparent",
-                        color: active ? "var(--accent-primary)" : "var(--text-muted)",
-                      }}
-                    >
-                      {p.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="h-4 border-r border-[var(--border-subtle)] mx-0.5" />
-
-            {/* Scientific HUD Layer Triggers */}
-            <button
-              type="button"
-              onClick={() => setOpvHubOpen(true)}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              style={opvHubOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
-              title="OPV 8 仓生态调度中枢 (文献识图 Diff / 3D 二聚体与共混盒 / DynaMol·MolNova·WaveCraft)"
-            >
-              <Sparkles size={11.5} style={{ color: "var(--accent-primary)" }} />
-              <span>OPV 中枢</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setToolLayerOpen((v) => !v)}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              style={toolLayerOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
-              title="显隐左侧化学工具栈"
-            >
-              <Layers size={11.5} />
-              <span>工具</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFragmentsOpen((v) => !v)}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              style={fragmentsOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
-              title="OSC 砌块与片段库 HUD"
-            >
-              <Puzzle size={11.5} style={{ color: "var(--accent-primary)" }} />
-              <span>砌块库</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCoordinatesOpen((v) => !v)}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              style={coordinatesOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
-              title="笛卡尔空间坐标表 HUD"
-            >
-              <Table size={11.5} />
-              <span>坐标</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCalculationOpen((v) => !v)}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              style={calculationOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
-              title="量子化学计算设置 HUD"
-            >
-              <Cpu size={11.5} />
-              <span>计算</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setOrbitalsOpen((v) => !v)}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              style={orbitalsOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
-              title="前线轨道能级阶梯 HUD"
-            >
-              <BarChart3 size={11.5} />
-              <span>能级</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setAiCopilotOpen((v) => !v)}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              style={aiCopilotOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
-              title="AI 科学计算副驾驶 HUD (DeepSeek)"
-            >
-              <Bot size={12} style={{ color: "var(--accent-primary)" }} />
-              <span>AI</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setAiDrawerOpen(false);
-                setInspectorOpen(!inspectorOpen);
-              }}
-              className="studio-btn !h-6.5 !px-2 text-[11px]"
-              style={inspectorOpen ? { borderColor: "var(--accent-primary)", color: "var(--accent-primary)" } : undefined}
-              title="显隐右侧属性检查器"
-            >
-              <PanelRight size={11.5} />
-              <span>属性</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTopBarCollapsed(true)}
-              className="studio-btn !h-6.5 !px-1.5"
-              title="折叠顶部控制栏"
-            >
-              <ChevronUp size={11.5} />
-            </button>
-          </div>
-        </div>
-      )}
-
+      <EditorTopActionStrip
+        layoutMode={layoutMode}
+        setLayoutMode={setLayoutMode}
+        splitRatio={splitRatio}
+        setSplitRatio={setSplitRatio}
+        showAtomIds={showAtomIds}
+        setShowAtomIds={setShowAtomIds}
+        runSmiles={(smiles) => void runTask(`生成 ${smiles}`, () => molApi.buildSmiles(smiles, smiles))}
+        onClean3D={() => void handleClean3D()}
+        isCleaning={isCleaning}
+        measurementResult={measurementResult}
+        setAiDrawerOpen={setAiDrawerOpen}
+        inspectorOpen={inspectorOpen}
+        setInspectorOpen={setInspectorOpen}
+        opvHubOpen={opvHubOpen}
+        onOpvHub={() => setOpvHubOpen(true)}
+        toolLayerOpen={toolLayerOpen}
+        setToolLayerOpen={setToolLayerOpen}
+        fragmentsOpen={fragmentsOpen}
+        setFragmentsOpen={setFragmentsOpen}
+        coordinatesOpen={coordinatesOpen}
+        setCoordinatesOpen={setCoordinatesOpen}
+        calculationOpen={calculationOpen}
+        setCalculationOpen={setCalculationOpen}
+        orbitalsOpen={orbitalsOpen}
+        setOrbitalsOpen={setOrbitalsOpen}
+        aiCopilotOpen={aiCopilotOpen}
+        setAiCopilotOpen={setAiCopilotOpen}
+      />
       {/* Sleek Left Chemical Tool Rail with Popover Drawers */}
       {toolLayerOpen && (
         <ChemicalToolRail
