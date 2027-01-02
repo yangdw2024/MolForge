@@ -2033,3 +2033,102 @@ fn http_workspace_group_c_fails_closed_and_roundtrips_provenance() {
     let validation: Value = serde_json::from_str(&validation_body).expect("validation JSON");
     assert_eq!(validation["valid"], true);
 }
+
+#[test]
+fn http_edit_group_a_fails_closed_and_roundtrips_authenticated_geometry() {
+    let token = "test-token-http-edit-group-a-sprint47";
+    let (port, _server) = spawn_authenticated_http_server(token);
+    for path in ["/api/edit/add_atom", "/api/edit/move_atom", "/api/edit/move_atoms_2d", "/api/edit/change_element"] {
+        let (status, _) = http_post_json(port, path, None, &json!({})).expect("group A auth response");
+        assert_eq!(status, 401, "unauthenticated edit must fail at {path}");
+    }
+    let (status, _) = http_post_raw(port, "/api/edit/add_atom", Some(token), b"{bad json")
+        .expect("malformed add_atom response");
+    assert_eq!(status, 400);
+    for body in [
+        json!({ "symbol": "not-an-element" }),
+        json!({ "symbol": "C", "pos": [1.0e100, 0.0, 0.0] }),
+        json!({ "symbol": "C", "bond_to": 4_294_967_296_u64 }),
+    ] {
+        let (status, _) = http_post_json(port, "/api/edit/add_atom", Some(token), &body)
+            .expect("group A invalid edit response");
+        assert_eq!(status, 400, "invalid add_atom must fail closed: {body}");
+    }
+    let (status, body) = http_post_json(port, "/api/edit/add_atom", Some(token), &json!({ "symbol": "C", "pos": [0.0, 0.0, 0.0] }))
+        .expect("valid add_atom response");
+    assert_eq!(status, 200, "valid add_atom failed: {body}");
+    for body in [
+        json!({ "atom_id": 99, "pos": [1.0, 2.0, 3.0] }),
+        json!({ "atom_id": 0, "pos": [1.0e100, 2.0, 3.0] }),
+        json!({ "atom_id": 0, "pos_2d": { "x": 1.0e100, "y": 2.0 } }),
+    ] {
+        let (status, _) = http_post_json(port, "/api/edit/move_atom", Some(token), &body)
+            .expect("invalid move_atom response");
+        assert_eq!(status, 400, "invalid move_atom must fail closed: {body}");
+    }
+    let (status, body) = http_post_json(port, "/api/edit/move_atom", Some(token), &json!({ "atom_id": 0, "pos": [1.0, 2.0, 3.0] }))
+        .expect("valid move_atom response");
+    assert_eq!(status, 200, "valid move_atom failed: {body}");
+    assert_eq!(http_post_json(port, "/api/edit/change_element", Some(token), &json!({ "atom_id": 0, "symbol": "O" })).expect("change element").0, 200);
+    assert_eq!(http_post_json(port, "/api/edit/undo", Some(token), &json!({})).expect("undo").0, 200);
+    assert_eq!(http_post_json(port, "/api/edit/redo", Some(token), &json!({})).expect("redo").0, 200);
+}
+
+#[test]
+fn http_edit_group_b_rejects_boundary_bonds_and_extreme_growth() {
+    let token = "test-token-http-edit-group-b-sprint47";
+    let (port, _server) = spawn_authenticated_http_server(token);
+    for path in ["/api/edit/add_bond", "/api/edit/set_bond_order", "/api/edit/delete_bond", "/api/edit/add_ring", "/api/edit/add_chain", "/api/edit/insert_fragment"] {
+        let (status, _) = http_post_json(port, path, None, &json!({})).expect("group B auth response");
+        assert_eq!(status, 401, "unauthenticated edit must fail at {path}");
+    }
+    let (status, _) = http_post_raw(port, "/api/edit/add_bond", Some(token), b"{bad json")
+        .expect("malformed add_bond response");
+    assert_eq!(status, 400);
+    for body in [json!({ "a": 0, "b": 0 }), json!({ "a": 0, "b": 99 }), json!({ "a": 0, "b": 1, "order": 9 })] {
+        let (status, _) = http_post_json(port, "/api/edit/add_bond", Some(token), &body).expect("invalid bond response");
+        assert_eq!(status, 400, "invalid bond must fail closed: {body}");
+    }
+    for (path, body) in [
+        ("/api/edit/add_ring", json!({ "size": 255 })),
+        ("/api/edit/add_chain", json!({ "length": 1_000_000_u64 })),
+        ("/api/edit/insert_fragment", json!({ "fragment_id": "not-a-real-fragment" })),
+    ] {
+        let (status, _) = http_post_json(port, path, Some(token), &body).expect("boundary edit response");
+        assert!(status == 400 || (path.ends_with("insert_fragment") && status == 404), "boundary must fail closed at {path}: {status}");
+    }
+    assert_eq!(http_post_json(port, "/api/edit/add_atom", Some(token), &json!({ "symbol": "C" })).expect("first atom").0, 200);
+    assert_eq!(http_post_json(port, "/api/edit/add_atom", Some(token), &json!({ "symbol": "C" })).expect("second atom").0, 200);
+    let (status, body) = http_post_json(port, "/api/edit/add_bond", Some(token), &json!({ "a": 0, "b": 1, "order": 1 })).expect("valid bond");
+    assert_eq!(status, 200, "valid bond failed: {body}");
+    assert_eq!(http_post_json(port, "/api/edit/undo", Some(token), &json!({})).expect("bond undo").0, 200);
+    assert_eq!(http_post_json(port, "/api/edit/redo", Some(token), &json!({})).expect("bond redo").0, 200);
+}
+
+#[test]
+fn http_edit_group_c_fails_closed_and_preserves_undo_redo_integrity() {
+    let token = "test-token-http-edit-group-c-sprint47";
+    let (port, _server) = spawn_authenticated_http_server(token);
+    for path in ["/api/edit/set_charge_spin", "/api/edit/set_atom_charge", "/api/edit/delete_atoms", "/api/edit/duplicate_selection", "/api/edit/annotation", "/api/edit/undo", "/api/edit/redo"] {
+        let (status, _) = http_post_json(port, path, None, &json!({})).expect("group C auth response");
+        assert_eq!(status, 401, "unauthenticated edit must fail at {path}");
+    }
+    let (status, _) = http_post_raw(port, "/api/edit/set_charge_spin", Some(token), b"{bad json").expect("malformed spin response");
+    assert_eq!(status, 400);
+    for body in [json!({ "multiplicity": 0 }), json!({ "multiplicity": 99 }), json!({ "charge": 9999 }), json!({ "charge": "bad" })] {
+        let (status, _) = http_post_json(port, "/api/edit/set_charge_spin", Some(token), &body).expect("invalid spin response");
+        assert_eq!(status, 400, "invalid charge/spin must fail closed: {body}");
+    }
+    for (path, body) in [
+        ("/api/edit/set_atom_charge", json!({ "atom_id": 99, "charge": 1 })),
+        ("/api/edit/delete_atoms", json!({ "atom_ids": [99] })),
+        ("/api/edit/duplicate_selection", json!({ "atom_ids": [99] })),
+        ("/api/edit/annotation", json!({ "action": "add", "annotation": {} })),
+    ] {
+        let (status, _) = http_post_json(port, path, Some(token), &body).expect("invalid group C response");
+        assert_eq!(status, 400, "invalid group C request must fail closed at {path}");
+    }
+    assert_eq!(http_post_json(port, "/api/edit/set_charge_spin", Some(token), &json!({ "charge": 1, "multiplicity": 2 })).expect("valid spin").0, 200);
+    assert_eq!(http_post_json(port, "/api/edit/undo", Some(token), &json!({})).expect("spin undo").0, 200);
+    assert_eq!(http_post_json(port, "/api/edit/redo", Some(token), &json!({})).expect("spin redo").0, 200);
+}

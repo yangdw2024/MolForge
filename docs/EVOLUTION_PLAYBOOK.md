@@ -1436,6 +1436,28 @@
   2. **`routes/workspace.rs` 剩余路由（`/api/jobs/*`、`/api/hub/*`、`/api/workflows/*`、`/api/ai/eval`）HTTP 安全边界补齐**。
   3. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图模块化拆分与 Vitest 回归覆盖**。
 
+## 50. Sprint 47 记录（v0.45.0，2027-01-01）
+
+- **本轮闭合缺口**：`molforge-core/crates/molforge-server/src/routes/edit.rs`（23 个交互式分子编辑 HTTP 接口）此前完全缺乏端到端安全集成测试，且多处存在无界坐标、整数截断绕过（`as u32`/`as u8`）、未知元素静默回落碳原子、自键/超大环链 DoS 与越界原子 ID 静默处理等边界隐患。
+- **执行角色**：`codex-cli`（安全审计、路由边界修复与 3 组集成测试实现）+ 编排总管（代码逐行复核、全量 8 项外层晋级门禁独立复验、台账追加与本地原子提交）。
+- **核心改动**：
+  1. `molforge-core/crates/molforge-server/src/routes/edit.rs`（严格保持生产代码零 `.unwrap()`/`.expect()`/`panic!`）：
+     - **有限坐标与几何边界**：新增 `finite_coordinate`（`|v| <= 1.0e6`）、`parse_vec2` / `parse_object_vec2` / `parse_edit_vec3`，在 `add_atom`、`move_atom`、`move_atoms_2d`、`add_ring`、`add_chain`、`duplicate_selection` 全面拦截 `NaN`/`Infinity`/超界坐标并返回 HTTP `400`。
+     - **严格整数与元素校验**：以 `u32::try_from` / `i32::try_from` 替换有损 `as u32`/`as u8` 截断；新增 `parse_element` 校验元素周期表存在性，拒绝非法符号或未知原子序数（不再静默回落 `Z=6`）。
+     - **防 DoS 与拓扑完整性**：`add_bond` 禁止自键（`a == b`）并限定键级 `1..=3`；`add_ring` 限定环大小 `3..=8`；`add_chain` 限定链长 `1..=64` 与键长 `0.2..=1.0e4`；`delete_atoms`、`move_atoms_2d`、`duplicate_selection` 拦截越界原子 ID；`set_charge_spin` 限定电荷 `[-100, 100]` 与自旋多重度 `[1, 32]`。
+  2. `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs`：新增 3 组端到端 HTTP 安全集成测试（`http_edit_group_a_fails_closed_and_roundtrips_authenticated_geometry`、`http_edit_group_b_rejects_boundary_bonds_and_extreme_growth`、`http_edit_group_c_fails_closed_and_preserves_undo_redo_integrity`），安全集成测试 `34 -> 37`，Rust 全量测试 **`129 -> 132`**。
+- **全量外层晋级门禁验证（8/8 通过）**：
+  - `python scripts/ci/verify_architecture_gates.py`：`0 violations`
+  - `python scripts/ci/sync_versions.py --check`：5 份清单严格锁定 `0.45.0`
+  - `cargo test --workspace --jobs 2`：**`132/132` 通过**（+3，`eval_mcp_security_v026` `37/37`）
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 警告
+  - `desktop`：`typecheck`、`lint`、`test`（`13/13` 测试文件，`105/105` 用例，0 `act(...)` 警告）、`build`（主入口 `index-DSdcKMTf.js` `76.50 kB` / gzip `23.35 kB`）全部通过
+- **Sprint 48 候选方向**：
+  1. **`routes/workspace.rs` 剩余路由（`/api/jobs/*`、`/api/hub/*`、`/api/workflows/*`、`/api/ai/eval`）HTTP 安全边界审计与集成测试补齐**（实现 `molforge-server` 全量 4 大路由模块 100% HTTP 安全回归覆盖）。
+  2. **桌面端 `AnalysisView.tsx`（`41.8 kB`）热点视图模块化拆分与独立 Vitest 单测覆盖**。
+  3. **桌面端 `EditorView.tsx` 热点逻辑抽离与回归单测补充**。
+
+
 
 
 
