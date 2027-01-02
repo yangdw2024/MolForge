@@ -2132,3 +2132,114 @@ fn http_edit_group_c_fails_closed_and_preserves_undo_redo_integrity() {
     assert_eq!(http_post_json(port, "/api/edit/undo", Some(token), &json!({})).expect("spin undo").0, 200);
     assert_eq!(http_post_json(port, "/api/edit/redo", Some(token), &json!({})).expect("spin redo").0, 200);
 }
+
+#[test]
+fn http_workspace_group_a_jobs_and_engine_diagnostics_are_fail_closed() {
+    let token = "test-token-http-workspace-group-a-sprint48";
+    let (port, _guard) = spawn_authenticated_http_server(token);
+    for path in [
+        "/api/jobs",
+        "/api/jobs/submit",
+        "/api/jobs/cancel",
+        "/api/engines/status",
+        "/api/engines/diagnose",
+    ] {
+        let result = if path == "/api/jobs" || path.ends_with("/status") || path.ends_with("/diagnose") {
+            http_get_with_status(port, path, None)
+        } else {
+            http_post_json(port, path, None, &json!({}))
+        };
+        assert_eq!(result.expect("unauthenticated group A response").0, 401, "{path}");
+    }
+    for path in ["/api/jobs/submit", "/api/jobs/cancel"] {
+        assert_eq!(
+            http_post_raw(port, path, Some(token), b"{bad-json")
+                .expect("malformed group A response")
+                .0,
+            400,
+            "{path}"
+        );
+    }
+    for body in [json!({}), json!({ "kind": "" }), json!({ "kind": "not-a-job" }), json!({ "kind": "analysis", "params": { "input_file": "../escape.log" } })] {
+        let status = http_post_json(port, "/api/jobs/submit", Some(token), &body)
+            .expect("invalid job submit response")
+            .0;
+        assert!((400..500).contains(&status), "invalid job submit returned {status}: {body}");
+    }
+    for body in [json!({}), json!({ "job_id": "" }), json!({ "job_id": "../escape" }), json!({ "job_id": "job-999999" })] {
+        let status = http_post_json(port, "/api/jobs/cancel", Some(token), &body)
+            .expect("invalid job cancel response")
+            .0;
+        assert!((400..500).contains(&status), "invalid job cancel returned {status}: {body}");
+    }
+    for path in ["/api/jobs", "/api/engines/status", "/api/engines/diagnose"] {
+        let (status, body) = http_get_with_status(port, path, Some(token)).expect("valid group A GET");
+        assert_eq!(status, 200, "{path}: {body}");
+    }
+}
+
+#[test]
+fn http_workspace_group_b_hub_and_workflows_reject_unsafe_ids() {
+    let token = "test-token-http-workspace-group-b-sprint48";
+    let (port, _guard) = spawn_authenticated_http_server(token);
+    let post_paths = [
+        "/api/hub/favorite",
+        "/api/hub/pin",
+        "/api/hub/install",
+        "/api/hub/uninstall_impact",
+        "/api/workflows/run",
+    ];
+    for path in [
+        "/api/hub/resources",
+        "/api/hub/capabilities",
+        "/api/workflows/catalog",
+        "/api/workflows/runs",
+    ] {
+        assert_eq!(http_get_with_status(port, path, None).expect("unauthenticated group B GET").0, 401);
+    }
+    for path in post_paths {
+        assert_eq!(http_post_json(port, path, None, &json!({})).expect("unauthenticated group B POST").0, 401);
+        assert_eq!(http_post_raw(port, path, Some(token), b"{bad-json").expect("malformed group B POST").0, 400);
+    }
+    for path in ["/api/hub/favorite", "/api/hub/pin", "/api/hub/install", "/api/hub/uninstall_impact"] {
+        for body in [json!({}), json!({ "id": "" }), json!({ "id": "unknown-sprint48-resource" }), json!({ "id": "../escape" })] {
+            let status = http_post_json(port, path, Some(token), &body).expect("invalid hub ID response").0;
+            assert!((400..500).contains(&status), "invalid hub ID returned {status}: {path} {body}");
+        }
+    }
+    for body in [json!({}), json!({ "workflow_id": "" }), json!({ "workflow_id": "unknown-sprint48-workflow" }), json!({ "workflow_id": "../escape" })] {
+        let status = http_post_json(port, "/api/workflows/run", Some(token), &body)
+            .expect("invalid workflow ID response")
+            .0;
+        assert!((400..500).contains(&status), "invalid workflow ID returned {status}: {body}");
+    }
+    for path in ["/api/hub/resources", "/api/hub/capabilities", "/api/workflows/catalog", "/api/workflows/runs"] {
+        let (status, body) = http_get_with_status(port, path, Some(token)).expect("valid group B GET");
+        assert_eq!(status, 200, "{path}: {body}");
+    }
+}
+
+#[test]
+fn http_workspace_group_c_ai_plan_eval_and_doctor_are_fail_closed() {
+    let token = "test-token-http-workspace-group-c-sprint48";
+    let (port, _guard) = spawn_authenticated_http_server(token);
+    for path in ["/api/ai/plan_workflow", "/api/ai/eval"] {
+        assert_eq!(http_post_json(port, path, None, &json!({})).expect("unauthenticated group C POST").0, 401);
+        assert_eq!(http_post_raw(port, path, Some(token), b"{bad-json").expect("malformed group C POST").0, 400);
+    }
+    assert_eq!(http_get_with_status(port, "/api/ai/doctor", None).expect("unauthenticated doctor").0, 401);
+    for body in [json!({}), json!({ "query": "" }), json!({ "query": "../escape\0" })] {
+        let status = http_post_json(port, "/api/ai/plan_workflow", Some(token), &body).expect("invalid plan response").0;
+        assert!((400..500).contains(&status), "invalid plan returned {status}: {body}");
+    }
+    for body in [json!({}), json!({ "script": "" }), json!({ "script": "atom_count()", "max_operations": "bad" }), json!({ "script": "import_xyz(\"../escape.xyz\", \"bad\")" })] {
+        let status = http_post_json(port, "/api/ai/eval", Some(token), &body).expect("invalid eval response").0;
+        assert!((400..500).contains(&status), "invalid eval returned {status}: {body}");
+    }
+    let (status, body) = http_get_with_status(port, "/api/ai/doctor", Some(token)).expect("valid doctor response");
+    assert_eq!(status, 200, "doctor: {body}");
+    let (status, body) = http_post_json(port, "/api/ai/eval", Some(token), &json!({ "script": "atom_count()" })).expect("safe eval response");
+    assert_eq!(status, 200, "eval: {body}");
+    let (status, body) = http_post_json(port, "/api/ai/plan_workflow", Some(token), &json!({ "query": "frontier orbitals" })).expect("safe plan response");
+    assert_eq!(status, 200, "plan: {body}");
+}

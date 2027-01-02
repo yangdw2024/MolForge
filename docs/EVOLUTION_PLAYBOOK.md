@@ -1457,6 +1457,30 @@
   2. **桌面端 `AnalysisView.tsx`（`41.8 kB`）热点视图模块化拆分与独立 Vitest 单测覆盖**。
   3. **桌面端 `EditorView.tsx` 热点逻辑抽离与回归单测补充**。
 
+## 51. Sprint 48 记录（v0.45.0，2027-01-01）
+
+- **本轮闭合缺口**：完成 `molforge-server` 全部 4 大路由模块（`analysis.rs`、`document.rs`、`edit.rs`、`workspace.rs`）的 **100% HTTP 安全回归覆盖**——审计并加固 `routes/workspace.rs` 剩余未覆盖路由（`/api/jobs/*`、`/api/engines/{status,diagnose}`、`/api/hub/*`、`/api/workflows/*`、`/api/ai/{plan_workflow,eval,doctor}`）以及全局 HTTP 请求体读取边界。
+- **执行角色**：`codex-cli`（安全边界审计、生产代码加固与 3 组端到端集成测试实现）+ 编排总管（diff 逐行复核、全量 8 项外层晋级门禁独立复验、台账追加与本地原子提交）。
+- **核心改动**：
+  1. `molforge-core/crates/molforge-server/src/state.rs`（严格保持生产代码零 `.unwrap()`/`.expect()`/`panic!`）：
+     - 新增全局 HTTP JSON 请求体上限 `MAX_HTTP_JSON_BYTES`（`16 MiB`），在 `read_bytes` 中通过 `.take((MAX_HTTP_JSON_BYTES + 1) as u64)` 阻断超大载荷 OOM/DoS，超限 fail-closed 返回 HTTP `400`。
+  2. `molforge-core/crates/molforge-server/src/routes/workspace.rs`：
+     - 新增 `require_object`、`validated_text`、`validated_identifier` 与 `validate_hub_id`，统一拦截非对象载荷、空值、超长字符串、NUL/控制字符及路径遍历（`/`、`\`、`..`）。
+     - `POST /api/jobs/submit` 强制校验白名单 `VALID_JOB_KINDS`、`label`/`params` 结构与 `params.input_file` 路径白名单；`POST /api/jobs/cancel` 严格校验非空 `job_id`。
+     - `GET /api/hub/resources` 限制查询参数长度与控制字符；`POST /api/hub/{favorite,pin,install,uninstall_impact}` 先核验资源真实存在，未知资源返回 HTTP `404`、不可安装资源返回 HTTP `400`。
+     - `POST /api/workflows/run` 校验 `workflow_id`、`approved` 布尔类型与 `params` 对象结构；`POST /api/ai/plan_workflow` 与 `POST /api/ai/eval` 校验 `query`/`script` 长度边界与 `max_operations` 无符号整数类型。
+  3. `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs`：新增 3 组端到端 HTTP 安全集成测试（`http_workspace_group_a_jobs_and_engine_diagnostics_are_fail_closed`、`http_workspace_group_b_hub_and_workflows_reject_unsafe_ids`、`http_workspace_group_c_ai_plan_eval_and_doctor_are_fail_closed`），安全集成测试 `37 -> 40`，Rust 全量测试 **`132 -> 135`**。
+- **全量外层晋级门禁验证（8/8 通过）**：
+  - `python scripts/ci/verify_architecture_gates.py`：`0 violations`
+  - `python scripts/ci/sync_versions.py --check`：5 份清单严格锁定 `0.45.0`
+  - `cargo test --workspace --jobs 2`：**`135/135` 通过**（+3，`eval_mcp_security_v026` `40/40`）
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 警告
+  - `desktop`：`typecheck`、`lint`、`test`（`13/13` 测试文件，`105/105` 用例，0 `act(...)` 警告）、`build`（主入口 `index-DSdcKMTf.js` `76.50 kB` / gzip `23.35 kB`）全部通过
+- **Sprint 49 候选方向**：
+  1. **桌面端 `AnalysisView.tsx`（`41.8 kB`）热点视图模块化拆分与独立 Vitest 单测覆盖**：抽离核心分析卡片/结果渲染子组件，压降主视图复杂度并补充前端回归覆盖。
+  2. **桌面端 `EditorView.tsx`（chunk `163.5 kB`）热点逻辑抽离与回归单测补充**。
+  3. **`molforge-server` HTTP 超大载荷（>16 MiB）与路由级边界补充测试 / `molforge-core` 性能热点基准梳理**。
+
 
 
 

@@ -24,6 +24,58 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tiny_http::{Method, Request};
 
+const MAX_ROUTE_TEXT_BYTES: usize = 1_048_576;
+const MAX_JOB_LABEL_BYTES: usize = 256;
+const MAX_JOB_KIND_BYTES: usize = 128;
+const MAX_QUERY_BYTES: usize = 4_096;
+
+fn require_object(body: &Value) -> Result<(), String> {
+    if body.is_object() {
+        Ok(())
+    } else {
+        Err("request body must be a JSON object".to_string())
+    }
+}
+
+fn validated_text(
+    body: &Value,
+    field: &str,
+    max_bytes: usize,
+    allow_newlines: bool,
+) -> Result<String, String> {
+    let Some(value) = body.get(field) else {
+        return Err(format!("{field} is required"));
+    };
+    let Some(raw) = value.as_str() else {
+        return Err(format!("{field} must be a string"));
+    };
+    let text = raw.trim();
+    if text.is_empty() {
+        return Err(format!("{field} must not be empty"));
+    }
+    if text.len() > max_bytes {
+        return Err(format!("{field} exceeds the {max_bytes}-byte limit"));
+    }
+    if text.chars().any(|c| c == '\0' || (!allow_newlines && c.is_control())) {
+        return Err(format!("{field} contains forbidden control characters"));
+    }
+    Ok(text.to_string())
+}
+
+fn validated_identifier(body: &Value, field: &str) -> Result<String, String> {
+    let id = validated_text(body, field, 256, false)?;
+    if id.contains('/') || id.contains('\\') || id.split(['/', '\\']).any(|part| part == "..") {
+        return Err(format!("{field} contains a path traversal sequence"));
+    }
+    Ok(id)
+}
+
+fn validate_hub_id(st: &molforge_core::hub::HubRegistry, id: &str, paths: &molforge_core::engines::EnginePaths, python_exe: Option<&std::path::Path>) -> bool {
+    st.list_resources(paths, python_exe, None, None)
+        .iter()
+        .any(|resource| resource.id == id)
+}
+
 
 pub fn handle(
     method: Method,
@@ -129,9 +181,51 @@ pub fn handle(
         }
         (Method::Post, "/api/jobs/submit") => {
             let body = parse_json_body!(req);
-            let kind = body["kind"].as_str().unwrap_or("tight_binding").to_string();
-            let label = body["label"].as_str().unwrap_or("Background Job").to_string();
-            let params = body["params"].clone();
+            if let Err(msg) = require_object(&body) {
+                return err_response(400, msg);
+            }
+            let kind = match validated_text(&body, "kind", MAX_JOB_KIND_BYTES, false) {
+                Ok(value) => value,
+                Err(msg) => return err_response(400, msg),
+            };
+            const VALID_JOB_KINDS: &[&str] = &[
+                "tight_binding", "analysis", "clean_3d", "xtb_opt", "xtb_sp", "xtb",
+                "orca_sp", "orca_opt", "gaussian_sp", "gaussian_opt", "calchem_sp",
+                "calchem_opt", "md_rdf", "trajectory_rdf", "analysis_tb",
+            ];
+            if !VALID_JOB_KINDS.contains(&kind.as_str()) {
+                return err_response(400, format!("unsupported job kind '{kind}'"));
+            }
+            let label = match body.get("label") {
+                None => "Background Job".to_string(),
+                Some(_) => match validated_text(&body, "label", MAX_JOB_LABEL_BYTES, false) {
+                    Ok(value) => value,
+                    Err(msg) => return err_response(400, msg),
+                },
+            };
+            let params = match body.get("params") {
+                None => json!({}),
+                Some(value) if value.is_object() => value.clone(),
+                Some(_) => return err_response(400, "params must be a JSON object"),
+            };
+            for field in ["method", "basis", "keywords"] {
+                if body.get("params").and_then(|p| p.get(field)).is_some() {
+                    if let Err(msg) = validated_text(&params, field, 256, false) {
+                        return err_response(400, msg);
+                    }
+                }
+            }
+            if let Some(input_file) = params.get("input_file") {
+                let Some(raw) = input_file.as_str() else {
+                    return err_response(400, "params.input_file must be a string path");
+                };
+                if let Err(msg) = sanitize_disk_path(
+                    raw,
+                    &["log", "out", "fchk", "fch", "wfn", "wfx", "molden", "txt", "dat", "cub", "cube"],
+                ) {
+                    return err_response(400, msg);
+                }
+            }
             let (mol, jobs, doc_name, rev, paths, py_exe) = {
                 let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 (
@@ -305,10 +399,20 @@ pub fn handle(
         }
         (Method::Post, "/api/jobs/cancel") => {
             let body = parse_json_body!(req);
-            let id = body["job_id"]
-                .as_str()
-                .or_else(|| body["id"].as_str())
-                .unwrap_or("");
+            if let Err(msg) = require_object(&body) {
+                return err_response(400, msg);
+            }
+            let id_value = body.get("job_id").or_else(|| body.get("id"));
+            let Some(value) = id_value else {
+                return err_response(400, "job_id is required");
+            };
+            let Some(id) = value.as_str() else {
+                return err_response(400, "job_id must be a string");
+            };
+            let id = id.trim();
+            if id.is_empty() || id.len() > 128 || id.chars().any(|c| c == '\0' || c.is_control()) {
+                return err_response(400, "job_id is invalid");
+            }
             let jobs = {
                 let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.jobs.clone()
@@ -325,6 +429,9 @@ pub fn handle(
             for pair in query_str.split('&') {
                 if let Some((k, v)) = pair.split_once('=') {
                     let decoded = v.replace('+', " ");
+                    if decoded.len() > MAX_QUERY_BYTES || decoded.chars().any(|c| c == '\0' || c.is_control()) {
+                        return err_response(400, "hub query contains invalid or oversized input");
+                    }
                     match k {
                         "query" | "q" => q = Some(decoded),
                         "kind" => kind = Some(decoded),
@@ -349,40 +456,58 @@ pub fn handle(
         }
         (Method::Post, "/api/hub/favorite") => {
             let body = parse_json_body!(req);
-            let Some(id) = body["id"].as_str() else {
-                return err_response(400, "id is required");
-            };
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-            let favorite = st.hub.toggle_favorite(id);
+            let id = match validated_identifier(&body, "id") {
+                Ok(value) => value,
+                Err(msg) => return err_response(400, msg),
+            };
+            if !validate_hub_id(&st.hub, &id, &st.engine_paths, st.python_exe.as_deref()) {
+                return err_response(404, format!("unknown hub resource '{id}'"));
+            }
+            let favorite = st.hub.toggle_favorite(&id);
             json_response(200, &json!({ "ok": true, "id": id, "favorite": favorite }))
         }
         (Method::Post, "/api/hub/pin") => {
             let body = parse_json_body!(req);
-            let Some(id) = body["id"].as_str() else {
-                return err_response(400, "id is required");
-            };
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-            let pinned = st.hub.toggle_pin(id);
+            let id = match validated_identifier(&body, "id") {
+                Ok(value) => value,
+                Err(msg) => return err_response(400, msg),
+            };
+            if !validate_hub_id(&st.hub, &id, &st.engine_paths, st.python_exe.as_deref()) {
+                return err_response(404, format!("unknown hub resource '{id}'"));
+            }
+            let pinned = st.hub.toggle_pin(&id);
             json_response(200, &json!({ "ok": true, "id": id, "pinned": pinned }))
         }
         (Method::Post, "/api/hub/install") => {
             let body = parse_json_body!(req);
-            let Some(id) = body["id"].as_str() else {
-                return err_response(400, "id is required");
-            };
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-            let ok = st.hub.install_resource(id);
-            json_response(200, &json!({ "ok": ok, "id": id }))
+            let id = match validated_identifier(&body, "id") {
+                Ok(value) => value,
+                Err(msg) => return err_response(400, msg),
+            };
+            if !validate_hub_id(&st.hub, &id, &st.engine_paths, st.python_exe.as_deref()) {
+                return err_response(404, format!("unknown hub resource '{id}'"));
+            }
+            if !st.hub.install_resource(&id) {
+                return err_response(400, format!("hub resource '{id}' is not installable"));
+            }
+            json_response(200, &json!({ "ok": true, "id": id }))
         }
         (Method::Post, "/api/hub/uninstall_impact") => {
             let body = parse_json_body!(req);
-            let Some(id) = body["id"].as_str() else {
-                return err_response(400, "id is required");
-            };
             let st = state.lock().unwrap_or_else(|e| e.into_inner());
+            let id = match validated_identifier(&body, "id") {
+                Ok(value) => value,
+                Err(msg) => return err_response(400, msg),
+            };
+            if !validate_hub_id(&st.hub, &id, &st.engine_paths, st.python_exe.as_deref()) {
+                return err_response(404, format!("unknown hub resource '{id}'"));
+            }
             let impact = st
                 .hub
-                .uninstall_impact(id, &st.engine_paths, st.python_exe.as_deref());
+                .uninstall_impact(&id, &st.engine_paths, st.python_exe.as_deref());
             json_response(200, &json!({ "ok": true, "impact": impact }))
         }
         (Method::Post, "/api/skills/import") => {
@@ -427,9 +552,26 @@ pub fn handle(
         }
         (Method::Post, "/api/workflows/run") => {
             let body = parse_json_body!(req);
-            let wf_id = body["workflow_id"].as_str().unwrap_or("");
-            let approved = body["approved"].as_bool().unwrap_or(false);
+            if let Err(msg) = require_object(&body) {
+                return err_response(400, msg);
+            }
+            let wf_id = match validated_identifier(&body, "workflow_id") {
+                Ok(value) => value,
+                Err(msg) => return err_response(400, msg),
+            };
+            let approved = match body.get("approved") {
+                None => false,
+                Some(value) => match value.as_bool() {
+                    Some(value) => value,
+                    None => return err_response(400, "approved must be a boolean"),
+                },
+            };
             let param_overrides = body.get("params").cloned();
+            if let Some(params) = &param_overrides {
+                if !params.is_object() {
+                    return err_response(400, "params must be a JSON object");
+                }
+            }
             let Some(spec) = workflow::builtin_workflows()
                 .into_iter()
                 .find(|w| w.id == wf_id)
@@ -726,10 +868,16 @@ pub fn handle(
         }
         (Method::Post, "/api/ai/plan_workflow") => {
             let body = parse_json_body!(req);
-            let query = body["query"].as_str().unwrap_or("");
+            if let Err(msg) = require_object(&body) {
+                return err_response(400, msg);
+            }
+            let query = match validated_text(&body, "query", MAX_QUERY_BYTES, true) {
+                Ok(value) => value,
+                Err(msg) => return err_response(400, msg),
+            };
             let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let proposal = workflow::plan_workflow_from_intent(
-                query,
+                &query,
                 &st.hub,
                 &st.engine_paths,
                 st.python_exe.as_deref(),
@@ -738,14 +886,23 @@ pub fn handle(
         }
         (Method::Post, "/api/ai/eval") => {
             let body = parse_json_body!(req);
-            let script = body["script"].as_str().unwrap_or("");
-            if script.trim().is_empty() {
-                return err_response(400, "missing non-empty 'script' field");
+            if let Err(msg) = require_object(&body) {
+                return err_response(400, msg);
             }
-            let max_ops = body["max_operations"].as_u64();
+            let script = match validated_text(&body, "script", MAX_ROUTE_TEXT_BYTES, true) {
+                Ok(value) => value,
+                Err(msg) => return err_response(400, msg),
+            };
+            let max_ops = match body.get("max_operations") {
+                None => None,
+                Some(value) => match value.as_u64() {
+                    Some(value) => Some(value),
+                    None => return err_response(400, "max_operations must be an unsigned integer"),
+                },
+            };
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             let mut mol = st.bus.mol.clone();
-            match crate::eval_vm::eval_mol_script(script, &mut mol, max_ops) {
+            match crate::eval_vm::eval_mol_script(&script, &mut mol, max_ops) {
                 Ok(out) => {
                     st.bus.replace_document(mol);
                     let cur = &st.bus.mol;

@@ -12,6 +12,7 @@ use molforge_core::summary;
 use molforge_core::workflow::WorkflowRun;
 use molforge_core::{io, topology};
 use serde_json::{json, Value};
+use std::io::Read;
 use std::path::PathBuf;
 use tiny_http::{Header, Request, Response, StatusCode};
 
@@ -108,14 +109,22 @@ pub fn err_response(status: u16, msg: impl Into<String>) -> Response<std::io::Cu
     json_response(status, &json!({ "ok": false, "error": msg.into() }))
 }
 
-pub fn read_bytes(req: &mut Request) -> Vec<u8> {
+pub const MAX_HTTP_JSON_BYTES: usize = 16 * 1024 * 1024;
+
+pub fn read_bytes(req: &mut Request) -> Result<Vec<u8>, String> {
     let mut buf = Vec::new();
-    let _ = req.as_reader().read_to_end(&mut buf);
-    buf
+    req.as_reader()
+        .take((MAX_HTTP_JSON_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|_| "failed to read request body".to_string())?;
+    if buf.len() > MAX_HTTP_JSON_BYTES {
+        return Err(format!("request body exceeds the {MAX_HTTP_JSON_BYTES}-byte limit"));
+    }
+    Ok(buf)
 }
 
 pub fn read_json(req: &mut Request) -> Result<Value, String> {
-    let bytes = read_bytes(req);
+    let bytes = read_bytes(req)?;
     if bytes.iter().all(|b| b.is_ascii_whitespace()) {
         return Ok(json!({}));
     }
