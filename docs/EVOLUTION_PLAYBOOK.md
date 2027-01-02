@@ -1396,6 +1396,28 @@
   2. **桌面端 `AnalysisView.tsx` / `EditorView.tsx` 热点视图治理**：排查独立子面板与纯工具函数拆分机会，进一步降低单文件维护复杂度。
   3. **`OpvPipelineModal.tsx` 剩余 Tab 5（多引擎 QC + MD Bundle 编排器）模块化评估**：将剩余 `29.3 kB` 进一步解耦为纯编排壳层。
 
+## 48. Sprint 45 记录（v0.45.0，2027-01-01）
+
+- **本轮闭合缺口**：`molforge-core/crates/molforge-server/src/routes/workspace.rs` 中的高风险工作区 HTTP 路由（AI 偏好设置与对话、引擎配置/核验、技能导入、协作者交付打包、溯源导出与验签）缺乏端到端安全集成测试，且存在多处 fail-closed 与密钥脱敏缺口。
+- **执行角色**：`codex-cli`（主实现与安全审计）+ 编排总管（代码逐行复核、全量 8 项外层晋级门禁独立复验、台账追加与本地原子提交）。
+- **核心改动**：
+  1. `molforge-core/crates/molforge-server/src/routes/workspace.rs` & `src/security.rs`（修复 6 项真实安全隐患，严格保持生产代码零 `.unwrap()`/`.expect()`/`panic!`）：
+     - `POST /api/preferences` 与 `POST /api/ai/chat`：校验 `ai_base_url`/`base_url`/`ai_api_key` 类型并在 AI chat 发起前重新校验 `base_url`，封堵 SSRF 配置旁路；`mask_preferences` 将 `ai_api_key` 与兼容字段 `api_key` 均完全脱敏为 `****`（不再泄露首尾字符）。
+     - `POST /api/engines/configure`、`POST /api/engines/verify` 与 `POST /api/skills/import`：新增 `validate_skill_source` 拦截路径穿越、绝对路径及 NUL/换行注入，补齐参数类型与空 `engine_id` 的 fail-closed HTTP `400` 校验。
+     - `POST /api/delivery/build_package`、`POST /api/provenance/export` 与 `POST /api/provenance/validate`：为输出目录与输入/制品路径接入 `sanitize_disk_dir`/`sanitize_disk_path` 白名单防穿越校验；`provenance/export` 对畸形 JSON 改为返回 HTTP `400`（不再静默回落默认请求）；`provenance/validate` 对无效/篡改溯源包改为 fail-closed HTTP `400`。
+  2. `molforge-core/crates/molforge-server/tests/eval_mcp_security_v026.rs`：新增 3 组端到端 HTTP 安全集成测试（`http_workspace_group_a_enforces_auth_ssrf_and_secret_redaction`、`http_workspace_group_b_rejects_unsafe_engine_and_skill_inputs`、`http_workspace_group_c_fails_closed_and_roundtrips_provenance`），安全集成测试 `31 -> 34`，Rust 全量测试 **`126 -> 129`**。
+- **全量外层晋级门禁验证（8/8 通过）**：
+  - `python scripts/ci/verify_architecture_gates.py`：`0 violations`
+  - `python scripts/ci/sync_versions.py --check`：5 份清单严格锁定 `0.45.0`
+  - `cargo test --workspace --jobs 2`：**`129/129` 通过**（+3，`eval_mcp_security_v026` `34/34`）
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 警告
+  - `desktop`：`typecheck`、`lint`、`test`（`12/12` 测试文件，`101/101` 用例，0 `act(...)` 警告）、`build`（主入口 `index-BVk1mbtr.js` `76.50 kB` / gzip `23.34 kB`）全部通过
+- **Sprint 46 候选方向**：
+  1. **`routes/edit.rs`（28.1 kB）HTTP 安全与编辑指令边界审计**（建议派发 `codex-cli`）：覆盖分子编辑、原子/键变更、构象/几何操作与撤销/重做路由的鉴权、越界索引、NaN/Inf 坐标与畸形输入 fail-closed 边界。
+  2. **`routes/workspace.rs` 剩余路由（`/api/jobs/*`、`/api/hub/*`、`/api/workflows/*`、`/api/ai/eval`）HTTP 安全边界补齐**。
+  3. **桌面端 `OpvPipelineModal.tsx` 剩余 Tab 5 或 `AnalysisView.tsx` / `EditorView.tsx` 热点视图模块化拆分**。
+
+
 
 
 

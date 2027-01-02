@@ -214,18 +214,32 @@ pub fn validate_ai_base_url(raw: &str) -> Result<(), String> {
 pub fn mask_preferences(prefs: &Value) -> Value {
     let mut cloned = prefs.clone();
     if let Some(obj) = cloned.as_object_mut() {
-        if let Some(key_val) = obj.get("ai_api_key").and_then(|v| v.as_str()) {
-            let masked = if key_val.is_empty() {
-                String::new()
-            } else if key_val.len() > 8 {
-                format!("{}...{}", &key_val[..2], &key_val[key_val.len() - 4..])
-            } else {
-                "****".to_string()
-            };
-            obj.insert("ai_api_key".to_string(), json!(masked));
+        for key_name in ["ai_api_key", "api_key"] {
+            if let Some(key_val) = obj.get(key_name).and_then(|v| v.as_str()) {
+                let masked = if key_val.is_empty() { String::new() } else { "****".to_string() };
+                obj.insert(key_name.to_string(), json!(masked));
+            }
         }
     }
     cloned
+}
+
+/// Validate skill provenance metadata without allowing it to smuggle a filesystem path.
+pub fn validate_skill_source(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\0')
+        || trimmed.contains('\r')
+        || trimmed.contains('\n')
+    {
+        return Err("skill source must be a non-empty single-line value".to_string());
+    }
+    if PathBuf::from(trimmed).is_absolute()
+        || trimmed.split(['/', '\\']).any(|part| part == "..")
+    {
+        return Err("skill source path traversal or absolute paths are forbidden".to_string());
+    }
+    Ok(())
 }
 
 pub fn sanitize_engine_override(tool_id: &str, raw: &str) -> std::result::Result<PathBuf, String> {

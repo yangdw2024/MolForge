@@ -1886,3 +1886,150 @@ fn http_build_preset_and_smiles_enforce_auth_and_fail_closed_validation() {
         assert_eq!(status, 400, "empty SMILES must fail closed");
     }
 }
+
+#[test]
+fn http_workspace_group_a_enforces_auth_ssrf_and_secret_redaction() {
+    let token = "test-token-http-workspace-group-a-sprint45";
+    let (port, _server) = spawn_authenticated_http_server(token);
+
+    let (status, _) = http_get_with_status(port, "/api/preferences", None).expect("preferences auth response");
+    assert_eq!(status, 401);
+    let (status, _) = http_post_raw(port, "/api/ai/chat", None, br#"{"prompt":"hello"}"#)
+        .expect("AI auth response");
+    assert_eq!(status, 401);
+
+    let (status, _) = http_post_raw(port, "/api/preferences", Some(token), b"{bad json")
+        .expect("malformed preferences response");
+    assert_eq!(status, 400);
+    for url in ["http://127.0.0.1:9", "https://localhost", "https://10.0.0.1"] {
+        let (status, _) = http_post_json(port, "/api/preferences", Some(token), &json!({ "ai_base_url": url }))
+            .expect("SSRF preferences response");
+        assert_eq!(status, 400, "unsafe base_url must be rejected: {url}");
+    }
+
+    let (status, body) = http_post_json(
+        port,
+        "/api/preferences",
+        Some(token),
+        &json!({
+            "ai_api_key": "super-secret-sprint45-key",
+            "api_key": "legacy-secret-sprint45-key",
+            "ai_base_url": ""
+        }),
+    )
+    .expect("safe preference response");
+    assert_eq!(status, 200);
+    assert!(!body.contains("super-secret-sprint45-key"));
+    assert!(!body.contains("legacy-secret-sprint45-key"));
+    assert!(body.contains("\"ai_api_key\":\"****\""));
+    assert!(body.contains("\"api_key\":\"****\""));
+}
+
+#[test]
+fn http_workspace_group_b_rejects_unsafe_engine_and_skill_inputs() {
+    let token = "test-token-http-workspace-group-b-sprint45";
+    let (port, _server) = spawn_authenticated_http_server(token);
+    for path in ["/api/engines/configure", "/api/engines/verify", "/api/skills/import"] {
+        let (status, _) = http_post_json(port, path, None, &json!({})).expect("group B auth response");
+        assert_eq!(status, 401, "unauthenticated request must fail at {path}");
+    }
+
+    let (status, _) = http_post_raw(port, "/api/engines/configure", Some(token), b"{bad json")
+        .expect("malformed configure response");
+    assert_eq!(status, 400);
+    let system_drive = char::from(b'C');
+    let invalid_executables = [
+        "..\\escape\\gmx.exe".to_string(),
+        format!("{system_drive}:\\temp\\not-gmx.exe"),
+        format!("{system_drive}:\\temp\\gmx.exe\0tail"),
+    ];
+    for path in invalid_executables {
+        let (status, _) = http_post_json(
+            port,
+            "/api/engines/configure",
+            Some(token),
+            &json!({ "tool_id": "gromacs", "executable_path": path }),
+        )
+        .expect("unsafe configure response");
+        assert_eq!(status, 400, "unsafe executable path must fail: {path:?}");
+    }
+    let (status, _) = http_post_json(port, "/api/engines/verify", Some(token), &json!({}))
+        .expect("missing verify id response");
+    assert_eq!(status, 400);
+
+    let markdown = "---\nname: sprint45-skill\ndescription: test skill\n---\n# Test\n";
+    let (status, _) = http_post_json(
+        port,
+        "/api/skills/import",
+        Some(token),
+        &json!({ "markdown": markdown, "source": "../escape" }),
+    )
+    .expect("unsafe skill source response");
+    assert_eq!(status, 400);
+    let (status, _) = http_post_json(
+        port,
+        "/api/skills/import",
+        Some(token),
+        &json!({ "markdown": markdown, "source": "local://sprint45" }),
+    )
+    .expect("valid skill import response");
+    assert_eq!(status, 200);
+}
+
+#[test]
+fn http_workspace_group_c_fails_closed_and_roundtrips_provenance() {
+    let token = "test-token-http-workspace-group-c-sprint45";
+    let (port, _server) = spawn_authenticated_http_server(token);
+    for path in [
+        "/api/delivery/build_package",
+        "/api/provenance/export",
+        "/api/provenance/validate",
+    ] {
+        let (status, _) = http_post_json(port, path, None, &json!({})).expect("group C auth response");
+        assert_eq!(status, 401, "unauthenticated request must fail at {path}");
+    }
+
+    let (status, _) = http_post_raw(port, "/api/provenance/export", Some(token), b"[]")
+        .expect("malformed provenance response");
+    assert_eq!(status, 400);
+    let (status, _) = http_post_json(
+        port,
+        "/api/delivery/build_package",
+        Some(token),
+        &json!({ "input_paths": ["..\\outside.xyz"], "output_dir": std::env::temp_dir().join(format!("molforge_sprint45_output_{port}")) }),
+    )
+    .expect("unsafe delivery response");
+    assert_eq!(status, 400);
+    let (status, _) = http_post_json(
+        port,
+        "/api/provenance/validate",
+        Some(token),
+        &json!({ "schema_version": "molforge.provenance.v1", "structure": { "xyz_sha256": "bad" } }),
+    )
+    .expect("invalid provenance response");
+    assert_eq!(status, 400);
+
+    let tmp = std::env::temp_dir().join(format!("molforge_http_workspace_group_c_sprint45_{port}"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("create provenance temporary directory");
+    let _tmp_guard = TempDirGuard(tmp.clone());
+    let (status, body) = http_post_json(
+        port,
+        "/api/provenance/export",
+        Some(token),
+        &json!({ "output_dir": tmp }),
+    )
+    .expect("authenticated provenance export response");
+    assert_eq!(status, 200, "valid provenance export must succeed: {body}");
+    let exported: Value = serde_json::from_str(&body).expect("provenance export JSON");
+    let (status, validation_body) = http_post_json(
+        port,
+        "/api/provenance/validate",
+        Some(token),
+        &exported["bundle"],
+    )
+    .expect("authenticated provenance validation response");
+    assert_eq!(status, 200, "valid provenance round-trip must succeed: {validation_body}");
+    let validation: Value = serde_json::from_str(&validation_body).expect("validation JSON");
+    assert_eq!(validation["valid"], true);
+}

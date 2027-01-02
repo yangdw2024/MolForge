@@ -3,7 +3,8 @@
 #![allow(unused_imports, unused_variables)]
 
 use crate::security::{
-    mask_preferences, sanitize_disk_path, sanitize_engine_override, validate_ai_base_url,
+    mask_preferences, sanitize_disk_dir, sanitize_disk_path, sanitize_engine_override,
+    validate_ai_base_url, validate_skill_source,
 };
 use crate::state::{
     bin_response, contrast_text, dispatch_analysis, err_response, format_calchem_json,
@@ -55,10 +56,29 @@ pub fn handle(
         }
         (Method::Post, "/api/preferences") => {
             let body = parse_json_body!(req);
-            if let Some(url) = body.get("ai_base_url").and_then(|v| v.as_str()) {
-                if let Err(msg) = validate_ai_base_url(url) {
-                    return err_response(400, msg);
+            if let Some(value) = body.get("ai_base_url") {
+                let Some(url) = value.as_str() else {
+                    return err_response(400, "ai_base_url must be a string");
+                };
+                if !url.trim().is_empty() {
+                    if let Err(msg) = validate_ai_base_url(url) {
+                        return err_response(400, msg);
+                    }
                 }
+            }
+            if let Some(value) = body.get("ai_api_key") {
+                if !value.is_string() {
+                    return err_response(400, "ai_api_key must be a string");
+                }
+            }
+            if let Some(url) = body.get("base_url").and_then(|v| v.as_str()) {
+                if !url.trim().is_empty() {
+                    if let Err(msg) = validate_ai_base_url(url) {
+                        return err_response(400, msg);
+                    }
+                }
+            } else if body.get("base_url").is_some() {
+                return err_response(400, "base_url must be a string");
             }
             if let Some(src) = body.as_object() {
                 for (k, v) in src {
@@ -95,7 +115,7 @@ pub fn handle(
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             if let (Some(dst), Some(src)) = (st.preferences.as_object_mut(), body.as_object()) {
                 for (k, v) in src {
-                    if k == "ai_api_key" {
+                    if k == "ai_api_key" || k == "api_key" {
                         if let Some(s) = v.as_str() {
                             if s == "****" || s.contains("...") {
                                 continue;
@@ -256,6 +276,11 @@ pub fn handle(
                 .or_else(|| body["path"].as_str())
                 .unwrap_or("")
                 .trim();
+            if (body.get("executable_path").is_some() && !body["executable_path"].is_string())
+                || (body.get("path").is_some() && !body["path"].is_string())
+            {
+                return err_response(400, "executable_path must be a string");
+            }
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             if path.is_empty() {
                 st.engine_paths.overrides.remove(engine);
@@ -363,7 +388,18 @@ pub fn handle(
         (Method::Post, "/api/skills/import") => {
             let body = parse_json_body!(req);
             let markdown = body["markdown"].as_str().unwrap_or("");
-            let source = body["source"].as_str().unwrap_or("local://imported-skill");
+            let source = match body.get("source") {
+                None => "local://imported-skill",
+                Some(value) => {
+                    let Some(source) = value.as_str() else {
+                        return err_response(400, "source must be a string");
+                    };
+                    if let Err(msg) = validate_skill_source(source) {
+                        return err_response(400, msg);
+                    }
+                    source
+                }
+            };
             let caps: Vec<String> = body["capabilities"]
                 .as_array()
                 .map(|a| {
@@ -516,6 +552,11 @@ pub fn handle(
                 .or_else(|| prefs["base_url"].as_str())
                 .unwrap_or("")
                 .trim();
+            if !base_url.is_empty() {
+                if let Err(msg) = validate_ai_base_url(base_url) {
+                    return err_response(400, msg);
+                }
+            }
             let api_key = prefs["ai_api_key"]
                 .as_str()
                 .or_else(|| prefs["api_key"].as_str())
@@ -588,6 +629,30 @@ pub fn handle(
                 Ok(v) => v,
                 Err(e) => return err_response(400, format!("invalid delivery request: {e}")),
             };
+            if let Err(msg) = sanitize_disk_dir(&req_pkg.output_dir) {
+                return err_response(400, msg);
+            }
+            for raw in &req_pkg.input_paths {
+                if let Err(msg) = sanitize_disk_path(
+                    raw,
+                    &["xyz", "pdb", "gro", "mol", "sdf", "mol2", "cdxml"],
+                ) {
+                    return err_response(400, msg);
+                }
+            }
+            if let Some(raw) = req_pkg.reference_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                if let Err(msg) = sanitize_disk_path(
+                    raw,
+                    &["xyz", "pdb", "gro", "mol", "sdf", "mol2", "cdxml"],
+                ) {
+                    return err_response(400, msg);
+                }
+            }
+            if let Some(raw) = req_pkg.asset_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+                if let Err(msg) = sanitize_disk_dir(raw) {
+                    return err_response(400, msg);
+                }
+            }
             match delivery::build_collaborator_delivery_package(&req_pkg) {
                 Ok(res) => json_response(200, &json!(res)),
                 Err(e) => err_response(400, e.to_string()),
@@ -596,7 +661,31 @@ pub fn handle(
         (Method::Post, "/api/provenance/export") => {
             let body = parse_json_body!(req);
             let req_prov: provenance::ProvenanceExportRequest =
-                serde_json::from_value(body).unwrap_or_default();
+                match serde_json::from_value(body) {
+                    Ok(v) => v,
+                    Err(e) => return err_response(400, format!("invalid provenance request: {e}")),
+                };
+            if let Some(raw) = req_prov.output_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+                if let Err(msg) = sanitize_disk_dir(raw) {
+                    return err_response(400, msg);
+                }
+            }
+            if let Some(paths) = req_prov.artifact_paths.as_deref() {
+                for raw in paths {
+                    if raw.trim().is_empty() {
+                        continue;
+                    }
+                    if let Err(msg) = sanitize_disk_path(
+                        raw,
+                        &[
+                            "log", "out", "fchk", "fch", "chk", "cub", "cube", "xtc", "trr", "dcd",
+                            "gjf", "com", "inp", "mdp", "mforge", "zip", "xyz", "pdb", "mol2", "sdf", "gro",
+                        ],
+                    ) {
+                        return err_response(400, msg);
+                    }
+                }
+            }
             let mol = state.lock().unwrap_or_else(|e| e.into_inner()).bus.mol.clone();
             match provenance::export_provenance_bundle(&mol, &req_prov) {
                 Ok(res) => json_response(200, &json!(res)),
@@ -607,7 +696,11 @@ pub fn handle(
             let body = parse_json_body!(req);
             let target = body.get("bundle").unwrap_or(&body);
             let res = provenance::validate_provenance_bundle(target);
-            json_response(200, &json!(res))
+            if res.valid {
+                json_response(200, &json!(res))
+            } else {
+                json_response(400, &json!(res))
+            }
         }
         (Method::Get, "/api/engines/diagnose") => {
             let (paths, py) = {
@@ -619,7 +712,9 @@ pub fn handle(
         }
         (Method::Post, "/api/engines/verify") => {
             let body = parse_json_body!(req);
-            let eng_id = body["engine_id"].as_str().unwrap_or("");
+            let Some(eng_id) = body["engine_id"].as_str().filter(|s| !s.trim().is_empty()) else {
+                return err_response(400, "engine_id is required");
+            };
             let (paths, py) = {
                 let st = state.lock().unwrap_or_else(|e| e.into_inner());
                 (st.engine_paths.clone(), st.python_exe.clone())
