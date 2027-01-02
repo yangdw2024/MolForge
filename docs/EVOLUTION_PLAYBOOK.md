@@ -30,7 +30,7 @@
 4. **禁止宽泛 lint 静默**：不得出现 `#![allow(warnings)]` 或 `#![allow(clippy::all)]`（`[P2-NO-BROAD-ALLOW]`）。
 5. **NaN 安全排序**：浮点排序禁用 `partial_cmp(...).unwrap_or(...)`，一律 `f64::total_cmp`（`[P2-NO-NAN-UNSAFE-SORT]`）。
 6. **MCP/Code Mode 护栏**：双帧协议、读入上限、协议版本协商、输出字节预算、Rhai 燃料/深度/串长硬上限。
-7. **公共仓库卫生**：被跟踪源码/脚本禁止硬编码本机盘符或 `C:\Users` / `/Users` / `/home` 路径（`[P2-PUBLIC-REPO-HYGIENE]`）。
+7. **公共仓库卫生**：被跟踪源码/脚本禁止硬编码本机盘符或用户主目录（如 `<drive>:\<user>` / `/Users` / `/home`）路径（`[P2-PUBLIC-REPO-HYGIENE]`）。
 
 ---
 

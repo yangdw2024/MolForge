@@ -61,7 +61,7 @@ https://github.com/yangdw2024/MolForge 帮我下载或安装 MolForge Studio，�
 | 项目 | 定位 |
 | --- | --- |
 | **MolForge（本仓库）** | 轻量级分子结构准备、2D/3D 建模检查、输入生成与本地工具编排 |
-| [**CalChem**](https://github.com/yangdw2024/CalChem) | 纯 Rust/CUDA 独立量化求解引擎（`HF/DFT`、电子耦合、`.fchk`），MolForge v0.18.0 通过 `CALCHEM_BIN`/`PATH` 实时对接 |
+| [**CalChem**](https://github.com/yangdw2024/CalChem) | 纯 Rust/CUDA 独立量化求解引擎（`HF/DFT`、电子耦合、`.fchk`），MolForge 通过 `CALCHEM_BIN`/`PATH` 实时对接 |
 | [**DynaMol**](https://github.com/yangdw2024/DynaMol) | Rust/CUDA GPU 分子动力学引擎，原生直连 `dynamol.run_bundle.v1` 与 OPV `thin_film_3dc` 薄膜静电修正 |
 | [**GROMACS-Studio**](https://github.com/yangdw2024/GROMACS-Studio) | GROMACS 分子动力学全生命周期控制台与后台守护进程（`v0.4.1`，原生接入 `dynamol.run_bundle.v1`） |
 | [**WaveCraft**](https://github.com/yangdw2024/WaveCraft) | 高性能 3D 波函数/等值面渲染与 Multiwfn 工作台 |

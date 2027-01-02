@@ -39,7 +39,7 @@ To avoid feature overlap across repositories, each project in this ecosystem has
 | Repository | Scope & Positioning | When to Use It Instead of / Alongside MolForge |
 | --- | --- | --- |
 | [**MolForge**](https://github.com/yangdw2024/MolForge) *(this repo)* | **Lightweight molecular prep workbench & local orchestrator** (Electron 35 + WebGPU + Rust HTTP core) | Quick 2D/3D sketching, geometry inspection, SMILES/MOL/PDB/XYZ/GJF/CIF I/O, input-file prep, and launching local CLI tools. |
-| [**CalChem**](https://github.com/yangdw2024/CalChem) | **Standalone native Rust/CUDA quantum chemistry solver** (`HF/DFT`, gradients, couplings, `.fchk`) | Standalone SCF/DFT calculation CLI/library. MolForge v0.18.0 integrates live `calchem_cli` (`v0.8.0+`/`v0.9.0`) via `CALCHEM_BIN`/`PATH` for `opv.qc_couplings.v1` and WaveCraft `.fchk` handoff. |
+| [**CalChem**](https://github.com/yangdw2024/CalChem) | **Standalone native Rust/CUDA quantum chemistry solver** (`HF/DFT`, gradients, couplings, `.fchk`) | Standalone SCF/DFT calculation CLI/library. MolForge integrates live `calchem_cli` (`v0.8.0+`/`v0.9.0`) via `CALCHEM_BIN`/`PATH` for `opv.qc_couplings.v1` and WaveCraft `.fchk` handoff. |
 | [**DynaMol**](https://github.com/yangdw2024/DynaMol) | **GPU-accelerated Rust/CUDA MD engine** (`dynamol.run_bundle.v1`, OPV `thin_film_3dc`, PME) | Production GPU MD simulation directly consuming MolForge's `dynamol.run_bundle.v1` bundles. |
 | [**GROMACS-Studio**](https://github.com/yangdw2024/GROMACS-Studio) | **Full-lifecycle GROMACS MD workbench & daemon** (`v0.4.1`, trajectory/RDF/MSD/free energy) | End-to-end GROMACS MD workflow management and post-processing (`gmx-studio-daemon` natively imports `dynamol.run_bundle.v1`). |
 | [**MolNova**](https://github.com/yangdw2024/MolNova) | **Pure native Rust GPU molecular & volumetric desktop viewer** (`wgpu` + `egui` + WGSL, zero Python/Electron) | High-FPS native rendering of large trajectories (320k–100M streaming `.mnov`) and volumetric scalar fields. |
@@ -64,7 +64,7 @@ Every feature listed below is implemented in this repository and can be traced d
   - Tight-binding π-MO frontier orbital estimator (`CORE-01`) & heavy-atom least-squares plane planarity (`PROP-MPP` / MPP & SDP) (`molforge-core/crates/molforge-core/src/summary.rs`).
   - Pairwise Radial Distribution Function (`MD-RDF`) (`molforge-core/crates/molforge-core/src/engines.rs`).
   - 4-point organic semiconductor reorganization energy endpoint (`/api/qc/reorganization_energy`) (`molforge-core/crates/molforge-server/src/routes/analysis.rs`).
-- **Optional CalChem v0.3.0 Integration**: Compiled when built with `--features calchem` against a sibling `CalChem` workspace (`molforge-core/crates/molforge-core/src/qc.rs`), supporting `HF/RHF/UHF/RKS/UKS`, `B3LYP`, `B3LYP5`, `PBE`, `PBE0`, `BLYP`, `LDA/SVWN5`, `CAM-B3LYP`, `wB97X`, `wB97X-D`, and dipole magnitudes.
+- **Optional CalChem Integration**: Supports runtime `calchem_cli` integration via `CALCHEM_BIN`/`PATH`, plus optional compile-time `--features calchem` (`molforge-core/crates/molforge-core/src/qc.rs`) for `HF/RHF/UHF/RKS/UKS`, `B3LYP`, `B3LYP5`, `PBE`, `PBE0`, `BLYP`, `LDA/SVWN5`, `CAM-B3LYP`, `wB97X`, `wB97X-D`, and dipole magnitudes.
 - **External CLI Wrappers** *(require user-installed local binaries)*:
   - **Multiwfn 3.8**: `WFN-12` (promolecular or wavefunction NCI/RDG) plus `WFN-01` (ESP), `WFN-06` (Mayer bond order), and `WFN-08` (ADCH charges; strictly requires a real `.fchk`/`.fch`/`.wfn`/`.wfx`/`.molden` wavefunction file) (`molforge-core/crates/molforge-core/src/engines.rs`).
   - **Gaussian / ORCA / REST / GFN2-xTB**: Input generation and local subprocess execution (`molforge-core/crates/molforge-core/src/engines.rs`).
@@ -79,7 +79,7 @@ Every feature listed below is implemented in this repository and can be traced d
 
 - **Explicit Non-Goals**: MolForge does **not** aim to replace full commercial ChemDraw suites, dedicated 3D volumetric/isosurface suites (use [WaveCraft](https://github.com/yangdw2024/WaveCraft)), full production MD GUIs (use [GROMACS-GUI](https://github.com/yangdw2024/GROMACS-GUI)), or standalone quantum chemistry solvers (use [CalChem](https://github.com/yangdw2024/CalChem)).
 - **Planned / Roadmap**:
-  - Cross-platform Linux/macOS prebuilt desktop releases alongside Windows x64 binaries.
+  - Expanding real-world dirty-data regression corpora (`.cif`, `.pdb`, `.cdxml`, Gaussian/ORCA logs).
   - Decoupling the optional `--features calchem` dependency from a local sibling path to a published crate / Git revision for turnkey CI builds.
   - Richer interactive chart inspectors for UV-Vis / TD-DFT and MD trajectory diagnostics.
 
@@ -87,7 +87,13 @@ Every feature listed below is implemented in this repository and can be traced d
 
 ## Quick Start
 
-- **Windows Desktop Binaries (`v0.45.0`)**: Download `MolForge-Studio-0.45.0-win-x64-setup.exe` or `MolForge-Studio-0.45.0-win-x64-portable.exe` from [GitHub Releases](https://github.com/yangdw2024/MolForge/releases/tag/v0.45.0).
+### One-Line AI MCP Setup (Claude Code / Cursor / Codex / Antigravity / DeepSeek)
+
+```text
+https://github.com/yangdw2024/MolForge Download or install MolForge Studio, configure `molforge-server --mcp` as an MCP Server for this AI tool, then run `molforge-server --doctor` and `molforge_eval` to verify it works and show me how to use it.
+```
+
+- **Cross-Platform Desktop & Server Binaries (`v0.45.0`)**: Download Windows (`setup.exe` / `portable.exe`), Linux (`AppImage` / server tarball), or macOS (`arm64 DMG` / server tarball) with `SHA256SUMS.txt` from [GitHub Releases](https://github.com/yangdw2024/MolForge/releases/tag/v0.45.0).
 - **PyPI Launcher (`molforge-studio`)**:
   ```bash
   pip install -U molforge-studio

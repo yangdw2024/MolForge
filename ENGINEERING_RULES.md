@@ -23,5 +23,5 @@
 - Sandboxed `molforge_eval` scripts must always enforce hard operation fuel, expression depth, and string/array caps.
 
 ## 5. Repository Hygiene & Verification
-- **Public Repo Hygiene (`[P2-PUBLIC-REPO-HYGIENE]`)**: Never commit hardcoded personal paths (`E:\YDW`, `D:\YDW`, `C:\Users\`, `/Users/`, `/home/`) in tracked source or scripts.
+- **Public Repo Hygiene (`[P2-PUBLIC-REPO-HYGIENE]`)**: Never commit hardcoded personal paths (e.g., `<drive>:\<workspace>`, `<drive>:\Users\...`, `/Users/...`, `/home/...`) in tracked source or scripts.
 - Before pushing, run the `<2s` local gates (`verify_architecture_gates.py`, `sync_versions.py --check`) plus `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
