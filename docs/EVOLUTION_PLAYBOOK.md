@@ -1481,6 +1481,25 @@
   2. **桌面端 `EditorView.tsx`（chunk `163.5 kB`）热点逻辑抽离与回归单测补充**。
   3. **`molforge-server` HTTP 超大载荷（>16 MiB）与路由级边界补充测试 / `molforge-core` 性能热点基准梳理**。
 
+## 52. Sprint 49 记录（v0.45.0，2027-01-02）
+
+- **本轮闭合缺口**：`desktop/src/views/AnalysisView.tsx`（887 行、`41.8 kB`）内联了 5 引擎科学计算控制台（CalChem / GFN2-xTB / ORCA-Gaussian / Multiwfn / GROMACS）的 10 余个局部状态、异步执行处理器与结果面板，单文件耦合度高且缺乏独立组件回归单测。
+- **执行角色**：`codex-cli`（5 引擎控制台垂直切片抽离与 4 项 Vitest 组件测试实现）+ 编排总管（清理冗余操作日志、逐行复核 diff、独立复验全量 8 项外层晋级门禁、台账追加与本地原子提交）。
+- **核心改动**：
+  1. 新增 `desktop/src/components/analysis/EngineWorkbenchPanel.tsx`（250 行、`14.1 kB`）：以强类型回调接口封装 CalChem 从头算、GFN2-xTB 优化、ORCA/Gaussian 后台队列、Multiwfn 波函数分析与 GROMACS MD 脚本生成 5 大标签页，完整保留既有 `data-testid`、可用性指示灯、store 写回与报错通知行为。
+  2. 精简 `desktop/src/views/AnalysisView.tsx`：`887 行` → **`594 行`**（缩减 **293 行 / 33.0%**，移除 10 个已下沉局部状态与冗余导入），主视图进一步收敛为分析目录、快捷执行条与结果展示壳层。
+  3. 新增 `desktop/tests/engine_workbench_panel.test.tsx`（4 项 Vitest + React Testing Library 组件测试）：覆盖 5 引擎可用性标识与标签切换、CalChem/xTB 实算调用与 `busy` 复位、GROMACS/Multiwfn 结果文件标签切换以及 API 拒绝时的 fail-closed 报错与 `busy` 恢复（Desktop 单测 **`105 -> 109`**，`14/14` 测试文件，0 `act(...)` 警告）。
+- **全量外层晋级门禁验证（8/8 通过）**：
+  - `python scripts/ci/verify_architecture_gates.py`：`0 violations`
+  - `python scripts/ci/sync_versions.py --check`：5 份清单严格锁定 `0.45.0`
+  - `cargo test --workspace --jobs 2`：`135/135` 通过（`eval_mcp_security_v026` `40/40`）
+  - `cargo clippy --workspace --all-targets --jobs 2 -- -D warnings`：0 警告
+  - `desktop`：`typecheck`、`lint`、`test`（**`14/14` 测试文件，`109/109` 用例，0 `act(...)` 警告**）、`build`（主入口 `index-DUxX1vWP.js` `76.50 kB` / gzip `23.35 kB`）全部通过
+- **Sprint 50 候选方向**：
+  1. **继续收敛 `AnalysisView.tsx`（594 行）**：抽离 Marcus 重组能四点法计算器（`ReorgEnergyCard.tsx`）或可折叠分析目录侧栏（`AnalysisCatalogSidebar.tsx`）并补齐 Vitest 组件单测。
+  2. **桌面端 `EditorView.tsx`（chunk `163.5 kB`）热点逻辑模块化拆分与回归单测补充**。
+  3. **`molforge-server` HTTP 超大载荷（`>16 MiB`）与并发边界补充测试 / `molforge-core` 性能热点基准梳理**。
+
 
 
 
